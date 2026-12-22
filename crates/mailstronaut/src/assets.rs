@@ -7,7 +7,35 @@ use gpui::{AssetSource, SharedString};
 gpui::assets::icon_assets!(
     MailIcons,
     [
-        SquarePen, RefreshCw, SunMoon, Send, Paperclip, Users, Trash, FileText
+        AlarmClock,
+        AlarmClockCheck,
+        Archive,
+        AtSign,
+        Ban,
+        Download,
+        Ellipsis,
+        ExternalLink,
+        FilePen,
+        FileText,
+        Folder,
+        FolderInput,
+        Forward,
+        Inbox,
+        Link,
+        ListFilter,
+        Mail,
+        MailOpen,
+        Paperclip,
+        RefreshCw,
+        Reply,
+        ReplyAll,
+        Send,
+        Sparkles,
+        SquarePen,
+        Star,
+        SunMoon,
+        Trash,
+        Users
     ]
 );
 

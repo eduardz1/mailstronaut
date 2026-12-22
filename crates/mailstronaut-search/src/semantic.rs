@@ -447,7 +447,7 @@ fn digest(path: &Path) -> Result<String, Error> {
         }
         digest.update(&buffer[..length]);
     }
-    Ok(format!("{:x}", digest.finalize()))
+    Ok(hex::encode(digest.finalize()))
 }
 
 #[cfg(test)]

@@ -172,7 +172,9 @@ impl Store {
         }))
     }
 
-    /// Replace one account's derived grouping only for the unchanged snapshot.
+    /// Replace one account's derived grouping with one computed from a snapshot. Mail which
+    /// arrived since then stays on its own until the next snapshot; it must not keep the
+    /// rest ungrouped, or a mailbox still downloading would never show a conversation.
     /// The oldest surviving conversation ID wins a merge; old IDs remain aliases.
     /// A split deterministically retains an ID for the oldest local member only.
     ///
@@ -189,26 +191,24 @@ impl Store {
         let tx = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let revision: Option<i64> = tx
+        let projected: Option<Option<i64>> = tx
             .query_row(
-                "SELECT thread_revision FROM accounts WHERE id=?1",
+                "SELECT projected_thread_revision FROM accounts WHERE id=?1",
                 [&snapshot.account],
                 |row| row.get(0),
             )
             .optional()?;
-        if revision != Some(snapshot.revision) {
+        // A slower computation must not replace a newer one's result.
+        if projected.is_none_or(|projected| projected > Some(snapshot.revision)) {
             return Err(Error::OperationConflict);
         }
-        let expected = {
+        let present = {
             let mut statement =
                 tx.prepare("SELECT id FROM messages WHERE account_id=?1 ORDER BY id")?;
             statement
                 .query_map([&snapshot.account], |row| row.get::<_, i64>(0))?
                 .collect::<Result<BTreeSet<_>, _>>()?
         };
-        if expected != snapshot.messages.iter().map(|message| message.id).collect() {
-            return Err(Error::OperationConflict);
-        }
         let old = {
             let mut statement = tx.prepare(
                 "SELECT message_id,conversation_id FROM conversation_members WHERE account_id=?1",
@@ -265,14 +265,14 @@ impl Store {
         {
             let mut insert=tx.prepare_cached("INSERT INTO conversation_members(account_id,message_id,conversation_id) VALUES(?1,?2,?3)")?;
             for (conversation, messages) in assignments {
-                for message in messages {
+                for message in messages.iter().filter(|id| present.contains(id)) {
                     insert.execute(params![snapshot.account, message, conversation])?;
                 }
             }
         }
         tx.execute(
-            "UPDATE accounts SET projected_thread_revision=thread_revision WHERE id=?1",
-            [&snapshot.account],
+            "UPDATE accounts SET projected_thread_revision=?2 WHERE id=?1",
+            params![snapshot.account, snapshot.revision],
         )?;
         tx.commit()?;
         Ok(())
@@ -394,7 +394,7 @@ impl Store {
         limit: u32,
         selected_first: bool,
     ) -> Result<Vec<super::mailbox::Summary>, Error> {
-        let conversation:Option<Option<i64>>=self.connection.query_row("SELECT CASE WHEN a.projected_thread_revision=a.thread_revision THEN cm.conversation_id ELSE NULL END FROM messages m JOIN accounts a ON a.id=m.account_id LEFT JOIN conversation_members cm ON cm.account_id=m.account_id AND cm.message_id=m.id WHERE m.account_id=?1 AND m.id=?2",params![account,message],|row|row.get(0)).optional()?;
+        let conversation:Option<Option<i64>>=self.connection.query_row("SELECT cm.conversation_id FROM messages m LEFT JOIN conversation_members cm ON cm.account_id=m.account_id AND cm.message_id=m.id WHERE m.account_id=?1 AND m.id=?2",params![account,message],|row|row.get(0)).optional()?;
         let conversation = conversation.ok_or(Error::MissingMessage)?;
         let mut statement=self.connection.prepare_cached("SELECT m.id,m.account_id,m.subject,m.sender,m.preview,m.received_at,MIN(s.seen),MAX(s.starred),MAX(f.is_inbox) FROM messages m JOIN effective_memberships s ON s.account_id=m.account_id AND s.message_id=m.id JOIN folders f ON f.id=s.folder_id AND f.account_id=s.account_id AND f.uidvalidity=s.uidvalidity LEFT JOIN conversation_members cm ON cm.account_id=m.account_id AND cm.message_id=m.id WHERE m.account_id=?1 AND ((?3 IS NULL AND m.id=?2) OR (?3 IS NOT NULL AND cm.conversation_id=?3)) AND (?4 IS NULL OR m.received_at<?4 OR (m.received_at=?4 AND m.id<?5)) GROUP BY m.id ORDER BY CASE WHEN ?7 AND m.id=?2 THEN 0 ELSE 1 END,m.received_at DESC,m.id DESC LIMIT ?6")?;
         statement
@@ -819,7 +819,7 @@ mod tests {
         );
     }
     #[test]
-    fn late_results_and_incomplete_coverage_cannot_replace_newer_metadata() {
+    fn mail_arriving_meanwhile_keeps_groups_and_only_older_results_are_refused() {
         let (_root, mut store, inbox, _, _) = setup();
         let first = add(&mut store, "a", inbox, 1, "first@example.test", &[], 1);
         let old = store
@@ -836,10 +836,10 @@ mod tests {
             &["first@example.test"],
             2,
         );
-        assert!(matches!(
-            store.commit_conversations(&old, &groups),
-            Err(Error::OperationConflict)
-        ));
+        // Mail arriving meanwhile does not undo the grouping of what was already there.
+        store
+            .commit_conversations(&old, &groups)
+            .expect("older mail");
         let current = store
             .conversation_snapshot("a")
             .expect("snapshot")
@@ -856,17 +856,29 @@ mod tests {
         assert_eq!(
             store
                 .conversation_inbox(&["a".into()], None, 100)
-                .expect("honest flat fallback")
+                .expect("the reply is not grouped yet")
                 .len(),
             2
         );
         group(&mut store, "a");
+        assert!(matches!(
+            store.commit_conversations(&old, &groups),
+            Err(Error::OperationConflict)
+        ));
+        add(&mut store, "a", inbox, 3, "other@example.test", &[], 3);
+        assert_eq!(
+            store
+                .conversation_inbox(&["a".into()], None, 100)
+                .expect("groups remain while mail arrives")
+                .len(),
+            2
+        );
         assert_eq!(
             store
                 .conversation_inbox(&["a".into()], None, 100)
                 .expect("grouped")
                 .len(),
-            1
+            2
         );
     }
     #[test]

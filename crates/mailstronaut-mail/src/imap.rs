@@ -35,7 +35,7 @@ pub use outline::{MAX_PART_OCTETS, Outline, RemotePart};
 
 /// Total received bytes for one connection, including protocol framing. A worker
 /// reconnects/reconciles when this budget is exhausted rather than reading forever.
-pub const MAX_SESSION_BYTES: u64 = 32 * 1024 * 1024;
+pub const MAX_SESSION_BYTES: u64 = 512 * 1024 * 1024;
 /// Wall-time budget for connection/authentication and each finite operation.
 pub const OPERATION_TIMEOUT: Duration = Duration::from_secs(30);
 

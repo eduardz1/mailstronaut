@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# An everyday-use session: two synthetic accounts on a real local IMAP server, a private
+# keyring and a headless compositor. It stays up until `stop` appears, so that a person or
+# an agent can use the app through `drive.sh`. Run through p02-accounts/credentials.sh with
+# MAILSTRONAUT_DAILY_GUI_BINARY; see drive.sh for the commands.
+set -euo pipefail
+binary=$(realpath "${1:?prebuilt application}")
+root=$(realpath "${2:?private fixture root}")
+[[ $DBUS_SESSION_BUS_ADDRESS == "unix:path=$root/runtime/bus" ]]
+artifacts="$root/daily"
+mkdir -p "$artifacts"
+imap_user=work
+imap_password=SYNTHETIC-DAILY-SECRET-NOT-REAL
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=../p04-sync/dovecot.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../p04-sync/dovecot.sh"
+cleanup() {
+  if declare -F session_cleanup > /dev/null; then session_cleanup; fi
+  dovecot_cleanup
+}
+trap cleanup EXIT
+printf 'home:{PLAIN}%s\n' "$imap_password" >> "$dovecot_root/passwd"
+python3 "$(dirname "${BASH_SOURCE[0]}")/corpus.py" "$dovecot_root/mail" "${MAILSTRONAUT_DAILY_BULK:-60}"
+dovecot_start
+ca=$(realpath crates/mailstronaut-mail/tests/certs/ca.pem)
+config="$artifacts/config.nix"
+cat > "$config" <<NIX
+# Mailstronaut editable configuration
+{
+  schemaVersion = 1; managed = false; appearance = "${MAILSTRONAUT_DAILY_APPEARANCE:-light}";
+  timeZone = "Europe/Paris";
+  priority.enabled = true;
+  accounts = map (id: {
+    inherit id; provider = "manual"; address = "\${id}@example.test";
+    displayName = "Robin Reader"; userName = id;
+    imap = { host = "localhost"; port = $imap_port; security = "tls"; };
+    smtp = { host = "localhost"; port = $imap_port; security = "tls"; };
+    tls.caFiles = [ "$ca" ]; auth = { kind = "password"; secretRef = id; };
+  }) [ "work" "home" ];
+}
+NIX
+for account in work home; do
+  printf '%s' "$imap_password" | secret-tool store --label='Synthetic daily fixture' \
+    application "$(cat assets/app-id)" account "$account" reference "$account" purpose password
+done
+# Real fonts, as on a desktop.
+unset FONTCONFIG_FILE
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=../wayland-session.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../wayland-session.sh"
+swaymsg output HEADLESS-1 mode "${MAILSTRONAUT_DAILY_MODE:-1440x900}" scale "${MAILSTRONAUT_DAILY_SCALE:-1}" > /dev/null
+start daily
+{
+  for name in WAYLAND_DISPLAY SWAYSOCK XDG_RUNTIME_DIR XDG_DATA_HOME DBUS_SESSION_BUS_ADDRESS artifacts app mail_root dovecot_root; do
+    printf 'export %s=%q\n' "$name" "${!name}"
+  done
+} > "$artifacts/session.env"
+ln -sfn "$artifacts" target/daily
+printf 'Everyday session ready: %s\n' "$artifacts"
+while [[ ! -e $artifacts/stop ]] && kill -0 "$app" 2> /dev/null; do sleep .2; done

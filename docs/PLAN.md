@@ -131,6 +131,9 @@ Read RENDERING.md, DEPENDENCIES.md and [reader component choices](INTERFACE.md#p
   for reader actions. Reuse `ScrollableElement`/`ScrollHandle` for scrollbars;
   implement actual viewport rendering, resize, HiDPI and native keyboard scrolling.
   [Installed Wayland evidence](evidence/P01-cached-html.md).
+  Superseded on 22 December 2026: there is no mode to choose, and plain text is shown as
+  a page like any other message. Dark mail and flicker-free scrolling have
+  [daily-use evidence](evidence/P06-daily-use.md).
 - [x] Establish an appropriate public-API HTML selection/copy route if practical;
   keep native Text/Select text usable for every readable message. A raster alone
   is not text accessibility. Verify actual assistive-technology behavior below.

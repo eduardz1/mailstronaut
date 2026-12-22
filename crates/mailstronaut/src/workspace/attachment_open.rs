@@ -6,6 +6,7 @@ impl Workspace {
         index: usize,
         remote: bool,
         name: &str,
+        busy: bool,
         cx: &Context<Self>,
     ) -> AttachmentActions {
         let (open_id, save_id) = if remote {
@@ -17,8 +18,9 @@ impl Workspace {
             .child(
                 Button::new((save_id, index))
                     .ghost()
-                    .label("Save…")
+                    .icon(AssetIcon::Download)
                     .tooltip("Save a copy")
+                    .disabled(busy)
                     .accessibility_label(format!("Save {name}"))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if remote {
@@ -31,8 +33,9 @@ impl Workspace {
             .child(
                 Button::new((open_id, index))
                     .ghost()
-                    .label("Open…")
-                    .tooltip("Choose an application")
+                    .icon(AssetIcon::ExternalLink)
+                    .tooltip("Open with…")
+                    .disabled(busy)
                     .accessibility_label(format!("Open {name}"))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.open_attachment(index, remote, window, cx);
@@ -40,7 +43,7 @@ impl Workspace {
             )
     }
 
-    fn open_attachment(
+    pub(super) fn open_attachment(
         &mut self,
         index: usize,
         remote: bool,

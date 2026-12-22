@@ -1,12 +1,12 @@
 //! Synthetic private-bus acceptance; never contacts the user's notification server.
 use super::*;
-use ashpd::zvariant::OwnedValue;
 use mailstronaut_core::{
     store::Store,
     worker::{self, Worker},
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::{collections::HashMap, sync::Mutex};
+use zbus::OwnedVariant;
 
 #[derive(Default)]
 struct Calls {
@@ -30,7 +30,7 @@ impl Portal {
         clippy::needless_pass_by_value,
         reason = "zbus deserializes an owned notification dictionary for this interface method."
     )]
-    fn add(&self, id: &str, notification: HashMap<String, OwnedValue>) -> zbus::fdo::Result<()> {
+    fn add(&self, id: &str, notification: HashMap<String, OwnedVariant>) -> zbus::fdo::Result<()> {
         let body = notification
             .get("body")
             .and_then(|value| <&str>::try_from(value).ok())
@@ -92,7 +92,7 @@ async fn emit(portal: &zbus::Connection, notification: &str, name: &str, generat
             "/org/freedesktop/portal/desktop",
             "org.freedesktop.portal.Notification",
             "ActionInvoked",
-            &(notification, name, vec![OwnedValue::from(generation)]),
+            &(notification, name, vec![OwnedVariant::from(generation)]),
         )
         .await
         .expect("action");
@@ -143,11 +143,8 @@ async fn private_portal_reminders_replace_after_crash_and_honor_actions_privacy_
         .expect("schedule");
     let calls = Arc::new(Calls::default());
     let portal = zbus::connection::Builder::session()
-        .expect("private bus")
         .name("org.freedesktop.portal.Desktop")
-        .expect("name")
         .serve_at("/org/freedesktop/portal/desktop", Portal(calls.clone()))
-        .expect("service")
         .build()
         .await
         .expect("portal");

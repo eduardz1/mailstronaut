@@ -291,7 +291,7 @@ impl Session {
             return Err(Error::Configuration);
         };
         let context = serde_json::to_vec(auth).map_err(|_| Error::Configuration)?;
-        let context = format!("{:x}", Sha256::digest(context));
+        let context = hex::encode(Sha256::digest(context));
         let key = Key::new(&account.id, secret_ref, Purpose::RefreshToken)?.bind_oauth(context)?;
         let fingerprint =
             serde_json::to_string(&(auth, &account.tls)).map_err(|_| Error::Configuration)?;

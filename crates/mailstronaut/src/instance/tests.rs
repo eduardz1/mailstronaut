@@ -13,7 +13,10 @@ fn private_bus() {
     );
 }
 
-async fn activate(connection: &Connection, data: HashMap<String, OwnedValue>) -> zbus::Result<()> {
+async fn activate(
+    connection: &Connection,
+    data: HashMap<String, OwnedVariant>,
+) -> zbus::Result<()> {
     connection
         .call_method(Some(NAME), PATH, Some(INTERFACE), "Activate", &(data,))
         .await?
@@ -25,7 +28,7 @@ struct Unresponsive;
 
 #[zbus::interface(name = "org.freedesktop.Application")]
 impl Unresponsive {
-    async fn activate(&self, platform_data: HashMap<String, OwnedValue>) {
+    async fn activate(&self, platform_data: HashMap<String, OwnedVariant>) {
         drop(platform_data);
         std::future::pending::<()>().await;
     }
@@ -91,7 +94,7 @@ async fn private_ownership_activation_conflicts_shutdown_and_timeout() {
     assert!(
         activate(
             &client,
-            HashMap::from([(PROFILE_KEY.to_owned(), OwnedValue::from(false))]),
+            HashMap::from([(PROFILE_KEY.to_owned(), OwnedVariant::from(false))]),
         )
         .await
         .is_err(),
@@ -109,13 +112,11 @@ async fn private_ownership_activation_conflicts_shutdown_and_timeout() {
     next.close().await.expect("release next owner");
 
     let held = zbus::connection::Builder::session()
-        .expect("private bus")
         .serve_at(PATH, Unresponsive)
-        .expect("unresponsive interface")
         .build()
         .await
         .expect("unresponsive connection");
-    held.request_name_with_flags(NAME, fdo::RequestNameFlags::DoNotQueue.into())
+    held.request_name_with_flags(NAME, fdo::RequestNameFlags::DO_NOT_QUEUE)
         .await
         .expect("held name");
     let started = std::time::Instant::now();

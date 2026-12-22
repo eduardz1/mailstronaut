@@ -83,7 +83,10 @@ impl Filters {
     fn apply(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         let (start, end) = match self.dates.read(cx).date_time() {
             DateTime::Range(start, end) => {
-                (start.map(|date| date.date()), end.map(|date| date.date()))
+                let day = |at: Option<jiff::civil::DateTime>| {
+                    at.and_then(|at| crate::civil::naive_date(at.date()))
+                };
+                (day(start), day(end))
             }
             DateTime::Single(_) => (None, None),
         };
@@ -127,6 +130,14 @@ impl Render for Filters {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let zone = self.zone.parse::<chrono_tz::Tz>().unwrap_or(chrono_tz::UTC);
         let today = chrono::Utc::now().with_timezone(&zone).date_naive();
+        let presets = crate::civil::date(today)
+            .zip(crate::civil::date(today - chrono::Days::new(29)))
+            .map_or_else(Vec::new, |(today, month_ago)| {
+                vec![
+                    DateRangePreset::range("Today", today, today),
+                    DateRangePreset::range("Last 30 days", month_ago, today),
+                ]
+            });
         div()
             .w(px(360.))
             .flex()
@@ -140,14 +151,7 @@ impl Render for Filters {
                 DatePicker::new(&self.dates)
                     .cleanable(true)
                     .placeholder("Any date")
-                    .presets(vec![
-                        DateRangePreset::range("Today", today, today),
-                        DateRangePreset::range(
-                            "Last 30 days",
-                            today - chrono::Days::new(29),
-                            today,
-                        ),
-                    ]),
+                    .presets(presets),
             )
             .child(
                 div()

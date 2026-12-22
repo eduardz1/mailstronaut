@@ -1,6 +1,7 @@
 //! Bounded, passive Blitz HTML layout and CPU rasterization, without window or I/O authority.
 
 mod links;
+mod night;
 #[cfg(test)]
 mod privacy;
 mod resources;
@@ -18,11 +19,17 @@ use std::sync::{
 use blitz_traits::net::{NetHandler, NetProvider, Request};
 
 /// Maximum decoded HTML accepted by the reader.
-pub const MAX_HTML_BYTES: usize = 256 * 1024;
+pub const MAX_HTML_BYTES: usize = 2 * 1024 * 1024;
+/// Maximum document nodes; large newsletters use a few thousand.
+pub const MAX_NODES: usize = 40_000;
+/// Maximum element nesting. Layout recurses, so callers need a matching stack.
+pub const MAX_DEPTH: usize = 400;
+/// Stack for a thread which lays out documents nested up to [`MAX_DEPTH`].
+pub const LAYOUT_STACK: usize = 64 * 1024 * 1024;
 /// Maximum width or height of a viewport raster.
 pub const MAX_SIDE: u32 = 4096;
-/// Maximum raster pixels, independently of its aspect ratio.
-pub const MAX_PIXELS: u64 = 8_000_000;
+/// Maximum raster pixels; enough to fill a high-density 4K display.
+pub const MAX_PIXELS: u64 = 16_777_216;
 
 /// Redacted boundary errors; mail bodies and URLs never enter diagnostics.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -31,7 +38,7 @@ pub enum Error {
     ContentLimit,
     /// Invalid, excessive or overflowing viewport dimensions.
     Dimensions,
-    /// Supplied images exceed encoded, decoded, count or dimension budgets.
+    /// A supplied image exceeds encoded, decoded, count or dimension budgets.
     ResourceLimit,
     /// Invalid/ambiguous CID, unsupported image, invalid encoding or MIME mismatch.
     InvalidResource,
@@ -56,6 +63,10 @@ pub struct Frame {
     pub height: u32,
     /// RGBA bytes in row-major order.
     pub pixels: Vec<u8>,
+    /// CSS document position of the raster's left edge, after clamping to the content.
+    pub origin_x: f64,
+    /// CSS document position of the raster's top edge, after clamping to the content.
+    pub origin_y: f64,
     /// CSS content width, bounded independently from the viewport raster.
     pub content_width: f64,
     /// CSS content height; the host may use this for its native scrollbar.
@@ -94,16 +105,30 @@ fn sanitize(input: &str, images: Arc<resources::Images>) -> Result<String, Error
     if input.len() > MAX_HTML_BYTES {
         return Err(Error::ContentLimit);
     }
-    let cleaned = ammonia::Builder::default()
+    let mut cleaner = ammonia::Builder::default();
+    cleaner
         .add_tags(&[
-            "style", "table", "thead", "tbody", "tfoot", "tr", "td", "th", "col", "colgroup",
+            "style", "font", "table", "thead", "tbody", "tfoot", "tr", "td", "th", "col",
+            "colgroup",
         ])
         .rm_clean_content_tags(&["style"])
         .add_clean_content_tags(&[
             "script", "iframe", "object", "embed", "form", "button", "textarea", "select",
             "template", "video", "audio", "canvas", "svg", "math",
         ])
-        .add_generic_attributes(&["style", "class", "align", "width", "height", "bgcolor"])
+        .add_generic_attributes(&[
+            "style",
+            "class",
+            "align",
+            "valign",
+            "width",
+            "height",
+            "bgcolor",
+            "border",
+            "cellpadding",
+            "cellspacing",
+        ])
+        .add_tag_attributes("font", &["color", "face", "size"])
         .add_tag_attributes("td", &["colspan", "rowspan"])
         .add_tag_attributes("th", &["colspan", "rowspan"])
         .add_url_schemes(&["cid", "mailstronaut-resource"])
@@ -115,13 +140,49 @@ fn sanitize(input: &str, images: Arc<resources::Images>) -> Result<String, Error
             } else {
                 Some(value.into())
             }
-        })
-        .clean(input);
-    let output = cleaned.to_string();
+        });
+    let mut output = String::new();
+    // The sanitizer works on fragments, which have no body element. Senders put the page
+    // colour there, so its attributes pass through the same rules on a stand-in element.
+    if let Some(attributes) = body_attributes(input) {
+        let element = cleaner
+            .clean(&format!("<div {attributes}></div>"))
+            .to_string();
+        if let Some(attributes) = element
+            .strip_prefix("<div")
+            .and_then(|element| element.strip_suffix("></div>"))
+        {
+            output = format!("<body{attributes}>");
+        }
+    }
+    output.push_str(&cleaner.clean(input).to_string());
     if output.len() > MAX_HTML_BYTES * 2 {
         return Err(Error::ContentLimit);
     }
     Ok(output)
+}
+
+/// The source text of the first body tag's attributes, without its closing bracket.
+fn body_attributes(input: &str) -> Option<&str> {
+    let start = input.as_bytes().windows(6).position(|window| {
+        window[..5].eq_ignore_ascii_case(b"<body")
+            && (window[5].is_ascii_whitespace() || window[5] == b'>')
+    })?;
+    let rest = input.get(start + 5..)?;
+    let mut quote = None;
+    let end = rest.bytes().position(|byte| match (quote, byte) {
+        (None, b'"' | b'\'') => {
+            quote = Some(byte);
+            false
+        }
+        (Some(open), _) if open == byte => {
+            quote = None;
+            false
+        }
+        (None, b'>') => true,
+        _ => false,
+    })?;
+    rest.get(..end)
 }
 
 /// Rasterize passive HTML using Blitz and the existing Vello CPU backend.
@@ -154,8 +215,10 @@ pub fn render_with_images(
     let view = View {
         width,
         height,
+        window_height: height,
         scale: 1.0,
         dark,
+        paper: if dark { [10, 10, 10] } else { [255; 3] },
         scroll_x: 0.0,
         scroll_y: 0.0,
     };
@@ -176,8 +239,32 @@ mod tests {
         assert!(html.contains("Safe body"));
     }
     #[test]
+    fn body_colours_survive_with_the_same_rules_as_every_other_element() {
+        for (html, kept) in [
+            (
+                "<html><BODY bgcolor='#123456' onload='PRIVATE()'>Hi",
+                "<body bgcolor=\"#123456\">",
+            ),
+            (
+                "<body style=\"background:#fff;font-family:'a>b'\">Hi",
+                "<body style=\"background:#fff;font-family:'a&gt;b'\">",
+            ),
+            ("<body>Hi", "<body>"),
+            ("<p>Hi", "<p>"),
+            ("<body style='unterminated>Hi", ""),
+        ] {
+            let clean = sanitize(html, Arc::default()).expect("bounded sanitizer");
+            assert!(clean.starts_with(kept), "{clean}");
+            assert!(!clean.contains("PRIVATE"));
+        }
+        let frame =
+            render("<body style='background:#00ff00'>", 20, 20, false).expect("page colour");
+        assert_eq!(frame.pixels[..4], [0, 255, 0, 255]);
+    }
+
+    #[test]
     fn rejects_invalid_sizes_and_oversized_input_before_rendering() {
-        for (width, height) in [(0, 1), (1, 0), (4097, 1), (4096, 4096)] {
+        for (width, height) in [(0, 1), (1, 0), (4097, 1), (1, 4097)] {
             assert!(matches!(
                 render("", width, height, false),
                 Err(Error::Dimensions)
@@ -259,10 +346,14 @@ mod tests {
     #[test]
     fn rejects_excessive_dom_nodes_and_nesting() {
         assert!(matches!(
-            render(&"<br>".repeat(4096), 100, 100, false),
+            render(&"<br>".repeat(MAX_NODES), 100, 100, false),
             Err(Error::ContentLimit)
         ));
-        let deep = format!("{}text{}", "<div>".repeat(130), "</div>".repeat(130));
+        let deep = format!(
+            "{}text{}",
+            "<div>".repeat(MAX_DEPTH + 2),
+            "</div>".repeat(MAX_DEPTH + 2)
+        );
         assert!(matches!(
             render(&deep, 100, 100, false),
             Err(Error::ContentLimit)

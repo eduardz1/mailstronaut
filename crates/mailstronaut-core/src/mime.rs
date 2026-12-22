@@ -1,5 +1,7 @@
 //! Bounded, untrusted MIME projections. HTML requires sanitization before rendering.
 
+mod page;
+
 use core::ops::Range;
 
 use mail_parser::{AddressList, MessageParser, MessagePart, PartFlags, PartKind};
@@ -19,7 +21,9 @@ pub const MAX_PARTS: usize = 256;
 /// Maximum retained attachment descriptors.
 pub const MAX_ATTACHMENTS: usize = 64;
 /// Maximum decoded bytes retained for each body alternative.
-pub const MAX_BODY_BYTES: usize = 256 * 1024;
+pub const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
+/// Maximum decoded bytes in one image shown inside an HTML body.
+pub const MAX_INLINE_BYTES: usize = 8 * 1024 * 1024;
 /// Maximum retained bytes in an individual decoded header field.
 pub const MAX_HEADER_BYTES: usize = 4096;
 /// Maximum retained addresses or ancestry identifiers in one header list.
@@ -83,14 +87,12 @@ pub struct Attachment {
     pub raw_body: Range<usize>,
 }
 
-/// Transfer-decoded local PNG/JPEG bytes; pixel validation belongs to the renderer.
+/// Transfer-decoded bytes of a part the HTML shows inline; pixel validation belongs to the renderer.
 /// No filename or sender-provided path is used to read this resource.
 #[derive(Clone)]
 pub struct InlineRaster {
     /// Exact, message-local MIME Content-ID.
     pub content_id: String,
-    /// Declared image/png or image/jpeg type, still requiring a signature check.
-    pub media_type: String,
     /// Compressed raster bytes after MIME transfer decoding.
     pub bytes: Vec<u8>,
 }
@@ -154,7 +156,7 @@ pub struct Projection {
     pub attachments: Vec<Attachment>,
     /// Root headers.
     pub headers: Headers,
-    /// First HTML alternative, if any; unsanitized.
+    /// HTML of the body, if the sender wrote any; unsanitized.
     pub html: Option<String>,
     /// Original bytes, bounded by `MAX_INPUT_BYTES`.
     pub original: Vec<u8>,
@@ -164,21 +166,24 @@ pub struct Projection {
     pub revision: [u8; 32],
     /// Parsing and truncation state.
     pub status: Status,
-    /// First plain-text alternative, if any.
+    /// Plain text of the body, if the sender wrote any.
     pub text: Option<String>,
 }
 
 impl Projection {
-    /// Decode unambiguous root-message raster parts using the MIME library.
+    /// Whether the HTML body shows this part, so that it is not a separate attachment.
+    fn embeds(&self, cid: &str) -> bool {
+        !cid.is_empty() && self.html.as_deref().is_some_and(|html| html.contains(cid))
+    }
+
+    /// Decode the root-message parts which the HTML body refers to, using the MIME library.
     ///
     /// This is blocking work for the message/render worker. It reparses the
     /// bounded original with the same parser limits and checks its revision.
-    /// Non-raster attachments stay unavailable to HTML; image dimensions and
-    /// decoded pixel budgets must additionally be checked by the renderer.
+    /// Image formats, dimensions and decoded pixel budgets are checked by the renderer.
     ///
     /// # Errors
-    /// Rejects changed/truncated originals, ambiguous IDs, bad transfer encoding,
-    /// parts above 4 MiB or aggregate compressed raster data above 16 MiB.
+    /// Rejects changed or truncated originals.
     pub fn inline_rasters(&self) -> Result<Vec<InlineRaster>, Error> {
         if self.status.encrypted_unsupported {
             return Ok(Vec::new());
@@ -202,57 +207,42 @@ impl Projection {
             let Some(cid) = part.content_id() else {
                 continue;
             };
-            if cid.len() > MAX_HEADER_BYTES {
+            // Images are recognised by content, since declared types are often wrong. One
+            // unusable image is left out alone instead of costing the message the others.
+            let affordable = part.decoded_len() <= MAX_INLINE_BYTES.min(MAX_INPUT_BYTES - total);
+            if cid.len() > MAX_HEADER_BYTES || !affordable || !self.embeds(cid) {
                 continue;
             }
-            let media_type = if part.is_content_type("image", "png") {
-                "image/png"
-            } else if part.is_content_type("image", "jpeg") {
-                "image/jpeg"
-            } else {
-                continue;
-            };
-            let descriptor = self.attachment_for_cid(cid).ok_or(Error::InlineResources)?;
-            if part.decoded_len() > 4 * 1024 * 1024
-                || !descriptor
-                    .media_type
-                    .as_deref()
-                    .is_some_and(|kind| kind.eq_ignore_ascii_case(media_type))
-                || usize::try_from(part.offset_body()).ok() != Some(descriptor.raw_body.start)
-                || usize::try_from(part.offset_end()).ok() != Some(descriptor.raw_body.end)
-            {
-                return Err(Error::InlineResources);
-            }
-            total = total
-                .checked_add(part.decoded_len())
-                .filter(|n| *n <= 16 * 1024 * 1024)
-                .ok_or(Error::InlineResources)?;
             let (bytes, problems) = part.decoded_checked();
-            if !problems.is_empty() || bytes.len() != part.decoded_len() {
-                return Err(Error::InlineResources);
+            if !problems.is_empty() || bytes.is_empty() {
+                continue;
             }
+            total += bytes.len();
             images.push(InlineRaster {
                 content_id: cid.into(),
-                media_type: media_type.into(),
                 bytes: bytes.into_owned(),
             });
         }
         Ok(images)
     }
 
-    /// Attachments a person can save separately. Only local raster types supported
-    /// by the HTML reader can be omitted as inline body images.
+    /// Attachments a person can save separately: everything except the images already
+    /// visible in the HTML body.
     #[must_use]
     pub fn listed_attachments(&self) -> Vec<(usize, &Attachment)> {
         self.attachments
             .iter()
             .enumerate()
             .filter(|(_, part)| {
-                let raster = part.media_type.as_deref().is_some_and(|kind| {
-                    kind.eq_ignore_ascii_case("image/png")
-                        || kind.eq_ignore_ascii_case("image/jpeg")
-                });
-                !(part.inline && part.content_id.is_some() && raster)
+                let image = part
+                    .media_type
+                    .as_deref()
+                    .is_some_and(|kind| kind.to_ascii_lowercase().starts_with("image/"));
+                !(image
+                    && part
+                        .content_id
+                        .as_deref()
+                        .is_some_and(|cid| self.embeds(cid)))
             })
             .collect()
     }
@@ -291,6 +281,36 @@ impl Projection {
         Ok(bytes.into_owned())
     }
 
+    /// The whole body as one HTML page, whichever alternatives the sender wrote. Parts of
+    /// a message written in pieces, as some programs do around images, keep their order.
+    ///
+    /// This is blocking work for the message/render worker. The result is as untrusted as
+    /// the message. `None` means there is nothing to show, or that it exceeds a limit.
+    #[must_use]
+    pub fn page(&self) -> Option<String> {
+        if self.status.encrypted_unsupported || self.original.len() > MAX_INPUT_BYTES {
+            return None;
+        }
+        let message = MessageParser::new()
+            .max_parts(MAX_PARTS)
+            .max_depth(32)
+            .max_encoded_nesting(0)
+            .parse(&self.original)?;
+        let assemble = |parts: &mut dyn Iterator<Item = MessagePart<'_>>| {
+            let mut page = String::new();
+            for part in parts {
+                let content = shown(part)?;
+                if page.len() + content.len() > MAX_BODY_BYTES {
+                    return None;
+                }
+                page.push_str(&content);
+            }
+            Some(page).filter(|page| !blank(page))
+        };
+        // Some programs send an empty HTML alternative beside the real text.
+        assemble(&mut message.html_body()).or_else(|| assemble(&mut message.text_body()))
+    }
+
     /// Native text-reader content. HTML is converted to inert Unicode text by
     /// the existing MIME library; no browser or remote resource is invoked.
     #[must_use]
@@ -303,27 +323,6 @@ impl Projection {
                     .as_deref()
                     .map(|html| std::borrow::Cow::Owned(mail_parser::html_to_text(html)))
             })
-    }
-
-    /// Resolve a CID only when exactly one root-message attachment has that ID.
-    #[must_use = "CID lookup has no effect unless its result is used."]
-    #[inline]
-    pub fn attachment_for_cid(&self, cid: &str) -> Option<&Attachment> {
-        if !valid_cid(cid) {
-            return None;
-        }
-        let mut matches = self
-            .attachments
-            .iter()
-            .filter(|part| part.content_id.as_deref() == Some(cid));
-        let first = matches.next()?;
-        if matches.next().is_some()
-            || self.status.attachments_truncated
-            || self.status.parts_truncated
-        {
-            return None;
-        }
-        Some(first)
     }
 }
 
@@ -446,8 +445,7 @@ fn inspect(part: MessagePart<'_>, status: &mut Status) {
 }
 
 /// Decode one bounded text alternative.
-fn body(candidate: Option<MessagePart<'_>>, status: &mut Status) -> Option<String> {
-    let part = candidate?;
+fn body(part: MessagePart<'_>, status: &mut Status) -> Option<String> {
     // Limit work before decoding. Charset conversion can expand the result.
     if part.raw_body().len() > MAX_BODY_BYTES {
         status.body_truncated = true;
@@ -461,6 +459,57 @@ fn body(candidate: Option<MessagePart<'_>>, status: &mut Status) -> Option<Strin
     }
     status.body_truncated |= end < text.len();
     Some(text[..end].to_owned())
+}
+
+/// One displayed part as HTML. Media parts are listed as attachments instead.
+fn shown(part: MessagePart<'_>) -> Option<String> {
+    if part.raw_body().len() > MAX_BODY_BYTES {
+        return None;
+    }
+    match part.kind() {
+        PartKind::Html => Some(part.text_checked()?.0.into_owned()),
+        PartKind::Text => {
+            let is = |name: &str, value: &str| {
+                part.content_type()
+                    .and_then(|kind| kind.attribute(name))
+                    .is_some_and(|found| found.eq_ignore_ascii_case(value))
+            };
+            let flow = page::Flow {
+                flowed: is("format", "flowed"),
+                delete_space: is("delsp", "yes"),
+            };
+            Some(page::html(&part.text_checked()?.0, flow))
+        }
+        _ => Some(String::new()),
+    }
+}
+
+/// Whether a page would show neither words nor a picture.
+fn blank(html: &str) -> bool {
+    !html.to_ascii_lowercase().contains("<img") && mail_parser::html_to_text(html).trim().is_empty()
+}
+
+/// The text of every body part of one kind, in order.
+fn bodies<'a>(
+    parts: impl Iterator<Item = MessagePart<'a>>,
+    accept: impl Fn(PartKind<'a>) -> bool,
+    status: &mut Status,
+) -> Option<String> {
+    let mut result: Option<String> = None;
+    for part in parts.filter(|part| accept(part.kind())) {
+        let Some(text) = body(part, status) else {
+            continue;
+        };
+        match &mut result {
+            None => result = Some(text),
+            Some(all) if all.len() + text.len() < MAX_BODY_BYTES => {
+                all.push('\n');
+                all.push_str(&text);
+            }
+            Some(_) => status.body_truncated = true,
+        }
+    }
+    result
 }
 
 /// Parse a bounded RFC 5322 message without fetching resources or executing HTML.
@@ -508,16 +557,14 @@ pub fn project(raw: &[u8]) -> Result<Projection, Error> {
     let (text, html, preview) = if status.encrypted_unsupported {
         (None, None, None)
     } else {
-        let text = body(
-            message
-                .text_body()
-                .find(|part| matches!(part.kind(), PartKind::Text)),
+        let text = bodies(
+            message.text_body(),
+            |kind| matches!(kind, PartKind::Text),
             &mut status,
         );
-        let html = body(
-            message
-                .html_body()
-                .find(|part| matches!(part.kind(), PartKind::Html)),
+        let html = bodies(
+            message.html_body(),
+            |kind| matches!(kind, PartKind::Html),
             &mut status,
         );
         let source = text

@@ -71,7 +71,7 @@ pub fn context(account: &Account) -> Result<String, Error> {
         &account.auth,
         &account.tls,
     ))?;
-    Ok(format!("{:x}", Sha256::digest(public)))
+    Ok(hex::encode(Sha256::digest(public)))
 }
 
 impl Store {

@@ -79,14 +79,18 @@ fn detached(cx: &AsyncApp) {
     });
 }
 
-fn open_workspace(
+#[expect(
+    clippy::future_not_send,
+    reason = "Native windows open on GPUI's UI executor with its non-Send context."
+)]
+async fn open_workspace(
     cx: &AsyncApp,
     runtime: Arc<tokio::runtime::Runtime>,
     services: crate::Services,
 ) -> gpui::WeakEntity<crate::workspace::Workspace> {
-    cx.update(|cx| {
+    let opening = cx.update(|cx| {
         assert!(cx.graphical_environment().is_some());
-        let (_, view) = gpui::open_window(
+        gpui::open_window(
             gpui::WindowOptions {
                 app_id: Some(include_str!("../../../assets/app-id").into()),
                 ..gpui::component::TitleBar::window_options()
@@ -98,9 +102,9 @@ fn open_workspace(
                 })
             },
         )
-        .expect("actual synthetic workspace");
-        view.downgrade()
-    })
+    });
+    let (_, view) = opening.await.expect("actual synthetic workspace");
+    view.downgrade()
 }
 
 #[expect(
@@ -176,7 +180,7 @@ async fn scenario(cx: &mut AsyncApp, root: PathBuf, environment: GraphicalEnviro
         let attach =
             cx.update(|cx| cx.request_windowing(WindowingRequest::Windowed(environment.clone())));
         attach.await.expect("native Wayland attachment");
-        let workspace = open_workspace(cx, runtime.clone(), services.clone());
+        let workspace = open_workspace(cx, runtime.clone(), services.clone()).await;
         assert!(
             workspace
                 .upgrade()

@@ -38,3 +38,7 @@ Current GPUI mailbox List, passive selection, explicit confirmation, overlapping
 flag/query/body work and canonical unread repaint results are in
 [P06-gpui-mailbox.md](P06-gpui-mailbox.md). Earlier X11 mailbox walkthroughs remain
 historical frontend evidence.
+
+The current interface, HTML and plain-text reading, dark mail and downloads in progress
+are recorded in [P06-daily-use.md](P06-daily-use.md). It supersedes the screenshots of
+earlier layouts, and the fixed coordinates in their scripts.

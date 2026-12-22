@@ -25,7 +25,6 @@ mod tests {
             .expect("bounded transfer decode");
         assert_eq!(images.len(), 1);
         assert_eq!(images[0].content_id, "local");
-        assert_eq!(images[0].media_type, "image/png");
         assert_eq!(
             images[0].bytes, b"abc",
             "raster signature remains the renderer's separate check"
@@ -38,44 +37,30 @@ mod tests {
     }
 
     #[test]
-    fn inline_rasters_reject_ambiguity_bad_encoding_truncation_and_size() {
-        let part = "--x\r\nContent-Type: image/png\r\nContent-ID: <local>\r\nContent-Transfer-Encoding: base64\r\n\r\nYWJj\r\n";
-        for (case, parts) in [
-            part.repeat(2),
-            part.replace("YWJj", "%%%"),
-            part.replace("base64", "unknown"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let projection = mime::project(&inline_message(&parts)).expect("synthetic MIME");
-            assert!(
-                matches!(projection.inline_rasters(), Err(Error::InlineResources)),
-                "invalid inline raster case {case}"
-            );
-        }
-        let opaque = mime::project(&inline_message(&part.replace("<local>", "<../opaque>")))
-            .expect("opaque MIME identifier");
-        assert_eq!(
-            opaque.inline_rasters().expect("MIME IDs remain data")[0].content_id,
-            "../opaque",
-            "the renderer's stricter CID table rejects this key; MIME extraction never treats it as a path"
-        );
-        let mut projection = mime::project(&inline_message(part)).expect("MIME");
-        projection.status.attachments_truncated = true;
-        assert!(matches!(
-            projection.inline_rasters(),
-            Err(Error::InlineResources)
-        ));
+    fn an_unusable_inline_image_is_left_out_without_costing_the_others() {
+        let good = "--x\r\nContent-Type: image/jpg\r\nContent-ID: <local>\r\nContent-Transfer-Encoding: base64\r\n\r\nYWJj\r\n";
         let huge = format!(
             "--x\r\nContent-Type: image/png\r\nContent-ID: <local>\r\n\r\n{}\r\n",
-            "x".repeat(4 * 1024 * 1024 + 1)
+            "x".repeat(mime::MAX_INLINE_BYTES + 1)
         );
-        let projection = mime::project(&inline_message(&huge)).expect("bounded original");
-        assert!(matches!(
-            projection.inline_rasters(),
-            Err(Error::InlineResources)
-        ));
+        for bad in [good.replace("YWJj", "%%%"), huge] {
+            let raw = inline_message(&format!("{bad}{good}"));
+            let Ok(projection) = mime::project(&raw) else {
+                assert!(raw.len() > mime::MAX_INPUT_BYTES);
+                continue;
+            };
+            let images = projection.inline_rasters().expect("readable original");
+            assert_eq!(images.len(), 1);
+            assert_eq!(images[0].bytes, b"abc", "types are only a hint");
+        }
+        let unreferenced =
+            mime::project(&inline_message(&good.replace("<local>", "<other>"))).expect("MIME");
+        assert!(unreferenced.inline_rasters().expect("original").is_empty());
+        assert_eq!(
+            unreferenced.listed_attachments().len(),
+            1,
+            "an image the body does not show stays available as a file"
+        );
     }
 
     #[test]
@@ -115,8 +100,6 @@ mod tests {
             b"YWJj"
         );
         assert_eq!(result.attachments[0].decoded_size, 3);
-        assert!(result.attachment_for_cid("same").is_none());
-        assert!(result.attachment_for_cid("unknown").is_none());
     }
 
     #[test]
@@ -162,7 +145,6 @@ mod tests {
         assert!(result.status.parts_truncated);
         assert!(result.status.attachments_truncated);
         assert_eq!(result.attachments.len(), mime::MAX_ATTACHMENTS);
-        assert!(result.attachment_for_cid("missing").is_none());
     }
 
     #[test]
@@ -177,19 +159,6 @@ mod tests {
                 .map(|preview| return preview.text.as_str()),
             Some("hello world")
         );
-    }
-    #[test]
-    fn unique_cid_is_scoped_to_its_message() {
-        let raw = b"Content-Type: multipart/related; boundary=x\r\n\r\n--x\r\nContent-Type: text/html\r\n\r\n<img src=cid:one>\r\n--x\r\nContent-Type: image/png\r\nContent-ID: <one>\r\n\r\nabc\r\n--x--\r\n";
-        let result = mime::project(raw).expect("synthetic message");
-        assert_eq!(
-            result
-                .attachment_for_cid("one")
-                .map(|part| return part.decoded_size),
-            Some(3)
-        );
-        let other = mime::project(b"\r\nother").expect("other message");
-        assert!(other.attachment_for_cid("one").is_none());
     }
     #[test]
     fn inline_encrypted_text_suppresses_all_alternatives() {
@@ -225,13 +194,6 @@ mod tests {
         assert_eq!(preview.body_revision, result.revision);
     }
 
-    #[test]
-    fn malformed_cid_is_not_resolved() {
-        let raw = b"Content-Type: multipart/related; boundary=x\r\n\r\n--x\r\nContent-Type: text/html\r\n\r\n<img src=cid:bad>\r\n--x\r\nContent-Type: image/png\r\nContent-ID: <bad id>\r\n\r\nabc\r\n--x--\r\n";
-        let result = mime::project(raw).expect("message");
-        assert!(result.attachment_for_cid("bad id").is_none());
-        assert!(result.attachment_for_cid("").is_none());
-    }
     #[test]
     fn retained_headers_are_bounded_without_inventing_routing_addresses() {
         let subject = "é".repeat(mime::MAX_HEADER_BYTES);
@@ -273,12 +235,6 @@ mod tests {
         let attachment = &projected.attachments[0];
         assert!(attachment.name.is_none() && attachment.media_type.is_none());
         assert!(attachment.content_id.is_none());
-        assert!(projected.attachment_for_cid(&oversized).is_none());
-        assert!(
-            projected
-                .attachment_for_cid(&oversized[..mime::MAX_HEADER_BYTES])
-                .is_none()
-        );
         assert_eq!(
             projected.attachment_bytes(0).expect("original payload"),
             b"first"
@@ -319,7 +275,7 @@ fn listed_attachments_decode_exactly_and_skip_inline_body_images() {
     let original = concat!(
         "From: a@example.test\r\nTo: b@example.test\r\nSubject: Files\r\n",
         "MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n",
-        "--b\r\nContent-Type: text/plain\r\n\r\nBody.\r\n",
+        "--b\r\nContent-Type: text/html\r\n\r\n<img src='cid:logo@example.test'>\r\n",
         "--b\r\nContent-Type: application/pdf; name=\"r\u{e9}sum\u{e9}.pdf\"\r\n",
         "Content-Disposition: attachment; filename=\"report.pdf\"\r\n",
         "Content-Transfer-Encoding: base64\r\n\r\nU3ludGhldGljIGZpbGU=\r\n",

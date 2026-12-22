@@ -6,10 +6,7 @@
 use std::{collections::HashMap, os::unix::ffi::OsStrExt as _, path::Path, time::Duration};
 
 use async_channel::{Receiver, Sender, TrySendError};
-use zbus::{
-    Connection, fdo,
-    zvariant::{OwnedValue, Value},
-};
+use zbus::{Connection, OwnedVariant, Variant, fdo};
 
 const NAME: &str = include_str!("../../../assets/app-id");
 const PATH: &str = "/io/github/eduardz1/Mailstronaut";
@@ -52,7 +49,7 @@ struct Application {
 
 #[zbus::interface(name = "org.freedesktop.Application")]
 impl Application {
-    fn activate(&self, mut platform_data: HashMap<String, OwnedValue>) -> fdo::Result<()> {
+    fn activate(&self, mut platform_data: HashMap<String, OwnedVariant>) -> fdo::Result<()> {
         // A normal desktop Activate has no profile hint. Our executable adds one
         // so --config/--demo cannot silently activate a different declaration.
         if let Some(profile) = platform_data.remove(PROFILE_KEY) {
@@ -112,9 +109,8 @@ async fn launch_profile_mode(
     tokio::time::timeout(timeout, async {
         let (sender, activations) = async_channel::bounded(1);
         let connection = zbus::connection::Builder::session()
-            .map_err(|_| "The session bus is unavailable. Mailstronaut was not started.")?
             .method_timeout(timeout)
-            .max_queued(16)
+            .max_queued(const { std::num::NonZeroUsize::new(16).expect("nonzero queue") })
             .serve_at(
                 PATH,
                 Application {
@@ -122,12 +118,11 @@ async fn launch_profile_mode(
                     activations: sender,
                 },
             )
-            .map_err(|_| "Unable to register application activation.")?
             .build()
             .await
             .map_err(|_| "The session bus is unavailable. Mailstronaut was not started.")?;
         match connection
-            .request_name_with_flags(NAME, fdo::RequestNameFlags::DoNotQueue.into())
+            .request_name_with_flags(NAME, fdo::RequestNameFlags::DO_NOT_QUEUE)
             .await
         {
             Ok(fdo::RequestNameReply::PrimaryOwner | fdo::RequestNameReply::AlreadyOwner) => {
@@ -137,9 +132,9 @@ async fn launch_profile_mode(
                 }))
             }
             Err(zbus::Error::NameTaken) => {
-                let profile = OwnedValue::try_from(Value::from(profile))
+                let profile = OwnedVariant::try_from(Variant::from(profile))
                     .map_err(|_| "Unable to encode activation request.")?;
-                let platform_data = HashMap::from([(PROFILE_KEY.to_owned(), profile), (BACKGROUND_KEY.to_owned(), OwnedValue::from(background))]);
+                let platform_data = HashMap::from([(PROFILE_KEY.to_owned(), profile), (BACKGROUND_KEY.to_owned(), OwnedVariant::from(background))]);
                 connection
                     .call_method(Some(NAME), PATH, Some(INTERFACE), "Activate", &(platform_data,))
                     .await

@@ -6,7 +6,7 @@ resolver = "3"
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.98"
+rust-version = "1.100"
 license = "GPL-3.0-only"
 repository = "https://github.com/eduardz1/mailstronaut"
 description = "A local-first native Wayland email client"
@@ -17,39 +17,43 @@ readme = "../../README.md"
 # Add third-party dependencies here, when their implementation milestone begins.
 # The researched dependency list is in docs/DEPENDENCIES.md.
 [workspace.dependencies]
-gpui-kit = "=0.10.0"
-ashpd = { version = "=0.13.13", default-features = false, features = ["async-io"] }
-blitz-dom = { version = "=0.3.0-beta.2", default-features = false, features = ["system-fonts", "floats", "complex-scripts"] }
-blitz-html = { version = "=0.3.0-beta.2", default-features = false }
-blitz-paint = { version = "=0.3.0-beta.2", default-features = false }
-blitz-traits = { version = "=0.3.0-beta.2", default-features = false }
-anyrender = "=0.13.0"
-anyrender_vello_cpu = { version = "=0.17.0", features = ["multithreading"] }
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
-ammonia = "=4.2.4"
+gpui-kit = "=1.1.0"
+ashpd = { version = "=0.14.3", default-features = false, features = ["async-io"] }
+blitz-dom = { version = "=0.3.0-beta.8", default-features = false, features = ["system-fonts", "floats", "complex-scripts"] }
+blitz-html = { version = "=0.3.0-beta.8", default-features = false }
+blitz-paint = { version = "=0.3.0-beta.8", default-features = false }
+blitz-traits = { version = "=0.3.0-beta.8", default-features = false }
+anyrender = "=0.16.0"
+peniko = "=0.6.1"
+anyrender_vello_cpu = { version = "=0.20.0", features = ["multithreading"] }
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
+ammonia = "=4.2.6"
 async-channel = "=2.5.0"
 http = "1"
 http-body-util = "=0.1.5"
-hyper = { version = "=1.12.0", default-features = false, features = ["http1", "server"] }
-hyper-util = { version = "=0.1.21", default-features = false, features = ["tokio"] }
+hyper = { version = "=1.13.1", default-features = false, features = ["http1", "server"] }
+hyper-util = { version = "=0.1.22", default-features = false, features = ["tokio"] }
 oauth2 = { version = "=5.0.0", default-features = false, features = ["timing-resistant-secret-traits"] }
-reqwest = { version = "=0.12.28", default-features = false, features = ["rustls-tls-native-roots"] }
-zbus = { version = "=5.19.0", default-features = false, features = ["async-io"] }
-uuid = { version = "=1.29.0", features = ["v4"] }
-mail-parser = { version = "=1.0.0", features = ["full_encoding"] }
-mail-threading = "=0.1.3"
-rusqlite = { version = "=0.38.0", features = ["bundled"] }
-rusqlite_migration = "=2.4.1"
-sha2 = "=0.10.9"
-tempfile = "=3.23.0"
+reqwest = { version = "=0.13.5", default-features = false, features = ["rustls"] }
+zbus = { version = "=6.8.0", default-features = false, features = ["default-rt", "proxy", "service"] }
+uuid = { version = "=1.29.3", features = ["v4"] }
+linkify = "0.12.0"
+mail-parser = { version = "=1.0.6", features = ["full_encoding"] }
+mail-threading = "=0.1.5"
+rusqlite = { version = "=0.43.0", features = ["bundled"] }
+rusqlite_migration = "=2.9.0"
+sha2 = "=0.11.3"
+hex = "=0.4.3"
+tempfile = "=3.27.0"
 chrono-tz = "=0.10.4"
-chrono = "=0.4.45"
-regex = "=1.13.1"
+jiff = { version = "1.1.1", default-features = false }
+chrono = "=0.4.46"
+regex = "=1.13.2"
 iana-time-zone = "0.1"
-url = "=2.5.8"
-serde = { version = "=1.0.228", features = ["derive"] }
-serde_json = "=1.0.154"
-rustix = { version = "=1.1.6", features = ["process", "stdio", "fs"] }
+url = "=2.5.9"
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+rustix = { version = "=1.1.7", features = ["process", "stdio", "fs"] }
 snix-serde = { git = "https://git.snix.dev/snix/snix.git", rev = "f393b22aa9b8e0e74c9e8d67f15454409299e510" }
 mailstronaut-config = { path = "crates/mailstronaut-config" }
 mailstronaut-core = { path = "crates/mailstronaut-core" }
@@ -58,27 +62,27 @@ mailstronaut-mail = { path = "crates/mailstronaut-mail" }
 mailstronaut-priority = { path = "crates/mailstronaut-priority" }
 mailstronaut-search = { path = "crates/mailstronaut-search" }
 mailstronaut-models = { path = "crates/mailstronaut-models" }
-candle-core = { version = "=0.11.0", default-features = false }
-candle-nn = { version = "=0.11.0", default-features = false }
-candle-transformers = { version = "=0.11.0", default-features = false }
-tokenizers = { version = "=0.22.2", default-features = false, features = ["onig"] }
-oo7 = { version = "=0.6.0", default-features = false, features = ["async-std", "native_crypto"] }
+candle-core = { version = "=0.11.1", default-features = false }
+candle-nn = { version = "=0.11.1", default-features = false }
+candle-transformers = { version = "=0.11.1", default-features = false }
+tokenizers = { version = "=1.0.0", default-features = false, features = ["convert", "normalizers", "unigram", "wordpiece"] }
+oo7 = { version = "=0.7.3", default-features = false, features = ["async-std", "native_crypto"] }
 secrecy = "=0.10.3"
 async-imap = { version = "=0.12.0", default-features = false, features = ["runtime-tokio"] }
-tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12"] }
-rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs", "tls12"] }
+rustls = { version = "=0.23.49", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
 rustls-native-certs = "=0.8.5"
 rustls-pemfile = "2"
 futures-util = "=0.3.34"
 # async-imap's wire trace contains LOGIN/SASL commands and complete responses.
 # Compile those debug/trace records out even if RUST_LOG requests protocol trace.
-log = { version = "=0.4.34", features = ["max_level_info", "release_max_level_info"] }
+log = { version = "=0.4.35", features = ["max_level_info", "release_max_level_info"] }
 base64 = "=0.23.1"
 # Lexical mail search. Scoring, stemming and stop words are unused: results are tiered by
 # exactness and ordered by date, and one analyzer serves several languages.
 usearch = { version = "=2.26.6", default-features = false }
 tantivy = { version = "=0.27.0", default-features = false, features = ["mmap", "lz4-compression"] }
-lettre = { version = "=0.11.23", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls", "ring", "rustls-native-certs"] }
+lettre = { version = "=0.11.26", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls", "aws-lc-rs", "rustls-native-certs"] }
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "process", "io-util", "time", "sync", "net", "fs"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 directories = "6"

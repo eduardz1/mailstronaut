@@ -1,7 +1,7 @@
 //! Owned, bounded projections of library-parsed IMAP responses.
 
 use core::num::{NonZeroU32, NonZeroU64};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use async_imap::types::{Fetch, Flag, NameAttribute};
 use chrono::NaiveDate;
@@ -34,7 +34,8 @@ pub struct Folder {
 pub struct Metadata {
     /// Nonzero UID in the selected mailbox's UIDVALIDITY namespace.
     pub uid: NonZeroU32,
-    /// Original octets advertised by the server, checked again on PEEK.
+    /// Original octets advertised by the server. Some servers, iCloud among them, report a
+    /// size that differs from the message they send, so this only guides what to fetch.
     pub size: u32,
     /// Server INTERNALDATE as UTC seconds.
     pub received_at: i64,
@@ -91,8 +92,8 @@ impl Connection {
     /// server's civil INTERNALDATE. Empty gaps never become sequence-number work.
     ///
     /// # Errors
-    /// Invalid spans are rejected before I/O; malformed/out-of-range responses
-    /// retire the stream. Cancellation and timeouts also retire the stream.
+    /// Invalid spans are rejected before I/O. Malformed responses, cancellation and
+    /// timeouts retire the stream; UIDs nobody asked about are ignored.
     pub async fn search(
         &mut self,
         first: NonZeroU32,
@@ -117,15 +118,9 @@ impl Connection {
             session.uid_search(query).await.map_err(protocol_error)
         })
         .await?;
-        if found.len() > 1000
-            || found
-                .iter()
-                .any(|uid| *uid < first.get() || *uid > last.get())
-        {
-            return Err(Error::Protocol);
-        }
         let mut found = found
             .into_iter()
+            .filter(|uid| (first.get()..=last.get()).contains(uid))
             .filter_map(NonZeroU32::new)
             .collect::<Vec<_>>();
         found.sort_unstable();
@@ -134,10 +129,11 @@ impl Connection {
     }
 
     /// Fetch at most 50 messages' flags, size, INTERNALDATE and optional Gmail ID.
-    /// Missing UIDs are allowed: a message can be expunged after SEARCH.
+    /// Missing UIDs are allowed: a message can be expunged after SEARCH. One whose own
+    /// metadata is unusable is left out rather than failing its whole batch.
     ///
     /// # Errors
-    /// Rejects duplicates, invalid batches or malformed responses; retires failed streams.
+    /// Rejects invalid batches or malformed responses; retires failed streams.
     pub async fn metadata(
         &mut self,
         uids: &[NonZeroU32],
@@ -164,8 +160,7 @@ impl Connection {
                 .uid_fetch(sequence, query)
                 .await
                 .map_err(protocol_error)?;
-            let mut result = Vec::new();
-            let mut seen = BTreeSet::new();
+            let mut result = BTreeMap::new();
             let mut responses = 0;
             while let Some(fetch) = stream.try_next().await.map_err(protocol_error)? {
                 responses += 1;
@@ -184,13 +179,12 @@ impl Connection {
                 if fetch.size.is_none() {
                     continue;
                 }
-                if !seen.insert(uid) {
-                    return Err(Error::Protocol);
+                // A repeated record carries the newer flags.
+                if let Ok(entry) = metadata(&fetch, gmail) {
+                    result.insert(uid, entry);
                 }
-                result.push(metadata(&fetch, gmail)?);
             }
-            result.sort_unstable_by_key(|entry| entry.uid);
-            Ok(result)
+            Ok(result.into_values().collect())
         })
         .await?;
         self.session = Some(session);
@@ -198,19 +192,19 @@ impl Connection {
     }
 
     /// Fetch exactly one preflighted original using BODY.PEEK[], never BODY[].
-    /// Returns None if it was expunged. Rejects size changes rather than caching
-    /// a partial/different original. Attachments are not separately downloaded.
+    /// Returns None if it was expunged. The literal's own length decides what the original
+    /// is, whatever size the server advertised. Attachments are not separately downloaded.
     ///
     /// # Errors
-    /// Rejects oversized mail before sending a FETCH; response/UID/size errors
-    /// retire the session. The upstream parser's allocation ceiling remains a
-    /// separate resource-hardening gate (see P04 evidence).
+    /// Rejects oversized mail before sending a FETCH; response errors retire
+    /// the session. The upstream parser's allocation ceiling remains a separate
+    /// resource-hardening gate (see P04 evidence).
     pub async fn peek(
         &mut self,
         expected: &Metadata,
         cancel: &CancellationToken,
     ) -> Result<Option<MessageData>, Error> {
-        if expected.size == 0 || expected.size > MAX_ORIGINAL {
+        if expected.size > MAX_ORIGINAL {
             return Err(Error::ResponseLimit);
         }
         let gmail = self.supports("X-GM-EXT-1");
@@ -233,15 +227,18 @@ impl Connection {
                     return Err(Error::ResponseLimit);
                 }
                 let Some(body) = fetch.body() else { continue };
+                if fetch.uid != Some(expected.uid.get()) || body.is_empty() {
+                    continue;
+                }
                 let observed = metadata(&fetch, gmail)?;
-                if result.is_some()
-                    || observed.uid != expected.uid
-                    || observed.size != expected.size
-                    || body.len() != expected.size as usize
-                    || observed.gmail_id != expected.gmail_id
-                {
+                let size = u32::try_from(body.len())
+                    .ok()
+                    .filter(|size| *size <= MAX_ORIGINAL)
+                    .ok_or(Error::ResponseLimit)?;
+                if observed.gmail_id != expected.gmail_id {
                     return Err(Error::Protocol);
                 }
+                let observed = Metadata { size, ..observed };
                 result = Some(MessageData {
                     metadata: observed,
                     original: body.to_vec(),

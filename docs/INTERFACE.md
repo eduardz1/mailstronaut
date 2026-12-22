@@ -14,7 +14,7 @@ or rebuild one to reproduce a screenshot. A small amount of layout/composition
 code is expected; replacing an existing component requires a concrete limitation.
 
 The component mapping was audited with GPUI Kit 0.8.1. The project now pins
-0.10.0, which exposes multiline text through the standard Textarea's accessibility
+1.1.0. Since 0.10.0 it exposes multiline text through the standard Textarea's accessibility
 interface. [Native reader evidence](evidence/P01-accessibility.md#multiline-text-with-gpui-kit-0100).
 
 Use the published `gpui_kit` facade/reexports already selected by the workspace;
@@ -32,7 +32,7 @@ is appropriate only for a missing primitive, not for recreating a design system.
 | Subproblem | Component/API | Boundary |
 | --- | --- | --- |
 | Native window/theme | `Root`, `TitleBar`, `Theme::sync_system_appearance`/`change` | Keep native Wayland selection and actual platform/theme tests. |
-| HTML/text mode | [`TabBar::new(id).segmented()` and `Tab`](https://gpui-kit.com/component/tabs/) | Switch the existing Blitz and native text views; do not replace Blitz with the catalog's HTML/Markdown `TextView`. |
+| Message body | Blitz page for every message; `DropdownMenu` item "View as plain text" | HTML and plain text look the same to the reader, and nothing asks which one it is. Do not replace Blitz with the catalog's HTML/Markdown `TextView`. |
 | Read-only selectable native text | [`TextareaState`, `Textarea::readonly(true)`](https://gpui-kit.com/component/textarea/) | Decoded literal text, selection/copy and keyboard scrolling; not a custom editor. |
 | Reader actions/scrollbars | [`Toolbar`/`ToolbarGroup`](https://gpui-kit.com/component/toolbar/), [`ScrollableElement`, `vertical_scrollbar`, GPUI `ScrollHandle`](https://gpui-kit.com/component/scrollable/) | These do not implement viewport rasterization, HTML hit testing, selection, generations or accessibility. |
 | Explicit external links | `Button` + `DropdownMenu`/`PopupMenuItem::new().on_click`, invoking validated ASHPD portal action | Canonical web-link picker and current-viewport Blitz hits; never use default URL navigation. Caller-owned button focus, Ctrl+Shift+L and guarded deferred focus restoration support native keyboard use. See pin caveats below. |
@@ -75,7 +75,7 @@ not recreate/focus fields or trigger network work.
 | Subproblem | Component/API | Boundary |
 | --- | --- | --- |
 | Empty/unavailable/corrupt store | [`Empty`, `EmptyHeader/Title/Description/Content`](https://gpui-kit.com/component/empty/), persistent `Alert`, Retry `Button` | Distinguish empty from failure; [`AlertDialog`](https://gpui-kit.com/component/alert-dialog/) only for an explicitly destructive decision. |
-| Sync/rebuild progress and cancellation | `Button::loading(true)` or [`Spinner`](https://gpui-kit.com/component/spinner/), Cancel/Retry `Button`s; [`Progress`](https://gpui-kit.com/component/progress/) only with a measured total | Present actual engine state without a custom animation or invented percentage. |
+| Sync/rebuild progress and cancellation | `Button::loading(true)` or [`Spinner`](https://gpui-kit.com/component/spinner/), Cancel/Retry `Button`s; [`Progress`](https://gpui-kit.com/component/progress/) only with a measured total | Routine checks are silent: only a refresh the user asked for shows a spinner. A long first download shows one line with the account, folder, a measured total and Pause. No custom animation or invented percentage. |
 | Account errors, offline and partial coverage | `Alert`, [`StatusBar::left/right`](https://gpui-kit.com/component/status-bar/) | Keep useful cached mail visible and errors recoverable. |
 | Older paging | `ListDelegate::has_more/load_more` or explicit Load older `Button` | Backend cursor/UID scope remains authoritative; no whole-mailbox loading. |
 
@@ -127,7 +127,7 @@ requirements, not a claim that all those controls exist today.
 
 | Subproblem | Component/API | Boundary |
 | --- | --- | --- |
-| Priority grouping/highlight/overflow | List sections/headers, `Label`, `Icon`, `Badge::count`, semantic surfaces, Show all `Button` | Backend eligibility/expiry/order, one mailbox list; no new grouping engine or competing scroll area. |
+| Priority grouping/highlight/overflow | List sections/headers, `Label`, `Icon`, `Badge::count`, semantic surfaces, Show all `Button` | Backend eligibility/expiry/order, one mailbox list; the open message keeps its place until another is opened; no new grouping engine or competing scroll area. |
 | Deadline box/evidence/correction | [`GroupBox`](https://gpui-kit.com/component/group-box/), `Label`/`Icon`; clicked `Popover` or reader `DescriptionList`; `Dialog`/`Form`/`DatePicker`, Dismiss `Button` | Box below extracted preview, evidence available without hover, persisted correction/dismissal. The widget never infers a date or revives priority. |
 | Local model enablement/import/status | `SettingField::switch`, metadata `DescriptionList`, Import `Button`/portal, real `Progress`/`Spinner`, `Alert` | Explicit hashed installation only; no marketplace, remote endpoint, silent download or confidence dashboard. |
 

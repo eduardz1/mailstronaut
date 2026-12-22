@@ -12,12 +12,12 @@ use image::{ImageFormat, ImageReader, Limits};
 use crate::{Error, MAX_SIDE};
 
 /// Maximum number of supplied inline images per message.
-pub const MAX_INLINE_IMAGES: usize = 64;
-/// Maximum encoded bytes in one PNG or JPEG.
-pub const MAX_IMAGE_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_INLINE_IMAGES: usize = 256;
+/// Maximum encoded bytes in one image.
+pub const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
 /// Aggregate encoded bytes and retained RGBA pixels in a message's resource table.
 /// Decoder scratch space and renderer/font memory are additional, bounded separately.
-pub const MAX_RESOURCE_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_RESOURCE_BYTES: usize = 128 * 1024 * 1024;
 
 /// A transfer-decoded, message-local MIME image, supplied by the host.
 ///
@@ -27,8 +27,6 @@ pub const MAX_RESOURCE_BYTES: usize = 16 * 1024 * 1024;
 pub struct InlineImage<'a> {
     /// The MIME Content-ID without angle brackets or a `cid:` prefix.
     pub content_id: &'a str,
-    /// Declared MIME type; must match the PNG/JPEG signature.
-    pub media_type: &'a str,
     /// Transfer-decoded encoded image bytes, not a path or remotely fetched data.
     pub bytes: &'a [u8],
 }
@@ -44,65 +42,22 @@ struct Raster {
 pub struct Images(BTreeMap<String, Raster>);
 
 impl Images {
-    pub(crate) fn new(images: &[InlineImage<'_>]) -> Result<Self, Error> {
-        if images.len() > MAX_INLINE_IMAGES {
-            return Err(Error::ResourceLimit);
-        }
+    /// Decode every image that fits the budgets. One which does not is left out on its own,
+    /// so a broken signature logo never costs a message its photographs.
+    pub(crate) fn new(images: &[InlineImage<'_>]) -> Self {
         let generation = uuid::Uuid::new_v4();
         let mut output = Self::default();
-        let mut total = 0_usize;
-        for (index, image) in images.iter().enumerate() {
-            if !valid_id(image.content_id) || output.0.contains_key(image.content_id) {
-                return Err(Error::InvalidResource);
-            }
-            if image.bytes.len() > MAX_IMAGE_BYTES {
-                return Err(Error::ResourceLimit);
-            }
-            let format = image::guess_format(image.bytes).map_err(|_| Error::InvalidResource)?;
-            if !matches!(format, ImageFormat::Png | ImageFormat::Jpeg)
-                || !image.media_type.eq_ignore_ascii_case(match format {
-                    ImageFormat::Png => "image/png",
-                    _ => "image/jpeg",
-                })
+        let mut total = 0;
+        for (index, image) in images.iter().take(MAX_INLINE_IMAGES).enumerate() {
+            let url = format!("mailstronaut-resource://message/{generation}/{index}");
+            if !output.0.contains_key(image.content_id)
+                && let Ok((raster, size)) = decode(image, url, MAX_RESOURCE_BYTES - total)
             {
-                return Err(Error::InvalidResource);
+                total += size;
+                output.0.insert(image.content_id.to_owned(), raster);
             }
-            // Inspect dimensions before decoding or allocating the output pixels.
-            let mut header = ImageReader::with_format(Cursor::new(image.bytes), format);
-            header.limits(image_limits());
-            let (width, height) = header
-                .into_dimensions()
-                .map_err(|error| image_error(&error))?;
-            if width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE {
-                return Err(Error::ResourceLimit);
-            }
-            let decoded = usize::try_from(u64::from(width) * u64::from(height) * 4)
-                .map_err(|_| Error::ResourceLimit)?;
-            total = total
-                .checked_add(image.bytes.len())
-                .and_then(|n| n.checked_add(decoded))
-                .filter(|n| *n <= MAX_RESOURCE_BYTES)
-                .ok_or(Error::ResourceLimit)?;
-            let mut reader = ImageReader::with_format(Cursor::new(image.bytes), format);
-            reader.limits(image_limits());
-            let pixels = reader
-                .decode()
-                .map_err(|error| image_error(&error))?
-                .into_rgba8();
-            if pixels.dimensions() != (width, height) || pixels.len() != decoded {
-                return Err(Error::InvalidResource);
-            }
-            output.0.insert(
-                image.content_id.to_owned(),
-                Raster {
-                    url: format!("mailstronaut-resource://message/{generation}/{index}"),
-                    width,
-                    height,
-                    pixels: Arc::new(pixels.into_raw()),
-                },
-            );
         }
-        Ok(output)
+        output
     }
 
     pub(crate) fn resolve(&self, source: &str) -> Option<&str> {
@@ -119,12 +74,12 @@ impl Images {
 
     pub(crate) fn install(&self, document: &mut BaseDocument) {
         for image in self.0.values() {
-            // Use Blitz's public decoded-raster cache API. Never deliver encoded
-            // bytes to its unrestricted image decoder or to a network handler.
-            // Image responses use their exact URL; no request/node ID is needed.
+            // Fill Blitz's decoded-raster cache before parsing, so every image is found
+            // there. Encoded bytes never reach its unrestricted decoder or a network handler.
             document.load_resource(ResourceLoadResponse {
                 request_id: 0,
                 node_id: None,
+                request_url: image.url.clone(),
                 resolved_url: Some(image.url.clone()),
                 result: Ok(Resource::Image(
                     ImageType::Image,
@@ -135,6 +90,59 @@ impl Images {
             });
         }
     }
+}
+
+/// Decode one image, returning its cost against the message's remaining budget.
+fn decode(image: &InlineImage<'_>, url: String, budget: usize) -> Result<(Raster, usize), Error> {
+    if !valid_id(image.content_id) {
+        return Err(Error::InvalidResource);
+    }
+    if image.bytes.len() > MAX_IMAGE_BYTES {
+        return Err(Error::ResourceLimit);
+    }
+    // Declared types are often wrong ("image/jpg"); only the signature decides.
+    let format = image::guess_format(image.bytes).map_err(|_| Error::InvalidResource)?;
+    if !matches!(
+        format,
+        ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Gif | ImageFormat::WebP
+    ) {
+        return Err(Error::InvalidResource);
+    }
+    // Inspect dimensions before decoding or allocating the output pixels.
+    let mut header = ImageReader::with_format(Cursor::new(image.bytes), format);
+    header.limits(image_limits());
+    let (width, height) = header
+        .into_dimensions()
+        .map_err(|error| image_error(&error))?;
+    if width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE {
+        return Err(Error::ResourceLimit);
+    }
+    let decoded = usize::try_from(u64::from(width) * u64::from(height) * 4)
+        .map_err(|_| Error::ResourceLimit)?;
+    let size = image
+        .bytes
+        .len()
+        .checked_add(decoded)
+        .filter(|size| *size <= budget)
+        .ok_or(Error::ResourceLimit)?;
+    let mut reader = ImageReader::with_format(Cursor::new(image.bytes), format);
+    reader.limits(image_limits());
+    let pixels = reader
+        .decode()
+        .map_err(|error| image_error(&error))?
+        .into_rgba8();
+    if pixels.dimensions() != (width, height) || pixels.len() != decoded {
+        return Err(Error::InvalidResource);
+    }
+    Ok((
+        Raster {
+            url,
+            width,
+            height,
+            pixels: Arc::new(pixels.into_raw()),
+        },
+        size,
+    ))
 }
 
 fn image_limits() -> Limits {
@@ -182,7 +190,6 @@ mod tests {
     fn inline<'a>(id: &'a str, bytes: &'a [u8]) -> InlineImage<'a> {
         InlineImage {
             content_id: id,
-            media_type: "image/png",
             bytes,
         }
     }
@@ -196,14 +203,15 @@ mod tests {
 
     #[test]
     fn png_and_jpeg_paint_from_local_decoded_resources() {
-        for (format, media_type) in [
-            (ImageFormat::Png, "image/png"),
-            (ImageFormat::Jpeg, "image/jpeg"),
+        for format in [
+            ImageFormat::Png,
+            ImageFormat::Jpeg,
+            ImageFormat::Gif,
+            ImageFormat::WebP,
         ] {
             let bytes = encoded(8, 8, format);
             let images = [InlineImage {
                 content_id: "logo@example.test",
-                media_type,
                 bytes: &bytes,
             }];
             let frame =
@@ -245,7 +253,6 @@ mod tests {
         let a = render_with_images(HTML, &images, 100, 100, false).expect("A image");
         assert_eq!(pixel(&a, 16, 16), &[255, 0, 0, 255]);
         let retired = Images::new(&images)
-            .expect("resource table")
             .resolve("cid:logo@example.test")
             .expect("known CID")
             .to_owned();
@@ -279,13 +286,13 @@ mod tests {
         assert_eq!(pixel(&a_again, 16, 16), &[255, 0, 0, 255]);
     }
 
+    fn attempt(id: &str, bytes: &[u8]) -> Result<usize, Error> {
+        decode(&inline(id, bytes), String::new(), MAX_RESOURCE_BYTES).map(|(_, size)| size)
+    }
+
     #[test]
-    fn ambiguous_invalid_types_and_malformed_images_fail_without_private_diagnostics() {
+    fn invalid_images_are_left_out_without_private_diagnostics_or_losing_the_others() {
         let bytes = encoded(8, 8, ImageFormat::Png);
-        assert!(matches!(
-            Images::new(&[inline("duplicate", &bytes), inline("duplicate", &bytes)]),
-            Err(Error::InvalidResource)
-        ));
         for id in [
             "",
             ".",
@@ -300,33 +307,24 @@ mod tests {
             "with space",
             "世界",
         ] {
-            assert!(matches!(
-                Images::new(&[inline(id, &bytes)]),
-                Err(Error::InvalidResource)
-            ));
+            assert_eq!(attempt(id, &bytes), Err(Error::InvalidResource));
         }
-        for (media_type, data) in [
-            ("image/jpeg", bytes.as_slice()),
-            ("image/svg+xml", b"<svg/>".as_slice()),
-            ("image/png", b"PRIVATE_BODY".as_slice()),
-        ] {
-            let error = render_with_images(
-                "",
-                &[InlineImage {
-                    content_id: "PRIVATE_ID",
-                    media_type,
-                    bytes: data,
-                }],
-                10,
-                10,
-                false,
-            )
-            .expect_err("invalid image");
+        for data in [b"<svg/>".as_slice(), b"PRIVATE_BODY", &bytes[..20]] {
+            let error = attempt("PRIVATE_ID", data).expect_err("invalid image");
             assert_eq!(error, Error::InvalidResource);
             assert!(!format!("{error:?} {error}").contains("PRIVATE_"));
         }
-        let a = Images::new(&[inline("logo", &bytes)]).expect("A");
-        let b = Images::new(&[inline("logo", &bytes)]).expect("B");
+        let mixed = Images::new(&[
+            inline("broken", b"PRIVATE_BODY"),
+            inline("logo", &bytes),
+            inline("logo", b"later duplicate"),
+        ]);
+        assert!(mixed.resolve("cid:broken").is_none());
+        assert!(mixed.resolve("cid:logo").is_some());
+        let (a, b) = (
+            Images::new(&[inline("logo", &bytes)]),
+            Images::new(&[inline("logo", &bytes)]),
+        );
         assert_ne!(
             a.resolve("cid:logo"),
             b.resolve("cid:logo"),
@@ -339,38 +337,22 @@ mod tests {
     #[test]
     fn encoded_decoded_dimension_and_count_budgets_are_enforced() {
         let large = vec![0; MAX_IMAGE_BYTES + 1];
-        assert!(matches!(
-            Images::new(&[inline("large", &large)]),
-            Err(Error::ResourceLimit)
-        ));
-        let many = (0..=MAX_INLINE_IMAGES)
-            .map(|_| inline("unused", &[]))
-            .collect::<Vec<_>>();
-        assert!(matches!(Images::new(&many), Err(Error::ResourceLimit)));
+        assert_eq!(attempt("large", &large), Err(Error::ResourceLimit));
         let wide = encoded(MAX_SIDE + 1, 1, ImageFormat::Png);
-        assert!(matches!(
-            Images::new(&[inline("wide", &wide)]),
-            Err(Error::ResourceLimit)
-        ));
-        let bomb = encoded(4096, 1024, ImageFormat::Png);
-        assert!(bomb.len() < MAX_IMAGE_BYTES);
-        assert!(
-            matches!(
-                Images::new(&[inline("pixels", &bomb)]),
-                Err(Error::ResourceLimit)
-            ),
-            "small encoding cannot bypass decoded budget"
-        );
+        assert_eq!(attempt("wide", &wide), Err(Error::ResourceLimit));
         let tile = encoded(1024, 1024, ImageFormat::Png);
-        let group = [
-            inline("a", &tile),
-            inline("b", &tile),
-            inline("c", &tile),
-            inline("d", &tile),
-        ];
-        assert!(
-            matches!(Images::new(&group), Err(Error::ResourceLimit)),
-            "aggregate limit applies across images"
-        );
+        assert!(tile.len() < 1024 * 1024, "small encoding of large pixels");
+        let cost = attempt("tile", &tile).expect("within budget");
+        assert!(cost >= 1024 * 1024 * 4, "decoded pixels count");
+        let ids: Vec<_> = (0..64).map(|index| format!("tile{index}")).collect();
+        let group: Vec<_> = ids.iter().map(|id| inline(id, &tile)).collect();
+        let kept = Images::new(&group).0.len();
+        assert_eq!(kept, MAX_RESOURCE_BYTES / cost, "one budget per message");
+        let small = encoded(1, 1, ImageFormat::Png);
+        let ids: Vec<_> = (0..MAX_INLINE_IMAGES + 5)
+            .map(|index| format!("dot{index}"))
+            .collect();
+        let many: Vec<_> = ids.iter().map(|id| inline(id, &small)).collect();
+        assert_eq!(Images::new(&many).0.len(), MAX_INLINE_IMAGES);
     }
 }

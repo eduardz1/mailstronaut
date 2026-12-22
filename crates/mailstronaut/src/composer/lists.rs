@@ -2,7 +2,7 @@
 
 use gpui::base::StyledExt as _;
 use gpui::component::{
-    ActiveTheme as _, Disableable as _, WindowExt as _,
+    ActiveTheme as _, Disableable as _, Selectable as _, WindowExt as _,
     button::{Button, ButtonVariant, ButtonVariants as _},
     label::Label,
 };
@@ -61,16 +61,7 @@ impl Composer {
             .flex()
             .flex_col()
             .gap_2()
-            .child(
-                Button::new("new-message")
-                    .primary()
-                    .w_full()
-                    .label("New message")
-                    .tooltip("Ctrl+N")
-                    .disabled(self.busy() || self.store.is_none() || self.identities.is_empty())
-                    .on_click(cx.listener(|this, _, window, cx| this.compose_new(window, cx))),
-            )
-            .child(div().pt_2().font_semibold().text_sm().child("Drafts"))
+            .child(div().font_semibold().text_sm().child("Drafts"))
             .when(self.drafts.is_empty(), |view| {
                 view.child(Label::new("No saved drafts.").text_sm().text_color(muted))
             })
@@ -113,8 +104,12 @@ impl Composer {
             .justify_start()
             .label(subject(&draft.subject))
             .tooltip(SharedString::from(draft.account.clone()))
-            .disabled(self.busy() || open)
+            .selected(open)
+            .disabled(self.busy())
             .on_click(cx.listener(move |this, _, window, cx| {
+                if open {
+                    return;
+                }
                 this.switch(
                     Target::Saved {
                         account: account.clone(),

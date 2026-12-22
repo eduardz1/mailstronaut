@@ -163,9 +163,8 @@ and explicit tagged enums. Fields omitted above take these defaults: aliases `[]
 smtpUserName defaults to userName except for iCloud, where it defaults to the address; notifications enabled with private previews,
 background disabled/autostart false, theme system, privacy ask, complete history (no age
 limit) for sync, five-minute polling, 2 MiB analysis-body cap, model absent/rules only, 72-hour normal
-TTL and 168-hour cap. Absence of the entire priority section defaults to disabled
-until the setup screen explains its local behavior. Do not enable model downloads
-through a default. `schemaVersion` is mandatory; reject future versions with a
+TTL and 168-hour cap. Priority rules are on by default: they run only on this device and
+need no model. Do not enable model downloads through a default. `schemaVersion` is mandatory; reject future versions with a
 clear supported range. Do not rewrite a managed file during migrations.
 
 For an institutional account whose server uses a short login, edit the account's

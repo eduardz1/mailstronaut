@@ -47,6 +47,10 @@ for _ in {1..100}; do
   if dbus-send --session --dest=org.freedesktop.secrets --type=method_call --print-reply /org/freedesktop/secrets org.freedesktop.DBus.Peer.Ping > /dev/null 2>&1; then break; fi
   sleep 0.05
 done
+if [[ -n ${MAILSTRONAUT_DAILY_GUI_BINARY:-} ]]; then
+  bash experiments/daily/session.sh "$MAILSTRONAUT_DAILY_GUI_BINARY" "$root"
+  exit 0
+fi
 if [[ -n ${MAILSTRONAUT_ACCOUNT_GUI_BINARY:-} ]]; then
   bash experiments/p02-accounts/gui.sh "$MAILSTRONAUT_ACCOUNT_GUI_BINARY" "$root"
 fi

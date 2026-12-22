@@ -4,11 +4,7 @@
 
 use std::{collections::HashMap, fs::OpenOptions, io::Write as _, path::PathBuf, time::Duration};
 
-use zbus::{
-    Connection, fdo,
-    message::Header,
-    zvariant::{OwnedObjectPath, OwnedValue, Value},
-};
+use zbus::{Connection, OwnedObjectPath, OwnedVariant, Variant, fdo, message::Header};
 
 /// What the next dialog answers comes from a file the harness writes: `cancel`, `deny`, or
 /// one file URI per line. Every request is recorded, including any suggested name.
@@ -18,7 +14,7 @@ impl Chooser {
     fn answer(
         &self,
         method: &str,
-        options: &HashMap<String, OwnedValue>,
+        options: &HashMap<String, OwnedVariant>,
         header: &Header<'_>,
         connection: &Connection,
     ) -> fdo::Result<OwnedObjectPath> {
@@ -58,7 +54,7 @@ impl Chooser {
         };
         let mut results = HashMap::new();
         if response == 0 {
-            let uris = Value::from(uris)
+            let uris = Variant::from(uris)
                 .try_to_owned()
                 .map_err(|_| fdo::Error::Failed("fixture answer".into()))?;
             results.insert("uris".to_owned(), uris);
@@ -102,7 +98,7 @@ impl Chooser {
         &self,
         parent: &str,
         title: &str,
-        options: HashMap<String, OwnedValue>,
+        options: HashMap<String, OwnedVariant>,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] connection: &Connection,
     ) -> fdo::Result<OwnedObjectPath> {
@@ -119,7 +115,7 @@ impl Chooser {
         &self,
         parent: &str,
         title: &str,
-        options: HashMap<String, OwnedValue>,
+        options: HashMap<String, OwnedVariant>,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] connection: &Connection,
     ) -> fdo::Result<OwnedObjectPath> {
@@ -150,8 +146,8 @@ impl FileOpener {
     fn open_file(
         &self,
         parent: &str,
-        fd: zbus::zvariant::OwnedFd,
-        options: HashMap<String, OwnedValue>,
+        fd: zbus::OwnedFd,
+        options: HashMap<String, OwnedVariant>,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] connection: &Connection,
     ) -> fdo::Result<OwnedObjectPath> {
@@ -213,7 +209,7 @@ impl Notifier {
         clippy::needless_pass_by_value,
         reason = "zbus deserializes an owned notification dictionary."
     )]
-    fn add(&self, id: &str, notification: HashMap<String, OwnedValue>) -> fdo::Result<()> {
+    fn add(&self, id: &str, notification: HashMap<String, OwnedVariant>) -> fdo::Result<()> {
         let text = |key: &str| {
             notification
                 .get(key)
@@ -264,14 +260,11 @@ async fn private_secret_portal_response() {
     let expected = b"SYNTHETIC-PORTAL-SECRET-NOT-REAL";
     std::fs::write(fixture.join("portal-secret"), expected).expect("synthetic secret");
     let connection = zbus::connection::Builder::session()
-        .expect("private bus")
         .name("org.freedesktop.portal.Desktop")
-        .expect("portal name")
         .serve_at(
             PORTAL_PATH,
             Secrets(fixture, tokio::runtime::Handle::current()),
         )
-        .expect("secret portal")
         .build()
         .await
         .expect("private portal");
@@ -301,8 +294,8 @@ impl Secrets {
     )]
     fn retrieve_secret(
         &self,
-        fd: zbus::zvariant::OwnedFd,
-        options: HashMap<String, OwnedValue>,
+        fd: zbus::OwnedFd,
+        options: HashMap<String, OwnedVariant>,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] connection: &Connection,
     ) -> fdo::Result<OwnedObjectPath> {
@@ -329,7 +322,7 @@ impl Secrets {
         let (connection, response_path) = (connection.clone(), path.clone());
         self.1.spawn(async move {
             tokio::time::sleep(Duration::from_millis(100)).await;
-            let results: HashMap<String, OwnedValue> = HashMap::new();
+            let results: HashMap<String, OwnedVariant> = HashMap::new();
             connection
                 .emit_signal(
                     None::<&str>,
@@ -358,26 +351,20 @@ async fn serve_portals() {
         "this must never answer on a real session bus"
     );
     let connection = zbus::connection::Builder::session()
-        .expect("private bus")
         .name("org.freedesktop.portal.Desktop")
-        .expect("portal name")
         .serve_at(
             PORTAL_PATH,
             Chooser(root.clone(), tokio::runtime::Handle::current()),
         )
-        .expect("file chooser")
         .serve_at(
             PORTAL_PATH,
             FileOpener(Chooser(root.clone(), tokio::runtime::Handle::current())),
         )
-        .expect("attachment opener")
         .serve_at(PORTAL_PATH, Notifier(root.clone()))
-        .expect("notifications")
         .serve_at(
             PORTAL_PATH,
             Secrets(root.clone(), tokio::runtime::Handle::current()),
         )
-        .expect("secrets")
         .build()
         .await
         .expect("private portal");
@@ -394,7 +381,7 @@ async fn serve_portals() {
             let arguments = fields
                 .next()
                 .and_then(|value| value.parse::<i64>().ok())
-                .map_or_else(Vec::new, |generation| vec![Value::from(generation)]);
+                .map_or_else(Vec::new, |generation| vec![Variant::from(generation)]);
             std::fs::remove_file(&invoke).expect("consumed");
             connection
                 .emit_signal(

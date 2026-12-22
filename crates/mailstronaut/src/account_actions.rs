@@ -1,7 +1,9 @@
 //! Foreground account actions assembled from the existing encrypted/auth/mail APIs.
 
 use std::{
-    sync::Arc,
+    collections::HashMap,
+    num::NonZeroU32,
+    sync::{Arc, PoisonError},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -22,10 +24,6 @@ use tokio::sync::{Mutex, Semaphore};
 use tokio_util::sync::CancellationToken;
 
 const CANCELLED: &str = "Account operation cancelled.";
-const FETCH_STARTED: sync::Progress = sync::Progress {
-    completed: 0,
-    total: None,
-};
 /// Four active accounts at one connection each, per the architecture's initial target.
 const MAX_CONNECTIONS: usize = 4;
 /// A cycle examines at most this many newest UID windows per folder, while new mail keeps
@@ -40,6 +38,8 @@ const BACKFILL_WINDOWS: u32 = 16;
 /// A dropped connection is retried on a new connection this many times in one folder's
 /// cycle, before the cycle itself fails and waits.
 const DROP_RETRIES: u32 = 4;
+/// At most this many undeliverable messages are passed over in one folder.
+const MAX_UNREADABLE: usize = 64;
 /// One request for older mail stops after this many new messages.
 const OLDER_MESSAGES: u32 = 50;
 /// Or after this many UID windows, so that a folder of cached mail cannot hold it for long.
@@ -72,6 +72,8 @@ pub struct Cycle {
     /// A sent message's copy could not be appended to the Sent folder. It stays queued and is
     /// tried again by a later cycle.
     pub sent_copy_pending: bool,
+    /// Why some folder could not be read this time. The others were.
+    pub folder_failure: Option<imap::Error>,
 }
 
 /// What one request for older mail did.
@@ -106,23 +108,30 @@ impl SyncFailure {
     }
     fn from_sync(error: sync::Error) -> Self {
         match error {
-            sync::Error::Transport(error) => Self::from_imap(error),
+            sync::Error::Transport(error) | sync::Error::Message(_, error) => {
+                Self::from_imap(error)
+            }
             sync::Error::Storage(error) => Self::Retry(error.to_string()),
         }
     }
 }
+
+/// Messages a server could not deliver, by account and folder.
+type Unreadable = Arc<std::sync::Mutex<HashMap<(String, String), Vec<NonZeroU32>>>>;
 
 /// One encrypted backend and shared IMAP/SMTP refresh session for the workspace.
 #[derive(Clone)]
 pub struct Access {
     opened: Arc<Mutex<Option<Open>>>,
     connections: Arc<Semaphore>,
+    unreadable: Unreadable,
 }
 impl Default for Access {
     fn default() -> Self {
         Self {
             opened: Arc::default(),
             connections: Arc::new(Semaphore::new(MAX_CONNECTIONS)),
+            unreadable: Arc::default(),
         }
     }
 }
@@ -356,6 +365,7 @@ impl Access {
             before: if older { before } else { None },
             earliest,
             max_original: imap::MAX_ORIGINAL,
+            unreadable: Vec::new(),
         };
         sync::page(store, &mut connection, &request, cancel)
             .await
@@ -434,6 +444,7 @@ impl Access {
             before: resume,
             earliest: 0,
             max_original: imap::MAX_ORIGINAL,
+            unreadable: Vec::new(),
         };
         let mut older = Older {
             downloaded: 0,
@@ -448,12 +459,6 @@ impl Access {
             request.before = page.next_before;
             if page.next_before.is_none() || older.downloaded >= OLDER_MESSAGES {
                 break;
-            }
-            // One connection's receive budget is smaller than several windows of mail.
-            if page.downloaded > 0 {
-                connection = Self::connect(&opened, account, cancel)
-                    .await
-                    .map_err(failed)?;
             }
         }
         Ok(older)
@@ -606,6 +611,43 @@ impl Access {
             )
             .await?;
         }
+        let work = Work {
+            opened: &opened,
+            account,
+            store,
+            cancel,
+        };
+        self.read_folders(
+            work,
+            connection,
+            config,
+            &context,
+            (&roles, extra),
+            progress,
+            &mut cycle,
+        )
+        .await?;
+        Ok(cycle)
+    }
+
+    /// Arrivals and flags of every folder come before any history, so a long backfill never
+    /// delays new mail.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "One cycle's inputs are passed on together and used nowhere else."
+    )]
+    async fn read_folders(
+        &self,
+        work: Work<'_>,
+        mut connection: imap::Connection,
+        config: &Config,
+        context: &str,
+        (roles, extra): (&[(String, FolderRole)], &[String]),
+        progress: &(dyn Fn(&str, sync::Progress) + Sync),
+        cycle: &mut Cycle,
+    ) -> Result<(), SyncFailure> {
+        let account = work.account;
+        let inbox = account.folders.inbox.as_deref().unwrap_or("INBOX");
         let now = unix_seconds();
         let earliest = history_floor(config, now);
         let others = roles
@@ -622,29 +664,58 @@ impl Access {
         let folders: Vec<(&str, bool)> = core::iter::once((inbox, true))
             .chain(others.map(|name| (name, false)))
             .collect();
-        // Arrivals and flags of every folder come before any history, so a long backfill
-        // never delays new mail. The remaining server work can be cancelled.
-        for &(folder, is_inbox) in &folders {
-            progress(folder, FETCH_STARTED);
-            let request = folder_request(&account.id, &context, folder, is_inbox, earliest);
-            connection = Self::recent_pages(
-                &opened, account, store, connection, request, &mut cycle, cancel,
-            )
-            .await?;
+        for history in [false, true] {
+            for &(folder, is_inbox) in &folders {
+                let key = (account.id.clone(), folder.to_owned());
+                let mut request = folder_request(&account.id, context, folder, is_inbox, earliest);
+                request.unreadable = self.unreadable(&key);
+                let mut pass = FolderPass {
+                    request,
+                    cap_days: config.sync.initial_days,
+                    now,
+                    progress,
+                };
+                let result = if history {
+                    work.backfill_folder(connection, &mut pass, cycle).await
+                } else {
+                    work.recent_pages(connection, &mut pass.request, cycle)
+                        .await
+                };
+                self.remember_unreadable(key, pass.request.unreadable);
+                connection = match result {
+                    Ok(connection) => connection,
+                    // One folder the server will not give up must not keep the others from
+                    // arriving. If the account itself is unreachable, this connect fails.
+                    Err(sync::Error::Transport(error) | sync::Error::Message(_, error))
+                        if matches!(SyncFailure::from_imap(error), SyncFailure::Retry(_)) =>
+                    {
+                        cycle.folder_failure = Some(error);
+                        Self::connect(work.opened, account, work.cancel).await?
+                    }
+                    Err(error) => return Err(SyncFailure::from_sync(error)),
+                };
+            }
         }
-        for &(folder, is_inbox) in &folders {
-            let pass = FolderPass {
-                request: folder_request(&account.id, &context, folder, is_inbox, earliest),
-                cap_days: config.sync.initial_days,
-                now,
-                progress,
-            };
-            connection = Self::backfill_folder(
-                &opened, account, store, connection, pass, &mut cycle, cancel,
-            )
-            .await?;
+        Ok(())
+    }
+
+    fn unreadable(&self, key: &(String, String)) -> Vec<NonZeroU32> {
+        self.unreadable
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(key)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// For the life of the process: a restart gives such a message another chance.
+    fn remember_unreadable(&self, key: (String, String), uids: Vec<NonZeroU32>) {
+        if !uids.is_empty() {
+            self.unreadable
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(key, uids);
         }
-        Ok(cycle)
     }
 
     /// Append the copy of a sent message to the Sent folder. A refused copy stays queued for a
@@ -668,88 +739,6 @@ impl Access {
             cycle.sent_copy_pending = true;
             connection = Self::connect(opened, account, cancel).await?;
         }
-        Ok(connection)
-    }
-
-    /// Fetch the newest windows of a folder. The first `RECENT_WINDOWS` are always examined;
-    /// older ones only while they still bring new mail. Reconnects after any window that
-    /// downloaded: one connection's receive budget is smaller than several windows.
-    async fn recent_pages(
-        opened: &Open,
-        account: &Account,
-        store: &Handle,
-        mut connection: imap::Connection,
-        mut request: sync::Request<'_>,
-        cycle: &mut Cycle,
-        cancel: &CancellationToken,
-    ) -> Result<imap::Connection, SyncFailure> {
-        let mut drops = 0;
-        for index in 0..CYCLE_PAGES {
-            let page = match sync::page(store, &mut connection, &request, cancel).await {
-                Ok(page) => page,
-                Err(error) if drops < DROP_RETRIES && dropped(error, cancel) => {
-                    drops += 1;
-                    connection = Self::connect(opened, account, cancel).await?;
-                    continue;
-                }
-                Err(error) => return Err(SyncFailure::from_sync(error)),
-            };
-            cycle.downloaded += page.downloaded;
-            cycle.refreshed += page.refreshed;
-            if page.downloaded > 0 {
-                connection = Self::connect(opened, account, cancel).await?;
-            }
-            request.before = page.next_before;
-            let settled = index + 1 >= RECENT_WINDOWS && page.downloaded == 0;
-            if page.next_before.is_none() || settled {
-                break;
-            }
-        }
-        Ok(connection)
-    }
-
-    /// Advance one folder's history pass by up to `BACKFILL_WINDOWS` windows. A window that
-    /// downloaded nothing does not end the pass: cached mail and UID gaps are normal, and
-    /// the durable cursor carries the pass into the next cycle when this one runs out.
-    async fn backfill_folder(
-        opened: &Open,
-        account: &Account,
-        store: &Handle,
-        mut connection: imap::Connection,
-        pass: FolderPass<'_>,
-        cycle: &mut Cycle,
-        cancel: &CancellationToken,
-    ) -> Result<imap::Connection, SyncFailure> {
-        let mut drops = 0;
-        for _ in 0..BACKFILL_WINDOWS {
-            let step = match sync::backfill_step(
-                store,
-                &mut connection,
-                &pass.request,
-                pass.cap_days,
-                pass.now,
-                cancel,
-            )
-            .await
-            {
-                Ok(step) => step,
-                Err(error) if drops < DROP_RETRIES && dropped(error, cancel) => {
-                    drops += 1;
-                    connection = Self::connect(opened, account, cancel).await?;
-                    continue;
-                }
-                Err(error) => return Err(SyncFailure::from_sync(error)),
-            };
-            cycle.downloaded += step.downloaded;
-            (pass.progress)(pass.request.folder, step.progress);
-            if step.finished {
-                return Ok(connection);
-            }
-            if step.downloaded > 0 {
-                connection = Self::connect(opened, account, cancel).await?;
-            }
-        }
-        cycle.backfill_pending = true;
         Ok(connection)
     }
 
@@ -873,6 +862,139 @@ async fn submit_frozen(
     Ok(outcome)
 }
 
+/// What every folder of one automatic cycle shares.
+#[derive(Clone, Copy)]
+struct Work<'a> {
+    opened: &'a Open,
+    account: &'a Account,
+    store: &'a Handle,
+    cancel: &'a CancellationToken,
+}
+
+/// Decides whether a failed window is worth repeating on a new connection.
+#[derive(Default)]
+struct Recovery {
+    drops: u32,
+    suspect: Option<NonZeroU32>,
+}
+
+impl Recovery {
+    /// A lost connection is repeated a few times. A message whose reading fails twice in a
+    /// row is the likely cause, so it is passed over and the rest of the folder continues.
+    fn allows(
+        &mut self,
+        error: sync::Error,
+        request: &mut sync::Request<'_>,
+        cancel: &CancellationToken,
+    ) -> bool {
+        if !dropped(error, cancel) {
+            return false;
+        }
+        if let sync::Error::Message(uid, _) = error
+            && request.unreadable.len() < MAX_UNREADABLE
+        {
+            if self.suspect == Some(uid) {
+                request.unreadable.push(uid);
+                self.suspect = None;
+            } else {
+                self.suspect = Some(uid);
+            }
+            return true;
+        }
+        self.drops += 1;
+        self.drops <= DROP_RETRIES
+    }
+}
+
+impl Work<'_> {
+    async fn reconnect(&self) -> Result<imap::Connection, sync::Error> {
+        Access::connect(self.opened, self.account, self.cancel)
+            .await
+            .map_err(|failure| {
+                sync::Error::Transport(match failure {
+                    SyncFailure::Cancelled => imap::Error::Cancelled,
+                    SyncFailure::Stop(_) => imap::Error::Authentication,
+                    SyncFailure::Retry(_) => imap::Error::Disconnected,
+                })
+            })
+    }
+
+    /// Fetch the newest windows of a folder. The first `RECENT_WINDOWS` are always examined;
+    /// older ones only while they still bring new mail.
+    async fn recent_pages(
+        &self,
+        mut connection: imap::Connection,
+        request: &mut sync::Request<'_>,
+        cycle: &mut Cycle,
+    ) -> Result<imap::Connection, sync::Error> {
+        let mut recovery = Recovery::default();
+        let mut windows = 0;
+        while windows < CYCLE_PAGES {
+            let page = match sync::page(self.store, &mut connection, request, self.cancel).await {
+                Ok(page) => page,
+                Err(error) if recovery.allows(error, request, self.cancel) => {
+                    connection = self.reconnect().await?;
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            windows += 1;
+            cycle.downloaded += page.downloaded;
+            cycle.refreshed += page.refreshed;
+            request.before = page.next_before;
+            let settled = windows >= RECENT_WINDOWS && page.downloaded == 0;
+            if page.next_before.is_none() || settled {
+                break;
+            }
+        }
+        Ok(connection)
+    }
+
+    /// Advance one folder's history pass by up to `BACKFILL_WINDOWS` windows. A window that
+    /// downloaded nothing does not end the pass: cached mail and UID gaps are normal, and
+    /// the durable cursor carries the pass into the next cycle when this one runs out.
+    async fn backfill_folder(
+        &self,
+        mut connection: imap::Connection,
+        pass: &mut FolderPass<'_>,
+        cycle: &mut Cycle,
+    ) -> Result<imap::Connection, sync::Error> {
+        let mut recovery = Recovery::default();
+        let mut windows = 0;
+        while windows < BACKFILL_WINDOWS {
+            let step = match sync::backfill_step(
+                self.store,
+                &mut connection,
+                &pass.request,
+                pass.cap_days,
+                pass.now,
+                self.cancel,
+            )
+            .await
+            {
+                Ok(step) => step,
+                Err(error) if recovery.allows(error, &mut pass.request, self.cancel) => {
+                    connection = self.reconnect().await?;
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            windows += 1;
+            cycle.downloaded += step.downloaded;
+            // Only history that is really arriving is worth showing. Walking over cached
+            // mail to compare flags is routine, and a bar for it would never seem to end.
+            if step.downloaded > 0 {
+                (pass.progress)(pass.request.folder, step.progress);
+            }
+            if step.finished {
+                return Ok(connection);
+            }
+        }
+        cycle.backfill_pending = true;
+        Ok(connection)
+    }
+}
+
 /// One folder's place in an automatic cycle: its request, its history cap and the clock.
 struct FolderPass<'a> {
     request: sync::Request<'a>,
@@ -896,6 +1018,7 @@ const fn folder_request<'a>(
         before: None,
         earliest,
         max_original: imap::MAX_ORIGINAL,
+        unreadable: Vec::new(),
     }
 }
 
@@ -925,7 +1048,7 @@ fn dropped(error: sync::Error, cancel: &CancellationToken) -> bool {
     !cancel.is_cancelled()
         && matches!(
             error,
-            sync::Error::Transport(error)
+            sync::Error::Transport(error) | sync::Error::Message(_, error)
                 if matches!(SyncFailure::from_imap(error), SyncFailure::Retry(_))
         )
 }
@@ -1105,14 +1228,11 @@ mod tests {
         )
         .await
         .expect("private service");
-        let collection: zbus::zvariant::OwnedObjectPath = service
+        let collection: zbus::OwnedObjectPath = service
             .call("ReadAlias", &("default",))
             .await
             .expect("existing collection");
-        let (_, prompt): (
-            Vec<zbus::zvariant::OwnedObjectPath>,
-            zbus::zvariant::OwnedObjectPath,
-        ) = service
+        let (_, prompt): (Vec<zbus::OwnedObjectPath>, zbus::OwnedObjectPath) = service
             .call("Lock", &(vec![collection],))
             .await
             .expect("lock private keyring");

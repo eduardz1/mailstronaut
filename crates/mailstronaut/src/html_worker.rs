@@ -14,51 +14,31 @@ pub enum Content {
 }
 
 impl Content {
-    fn prepare(&self) -> Result<(Document, bool), mailstronaut_render::Error> {
-        let (html, images, mut omitted) = match self {
+    fn prepare(&self) -> Result<Document, mailstronaut_render::Error> {
+        let (html, images) = match self {
             Self::Demo => (
-                DEMO_HTML,
+                std::borrow::Cow::Borrowed(DEMO_HTML),
                 vec![InlineRaster {
                     content_id: "demo-badge".into(),
-                    media_type: "image/png".into(),
                     bytes: include_bytes!("../../../assets/inline-fixture.png").to_vec(),
                 }],
-                false,
             ),
-            Self::Mail(message) => {
-                let (images, omitted) = message
-                    .inline_rasters()
-                    .map_or_else(|_| (Vec::new(), true), |images| (images, false));
-                (
-                    message
-                        .html
-                        .as_deref()
-                        .ok_or(mailstronaut_render::Error::ContentLimit)?,
-                    images,
-                    omitted,
-                )
-            }
+            Self::Mail(message) => (
+                message
+                    .page()
+                    .ok_or(mailstronaut_render::Error::ContentLimit)?
+                    .into(),
+                message.inline_rasters().unwrap_or_default(),
+            ),
         };
         let borrowed: Vec<_> = images
             .iter()
             .map(|image| InlineImage {
                 content_id: &image.content_id,
-                media_type: &image.media_type,
                 bytes: &image.bytes,
             })
             .collect();
-        let document = match Document::new(html, &borrowed) {
-            Ok(document) => document,
-            Err(
-                mailstronaut_render::Error::InvalidResource
-                | mailstronaut_render::Error::ResourceLimit,
-            ) => {
-                omitted = true;
-                Document::new(html, &[])?
-            }
-            Err(error) => return Err(error),
-        };
-        Ok((document, omitted))
+        Document::new(&html, &borrowed)
     }
 }
 
@@ -75,12 +55,12 @@ pub struct Request {
 pub enum Action {
     Paint,
     Link {
-        point: (f32, f32),
+        point: (f64, f64),
         clear_highlight: bool,
     },
     Select {
-        anchor: (f32, f32),
-        focus: (f32, f32),
+        anchor: (f64, f64),
+        focus: (f64, f64),
     },
 }
 
@@ -88,7 +68,6 @@ pub enum Reply {
     Link {
         serial: u64,
         epoch: u64,
-        view: View,
         link: Option<Link>,
     },
     Painted {
@@ -96,7 +75,7 @@ pub enum Reply {
         epoch: u64,
         view: View,
         selected_text: Option<String>,
-        result: Result<(Frame, bool), String>,
+        result: Result<Frame, ()>,
     },
     Retired,
 }
@@ -109,13 +88,14 @@ pub fn start(
     let runtime = runtime.clone();
     std::thread::Builder::new()
         .name("mailstronaut-html".into())
+        .stack_size(mailstronaut_render::LAYOUT_STACK)
         .spawn(move || run(&runtime, requests, &replies))?;
     Ok((sender, receiver))
 }
 
 struct Active {
     content: Arc<Content>,
-    prepared: Result<(Document, bool), mailstronaut_render::Error>,
+    prepared: Result<Document, mailstronaut_render::Error>,
 }
 
 fn run(
@@ -124,6 +104,7 @@ fn run(
     replies: &mpsc::Sender<Reply>,
 ) {
     let mut active: Option<Active> = None;
+    let mut painted: Option<View> = None;
     while runtime.block_on(requests.changed()).is_ok() {
         let Some(request) = requests.borrow_and_update().clone() else {
             active = None;
@@ -140,6 +121,7 @@ fn run(
                 content: request.content.clone(),
                 prepared: request.content.prepare(),
             });
+            painted = None;
         }
         if let Action::Link {
             point: (x, y),
@@ -147,29 +129,29 @@ fn run(
         } = request.action
         {
             let link = active
-                .as_ref()
-                .and_then(|active| active.prepared.as_ref().ok()?.0.link_at(request.view, x, y));
+                .as_mut()
+                .and_then(|active| active.prepared.as_mut().ok()?.link_at(request.view, x, y));
             if matches!(requests.has_changed(), Ok(false))
                 && replies
                     .blocking_send(Reply::Link {
                         serial: request.serial,
                         epoch: request.epoch,
-                        view: request.view,
                         link,
                     })
                     .is_err()
             {
                 break;
             }
-            if !clear_highlight {
+            // A click may have replaced a queued raster request; still produce that raster.
+            if !clear_highlight && painted == Some(request.view) {
                 continue;
             }
         }
         let mut selected_text = None;
-        let result = active.as_mut().map_or_else(
-            || Err("HTML document is unavailable.".to_owned()),
-            |active| match &mut active.prepared {
-                Ok((document, omitted)) => {
+        let result = active
+            .as_mut()
+            .map_or(Err(()), |active| match &mut active.prepared {
+                Ok(document) => {
                     if let Action::Select { anchor, focus } = request.action {
                         selected_text = document.select_text(request.view, anchor, focus);
                     } else {
@@ -182,14 +164,20 @@ fn run(
                             for pixel in frame.pixels.as_chunks_mut::<4>().0 {
                                 pixel.swap(0, 2);
                             }
-                            (frame, *omitted)
+                            frame
                         })
-                        .map_err(|error| error.to_string())
+                        .map_err(|_| ())
                 }
-                Err(error) => Err(error.to_string()),
-            },
-        );
-        if !matches!(requests.has_changed(), Ok(false)) {
+                Err(_) => Err(()),
+            });
+        painted = result.is_ok().then_some(request.view);
+        // Every raster of the message still on screen is worth showing while scrolling;
+        // one for a message the reader has left is not.
+        let current = requests
+            .borrow()
+            .as_ref()
+            .is_some_and(|latest| latest.epoch == request.epoch);
+        if !current || requests.has_changed().is_err() {
             continue;
         }
         if replies
@@ -243,8 +231,10 @@ mod tests {
             view: View {
                 width: 64,
                 height: 64,
+                window_height: 64,
                 scale: 1.0,
                 dark: false,
+                paper: [255; 3],
                 scroll_x: 0.0,
                 scroll_y: 0.0,
             },
@@ -266,33 +256,30 @@ mod tests {
         sender.send_replace(Some(request(1, a)));
         let Reply::Painted {
             serial: 1,
-            result: Ok((frame, false)),
+            result: Ok(frame),
             ..
         } = reply(&mut receiver).await
         else {
             panic!("rendered A");
         };
-        assert_eq!(
-            &frame.pixels[..4],
-            &[0, 0, 255, 255],
-            "transfer-decoded local red raster, in BGRA"
-        );
+        let red = |frame: &Frame| {
+            let pixels = frame.pixels.as_chunks::<4>().0;
+            pixels.contains(&[0, 0, 255, 255])
+        };
+        assert!(red(&frame), "transfer-decoded local red raster, in BGRA");
         let b = source(false);
         let weak = Arc::downgrade(&b);
         sender.send_replace(Some(request(2, b)));
         let Reply::Painted {
             serial: 2,
-            result: Ok((frame, false)),
+            result: Ok(frame),
             ..
         } = reply(&mut receiver).await
         else {
             panic!("rendered B");
         };
-        assert_eq!(
-            &frame.pixels[..4],
-            &[255, 0, 0, 255],
-            "B cannot reuse A's same-named image"
-        );
+        assert_eq!(&frame.pixels[..4], &[255, 0, 0, 255], "the page is blue");
+        assert!(!red(&frame), "B cannot reuse A's same-named image");
         sender.send_replace(None);
         assert!(matches!(reply(&mut receiver).await, Reply::Retired));
         assert!(
@@ -324,7 +311,7 @@ mod tests {
         let Reply::Painted {
             serial: 100,
             view,
-            result: Ok((frame, false)),
+            result: Ok(frame),
             ..
         } = reply(&mut receiver).await
         else {
@@ -389,7 +376,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn link_requests_cannot_use_an_unpainted_source_or_retired_geometry() {
+    async fn a_link_always_belongs_to_the_message_and_layout_it_was_asked_for() {
         fn linked(target: &str) -> Arc<Content> {
             let raw = format!(
                 "Content-Type: text/html\r\n\r\n<style>body{{margin:0;}}a{{display:block;width:100px;height:40px}}</style><a href='https://{target}.example.test/'>Open</a>"
@@ -402,8 +389,7 @@ mod tests {
         let a = linked("a");
         sender.send_replace(Some(request(1, a.clone())));
         let Reply::Painted {
-            result: Ok((frame, _)),
-            ..
+            result: Ok(frame), ..
         } = reply(&mut receiver).await
         else {
             panic!("A frame");
@@ -422,47 +408,28 @@ mod tests {
         };
         assert_eq!(link, frame.links[0]);
         let b = linked("b");
-        let mut hit = request(2, b.clone());
-        hit.action = Action::Link {
-            point: (10., 10.),
-            clear_highlight: false,
-        };
-        sender.send_replace(Some(hit));
-        assert!(
-            matches!(reply(&mut receiver).await, Reply::Link { link: None, .. }),
-            "new source has never painted"
-        );
-        sender.send_replace(Some(request(3, b.clone())));
-        let Reply::Painted {
-            result: Ok((frame, _)),
-            ..
-        } = reply(&mut receiver).await
-        else {
-            panic!("B frame");
-        };
-        assert_eq!(frame.links[0].as_str(), "https://b.example.test/");
-        let mut hit = request(3, b.clone());
-        hit.view.width = 100;
-        hit.action = Action::Link {
-            point: (10., 10.),
-            clear_highlight: false,
-        };
-        sender.send_replace(Some(hit));
-        assert!(
-            matches!(reply(&mut receiver).await, Reply::Link { link: None, .. }),
-            "unpainted size cannot hit a stale layout"
-        );
+        for (serial, width) in [(2, 64), (3, 100)] {
+            // Neither the previous message nor a previous size can answer for this one.
+            let mut hit = request(serial, b.clone());
+            hit.view.width = width;
+            hit.action = Action::Link {
+                point: (10., 10.),
+                clear_highlight: false,
+            };
+            sender.send_replace(Some(hit));
+            let Reply::Link {
+                link: Some(link), ..
+            } = reply(&mut receiver).await
+            else {
+                panic!("explicit B link hit");
+            };
+            assert_eq!(link.as_str(), "https://b.example.test/");
+            assert!(matches!(
+                reply(&mut receiver).await,
+                Reply::Painted { result: Ok(_), .. }
+            ));
+        }
         sender.send_replace(None);
         assert!(matches!(reply(&mut receiver).await, Reply::Retired));
-        let mut hit = request(4, b);
-        hit.action = Action::Link {
-            point: (10., 10.),
-            clear_highlight: false,
-        };
-        sender.send_replace(Some(hit));
-        assert!(
-            matches!(reply(&mut receiver).await, Reply::Link { link: None, .. }),
-            "hidden document was retired"
-        );
     }
 }

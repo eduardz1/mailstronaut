@@ -64,10 +64,18 @@ impl Folder {
     /// for display; `name` is what addresses the folder on the server.
     #[must_use]
     pub fn label(&self) -> String {
-        self.role.map_or_else(
-            || mailstronaut_mail::imap::display_name(&self.name).into_owned(),
-            |role| role.label().to_owned(),
-        )
+        self.role
+            .map_or_else(|| folder_title(&self.name), |role| role.label().to_owned())
+    }
+}
+
+/// A folder's name for people: IMAP spells every inbox in capitals.
+#[must_use]
+pub fn folder_title(name: &str) -> String {
+    if name.eq_ignore_ascii_case("INBOX") {
+        "Inbox".into()
+    } else {
+        mailstronaut_mail::imap::display_name(name).into_owned()
     }
 }
 

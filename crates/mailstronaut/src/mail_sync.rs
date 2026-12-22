@@ -35,7 +35,7 @@ const IDLE_RENEW: Duration = Duration::from_mins(9);
 const COALESCE: Duration = Duration::from_secs(1);
 /// While a folder still has history to fetch, its account comes back this often instead of
 /// at the polling interval, so the history moves steadily without waiting a whole poll.
-const BACKFILL_PAUSE: Duration = Duration::from_secs(30);
+const BACKFILL_PAUSE: Duration = Duration::from_secs(5);
 const NEW_MAIL_WITHIN_SECONDS: i64 = 3 * 24 * 3600;
 
 /// Progress of one folder's history pass: `completed` of `total` messages reviewed.
@@ -394,6 +394,23 @@ struct Loop {
     updates: mpsc::Sender<Update>,
 }
 
+/// Report a folder's history to the window, together with a way to stop fetching it.
+fn report_progress(work: &Loop, cycle: &CancellationToken) -> impl Fn(&str, Progress) + Sync {
+    let (updates, account, cancel) = (work.updates.clone(), work.account.id.clone(), cycle.clone());
+    move |folder, progress| {
+        // A full channel drops this report; the next window reports again.
+        _ = updates.try_send(Update::Progress(
+            account.clone(),
+            Fetch {
+                folder: folder.to_owned(),
+                completed: progress.completed,
+                total: progress.total,
+                cancel: cancel.clone(),
+            },
+        ));
+    }
+}
+
 async fn run(work: Loop, cancel: CancellationToken) {
     let poll = Duration::from_secs(u64::from(work.config.sync.poll_seconds));
     let automatic = work.config.sync.automatic;
@@ -415,22 +432,8 @@ async fn run(work: Loop, cancel: CancellationToken) {
             core::mem::take(&mut *work.extra.lock().unwrap_or_else(PoisonError::into_inner))
                 .into_iter()
                 .collect();
-        let updates = work.updates.clone();
-        let progress_account = id.clone();
         let cycle = cancel.child_token();
-        let fetch_cancel = cycle.clone();
-        let emit = move |folder: &str, progress: Progress| {
-            // A full channel drops this report; the next window reports again.
-            _ = updates.try_send(Update::Progress(
-                progress_account.clone(),
-                Fetch {
-                    folder: folder.to_owned(),
-                    completed: progress.completed,
-                    total: progress.total,
-                    cancel: fetch_cancel.clone(),
-                },
-            ));
-        };
+        let emit = report_progress(&work, &cycle);
         let result = work
             .access
             .sync_account(
@@ -444,8 +447,13 @@ async fn run(work: Loop, cancel: CancellationToken) {
             .await;
         let report = match result {
             Ok(cycle) => {
-                retry = FIRST_RETRY;
-                wait = next_wait(poll, cycle.backfill_pending, automatic);
+                if cycle.folder_failure.is_some() {
+                    wait = automatic.then_some(retry);
+                    retry = next_retry(retry);
+                } else {
+                    retry = FIRST_RETRY;
+                    wait = next_wait(poll, cycle.backfill_pending, automatic);
+                }
                 // Only after a good cycle: the credentials are known to work, and a
                 // watcher stopped on refused ones comes back once they are fixed.
                 if automatic && watcher.as_ref().is_none_or(JoinHandle::is_finished) {
@@ -590,8 +598,8 @@ mod tests {
         assert_eq!(next_wait(poll, false, true), Some(poll));
         // A poll shorter than the pause is never lengthened.
         assert_eq!(
-            next_wait(Duration::from_secs(10), true, true),
-            Some(Duration::from_secs(10))
+            next_wait(Duration::from_secs(2), true, true),
+            Some(Duration::from_secs(2))
         );
     }
 

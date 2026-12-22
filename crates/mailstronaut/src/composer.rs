@@ -1203,6 +1203,7 @@ impl Render for Composer {
                             resizable_panel()
                                 .size(px(300.))
                                 .size_range(px(220.)..px(460.))
+                                .fixed()
                                 .child(self.lists(cx)),
                         )
                         .child(resizable_panel().child(main)),

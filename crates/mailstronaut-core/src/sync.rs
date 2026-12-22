@@ -48,6 +48,9 @@ pub struct Request<'a> {
     pub earliest: i64,
     /// Larger originals are not kept: only their headers and text are, no greater than 8 MiB.
     pub max_original: u32,
+    /// Messages the server repeatedly failed to deliver. Passing over them lets everything
+    /// around them arrive.
+    pub unreadable: Vec<NonZeroU32>,
 }
 
 /// Counts describe this page only. None means the UID namespace has been
@@ -72,18 +75,29 @@ pub struct Page {
 pub enum Error {
     /// Protocol, TLS, cancellation or network failure.
     Transport(imap::Error),
+    /// Reading this one message failed, and with it the connection.
+    Message(NonZeroU32, imap::Error),
     /// Durable cache operation failed.
     Storage(worker::Error),
 }
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Transport(error) => error.fmt(f),
+            Self::Transport(error) | Self::Message(_, error) => error.fmt(f),
             Self::Storage(error) => error.fmt(f),
         }
     }
 }
 impl StdError for Error {}
+
+/// Tie a failure to the message being read, unless the caller stopped the work.
+const fn while_reading(uid: NonZeroU32, error: imap::Error) -> Error {
+    if matches!(error, imap::Error::Cancelled) {
+        Error::Transport(error)
+    } else {
+        Error::Message(uid, error)
+    }
+}
 impl From<imap::Error> for Error {
     fn from(value: imap::Error) -> Self {
         Self::Transport(value)
@@ -303,7 +317,8 @@ async fn window(
                 page.refreshed += 1;
                 continue;
             }
-            if observed.received_at < request.earliest || observed.size == 0 {
+            if observed.received_at < request.earliest || request.unreadable.contains(&observed.uid)
+            {
                 page.skipped += 1;
                 continue;
             }
@@ -337,24 +352,15 @@ async fn window(
                 .unwrap_or(u32::MAX);
                 return Ok(page);
             }
-            let Some(message) = connection.peek(&observed, cancel).await? else {
-                page.skipped += 1;
-                continue;
-            };
             downloaded_bytes += observed.size;
-            match store
-                .cache_message(
-                    request.account.into(),
-                    membership(folder.id, validity, &message.metadata),
-                    message.metadata.received_at,
-                    message.metadata.gmail_id.map(GmailId),
-                    message.original,
-                )
-                .await
+            if cache_original(
+                store, connection, request, folder.id, validity, &observed, cancel,
+            )
+            .await?
             {
-                Ok(_) => page.downloaded += 1,
-                Err(worker::Error::UnsupportedMessage) => page.skipped += 1,
-                Err(error) => return Err(error.into()),
+                page.downloaded += 1;
+            } else {
+                page.skipped += 1;
             }
         }
     }
@@ -381,6 +387,39 @@ fn digest(context: &str) -> [u8; 32] {
     Sha256::digest(context.as_bytes()).into()
 }
 
+/// Returns whether the original was stored: an expunged or unparseable one is not.
+async fn cache_original(
+    store: &worker::Handle,
+    connection: &mut Connection,
+    request: &Request<'_>,
+    folder: i64,
+    validity: NonZeroU32,
+    observed: &Metadata,
+    cancel: &CancellationToken,
+) -> Result<bool, Error> {
+    let message = connection
+        .peek(observed, cancel)
+        .await
+        .map_err(|error| while_reading(observed.uid, error))?;
+    let Some(message) = message else {
+        return Ok(false);
+    };
+    match store
+        .cache_message(
+            request.account.into(),
+            membership(folder, validity, &message.metadata),
+            message.metadata.received_at,
+            message.metadata.gmail_id.map(GmailId),
+            message.original,
+        )
+        .await
+    {
+        Ok(_) => Ok(true),
+        Err(worker::Error::UnsupportedMessage) => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
 /// Returns whether a reduced copy was stored. An expunged message or one whose headers
 /// the parser refuses is simply not cached, like any other unsupported message.
 async fn cache_reduced(
@@ -392,7 +431,11 @@ async fn cache_reduced(
     observed: &Metadata,
     cancel: &CancellationToken,
 ) -> Result<bool, Error> {
-    let Some(outline) = connection.outline(observed, cancel).await? else {
+    let outline = connection
+        .outline(observed, cancel)
+        .await
+        .map_err(|error| while_reading(observed.uid, error))?;
+    let Some(outline) = outline else {
         return Ok(false);
     };
     let Some((reduced, omitted)) = crate::outline::reduce(&outline) else {
@@ -472,10 +515,9 @@ fn upper(request: &Request<'_>, selected: &Selected) -> u32 {
                 && position.folder == selected.folder.id
                 && position.uid_validity == selected.validity
         })
-        .map_or_else(
-            || selected.next,
-            |position| position.before.get().min(selected.next),
-        )
+        .map_or(selected.next, |position| {
+            position.before.get().min(selected.next)
+        })
         .saturating_sub(1)
 }
 

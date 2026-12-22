@@ -125,9 +125,6 @@ impl Meaning {
     pub fn wake(&self) {
         self.0.wake.notify_one();
     }
-    pub fn label(&self) -> String {
-        self.0.status.borrow().label()
-    }
     pub fn state(&self) -> State {
         self.0.status.borrow().clone()
     }

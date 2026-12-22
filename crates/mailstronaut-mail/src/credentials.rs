@@ -358,18 +358,14 @@ impl Store {
 #[cfg(test)]
 impl Store {
     /// A file-backed store over one unlocked keyring file: the shape a sandbox holds without
-    /// native replacement. Only the slot is created here; the lock type stays inside oo7.
+    /// native replacement.
     pub(crate) async fn file_backed_for_tests(
         path: &std::path::Path,
         key: &[u8],
     ) -> Result<Self, Error> {
-        let unlocked = oo7::file::UnlockedKeyring::load(path, oo7::Secret::from(key.to_vec()))
+        let backend = oo7::Keyring::sandboxed_with_path(path, oo7::Secret::from(key.to_vec()))
             .await
             .map_err(|_| Error::Unavailable)?;
-        let backend = oo7::Keyring::File(Arc::default());
-        if let oo7::Keyring::File(slot) = &backend {
-            *slot.write().await = Some(oo7::file::Keyring::Unlocked(unlocked));
-        }
         Ok(Self(Arc::new(backend)))
     }
 }

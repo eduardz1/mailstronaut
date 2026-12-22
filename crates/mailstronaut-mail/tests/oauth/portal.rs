@@ -11,11 +11,7 @@ use std::{
 };
 
 use secrecy::ExposeSecret as _;
-use zbus::{
-    Connection, fdo,
-    message::Header,
-    zvariant::{OwnedObjectPath, OwnedValue},
-};
+use zbus::{Connection, OwnedObjectPath, OwnedVariant, fdo, message::Header};
 
 use super::{Reply, browser, callback, fixture_with_timeout, query};
 
@@ -45,7 +41,7 @@ impl Portal {
         &self,
         parent: &str,
         uri: &str,
-        options: HashMap<String, OwnedValue>,
+        options: HashMap<String, OwnedVariant>,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] connection: &Connection,
     ) -> fdo::Result<OwnedObjectPath> {
@@ -97,7 +93,7 @@ impl Portal {
                     response_path,
                     "org.freedesktop.portal.Request",
                     "Response",
-                    &(0_u32, HashMap::<String, OwnedValue>::new()),
+                    &(0_u32, HashMap::<String, OwnedVariant>::new()),
                 )
                 .await
                 .expect("private portal response");
@@ -156,9 +152,7 @@ pub async fn run() {
     .await;
     let opens = Arc::new(AtomicUsize::new(0));
     let _portal = zbus::connection::Builder::session()
-        .expect("bus")
         .name("org.freedesktop.portal.Desktop")
-        .expect("portal name")
         .serve_at(
             "/org/freedesktop/portal/desktop",
             Portal {
@@ -167,7 +161,6 @@ pub async fn run() {
                 runtime: tokio::runtime::Handle::current(),
             },
         )
-        .expect("OpenURI interface")
         .build()
         .await
         .expect("private portal");
@@ -219,9 +212,7 @@ pub async fn fixture_round_trip() {
     .await;
     let opens = Arc::new(AtomicUsize::new(0));
     let portal = zbus::connection::Builder::session()
-        .expect("private bus")
         .name("org.freedesktop.portal.Desktop")
-        .expect("portal name")
         .serve_at(
             "/org/freedesktop/portal/desktop",
             Portal {
@@ -230,7 +221,6 @@ pub async fn fixture_round_trip() {
                 runtime: tokio::runtime::Handle::current(),
             },
         )
-        .expect("OpenURI fixture")
         .build()
         .await
         .expect("portal");
@@ -255,7 +245,7 @@ pub async fn fixture_round_trip() {
     )
     .await
     .expect("proxy");
-    let token = zbus::zvariant::Value::from("synthetic_oauth")
+    let token = zbus::Variant::from("synthetic_oauth")
         .try_to_owned()
         .expect("token");
     let options = HashMap::from([("handle_token", token)]);

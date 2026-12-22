@@ -114,7 +114,7 @@ fn acceptor(certificate: Certificate) -> TlsAcceptor {
             .expect("fixture key")
             .expect("present key");
     let config = rustls::ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
+        rustls::crypto::aws_lc_rs::default_provider(),
     ))
     .with_safe_default_protocol_versions()
     .expect("TLS versions")
@@ -328,9 +328,10 @@ async fn fetch_response(
                     )
                 },
             );
+        // Like iCloud, advertise a size for one message that its literal does not have.
+        let advertised = ORIGINAL.len() + if uid == "1003" { 9 } else { 0 };
         let prefix = format!(
-            "* {sequence} FETCH (UID {uid} FLAGS ({flags}) RFC822.SIZE {} INTERNALDATE \"29-Oct-2026 10:00:00 +0000\"",
-            ORIGINAL.len()
+            "* {sequence} FETCH (UID {uid} FLAGS ({flags}) RFC822.SIZE {advertised} INTERNALDATE \"29-Oct-2026 10:00:00 +0000\""
         );
         let response = if peek {
             format!(
@@ -503,6 +504,7 @@ async fn sync_pages_commit_once_and_remain_readable_after_network_and_worker_res
         before: None,
         earliest: 0,
         max_original: 2 * 1024 * 1024,
+        unreadable: Vec::new(),
     };
     sync::discover(
         &store,
@@ -515,18 +517,28 @@ async fn sync_pages_commit_once_and_remain_readable_after_network_and_worker_res
     )
     .await
     .expect("authenticated discovery");
-    let folders = store
-        .folders(vec!["synthetic".into()])
-        .await
-        .expect("persisted folders");
+    let folders = store.folders(vec!["synthetic".into()]).await;
+    let folders = folders.expect("persisted folders");
     assert_eq!(folders.len(), 2);
     assert!(folders.iter().any(|folder| folder.name == "&AMk-tudes"
         && !folder.inbox
         && folder.uid_validity.is_none()));
+    let passing_over = sync::Request {
+        unreadable: vec![1003.try_into().expect("nonzero")],
+        ..request
+    };
+    let partial = sync::page(&store, &mut connection, &passing_over, &cancel)
+        .await
+        .expect("page around an undeliverable message");
+    assert_eq!((partial.downloaded, partial.skipped), (1, 1));
+    let request = sync::Request {
+        unreadable: Vec::new(),
+        ..passing_over
+    };
     let first = sync::page(&store, &mut connection, &request, &cancel)
         .await
         .expect("first sync page");
-    assert_eq!(first.downloaded, 2);
+    assert_eq!((first.downloaded, first.refreshed), (1, 1));
     assert_eq!(
         first.next_before.map(|position| position.before.get()),
         Some(876)
@@ -535,27 +547,18 @@ async fn sync_pages_commit_once_and_remain_readable_after_network_and_worker_res
         .await
         .expect("same page after reconnect-equivalent restart");
     assert_eq!((again.downloaded, again.refreshed), (0, 2));
-    let rows = store
-        .inbox(vec!["synthetic".into()], None, 100)
-        .await
-        .expect("inbox");
-    assert_eq!(
-        rows.len(),
-        1,
-        "exact Message-ID/raw copies share canonical identity"
-    );
+    let rows = store.inbox(vec!["synthetic".into()], None, 100).await;
+    let rows = rows.expect("inbox");
+    assert_eq!(rows.len(), 1, "exact copies share canonical identity");
     assert!(!rows[0].seen, "the unread UID copy remains unread");
     let id = rows[0].id;
     drop(connection);
     let commands = server.await.expect("server");
-    assert_eq!(
-        commands
-            .iter()
-            .filter(|command| command.contains("BODY.PEEK[]"))
-            .count(),
-        2,
-        "cached messages must not be fetched again"
-    );
+    let fetched = commands
+        .iter()
+        .filter(|command| command.contains("BODY.PEEK[]"))
+        .count();
+    assert_eq!(fetched, 2, "cached messages must not be fetched again");
     worker.shutdown().await.expect("shutdown");
     let worker = Worker::open(root.path().to_owned())
         .await
@@ -600,6 +603,7 @@ async fn paging_cursors_from_old_uid_or_account_context_restart_at_the_newest_ma
         before: None,
         earliest: 0,
         max_original: 2 * 1024 * 1024,
+        unreadable: Vec::new(),
     };
     let first = sync::page(&worker.handle(), &mut connection, &request, &cancel)
         .await

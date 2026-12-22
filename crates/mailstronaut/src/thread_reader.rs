@@ -2,21 +2,26 @@
 
 use std::{collections::HashSet, rc::Rc, sync::Arc};
 
+use gpui::base::StyledExt;
 use gpui::component::{
-    ActiveTheme as _, IconName, IndexPath,
+    ActiveTheme as _, IconName, IndexPath, Sizable as _,
     button::{Button, ButtonVariants as _},
     collapsible::Collapsible,
     label::Label,
     list::{List, ListDelegate, ListEvent, ListItem, ListState},
 };
 use gpui::{
-    App, AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render,
-    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
+    App, AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Pixels,
+    Render, Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 use mailstronaut_core::{store::mailbox::Summary, worker::Handle};
 use tokio::runtime::Runtime;
 
 use crate::mailbox::Row;
+
+const MEMBER_HEIGHT: Pixels = px(36.);
+/// Members visible at once; the rest of a long conversation scrolls.
+const VISIBLE_MEMBERS: u32 = 4;
 
 pub struct Open(pub Row);
 
@@ -72,8 +77,9 @@ impl ListDelegate for Members {
         let row = self.rows.get(index.row)?;
         Some(
             ListItem::new(index)
-                .h(px(64.))
-                .px_2()
+                .h(MEMBER_HEIGHT)
+                .px_6()
+                .py_0()
                 .accessibility_label(format!(
                     "{} · {} · {}",
                     row.sender,
@@ -82,28 +88,35 @@ impl ListDelegate for Members {
                 ))
                 .child(
                     div()
-                        .w_full()
+                        .size_full()
                         .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .text_sm()
                         .child(
-                            div()
-                                .flex()
-                                .gap_2()
-                                .items_center()
-                                .child(Label::new(row.sender.clone()).flex_1().min_w_0().truncate())
-                                .child(
-                                    Label::new(if row.seen { "Read" } else { "Unread" })
-                                        .text_xs()
-                                        .text_color(cx.theme().muted_foreground),
-                                ),
+                            Label::new(row.sender.clone())
+                                .w(px(150.))
+                                .flex_none()
+                                .truncate()
+                                .when(!row.seen, StyledExt::font_semibold),
                         )
                         .child(
-                            Label::new(format!(
-                                "{} · {}",
-                                row.subject,
-                                crate::mailbox::date(row.received_at, &self.zone)
+                            Label::new(row.preview.clone())
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(cx.theme().muted_foreground),
+                        )
+                        .child(
+                            Label::new(crate::mailbox::short_date(
+                                row.received_at,
+                                &self.zone,
+                                crate::mailbox::mailbox_today(&self.zone),
                             ))
-                            .truncate()
-                            .text_xs(),
+                            .flex_none()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground),
                         ),
                 ),
         )
@@ -218,6 +231,7 @@ impl ThreadReader {
             .is_none_or(|old| !old.same_group(&group))
         {
             self.clear(cx);
+            self.expanded = group.messages > 1;
         }
         self.group = Some(group);
         self.handle = Some(handle);
@@ -292,10 +306,10 @@ impl ThreadReader {
                                 .iter()
                                 .scan(px(0.), |y, row| {
                                     let here = *y;
-                                    *y += px(64.);
+                                    *y += MEMBER_HEIGHT;
                                     Some((row.id, here))
                                 })
-                                .find(|(_, y)| *y + px(64.) > -old_offset.y)
+                                .find(|(_, y)| *y + MEMBER_HEIGHT > -old_offset.y)
                                 .map(|(id, y)| (id, -old_offset.y - y));
                             let selected_index =
                                 rows.iter().position(|row| Some(row.id) == selected);
@@ -311,7 +325,7 @@ impl ThreadReader {
                                     .iter()
                                     .scan(px(0.), |y, row| {
                                         let here = *y;
-                                        *y += px(64.);
+                                        *y += MEMBER_HEIGHT;
                                         Some((row.id, here))
                                     })
                                     .find_map(|(row, y)| (row == id).then_some(y))
@@ -395,7 +409,10 @@ impl Render for ThreadReader {
         let content = div()
             .child(
                 div()
-                    .h(px(if count == 2 { 132. } else { 196. }))
+                    .h(
+                        f32::from(u16::try_from(count.min(VISIBLE_MEMBERS)).unwrap_or(1))
+                            * MEMBER_HEIGHT,
+                    )
                     .child(List::new(&self.list).size_full()),
             )
             .when(!self.notice.is_empty(), |view| {
@@ -406,35 +423,43 @@ impl Render for ThreadReader {
                         .on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx))),
                 )
             });
-        div().mb_3().child(
-            Collapsible::new()
-                .open(self.expanded)
-                .child(
-                    Button::new("thread-originals")
-                        .ghost()
-                        .label(format!("{count} messages"))
-                        .icon(if self.expanded {
-                            IconName::ChevronDown
-                        } else {
-                            IconName::ChevronRight
-                        })
-                        .tooltip("Choose an original · arrow keys select, Enter opens")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.expanded = !this.expanded;
-                            this.generation = this.generation.wrapping_add(1);
-                            this.pending = false;
-                            if let Some(work) = this.work.take() {
-                                work.abort();
-                            }
-                            if this.expanded {
-                                this.refresh(window, cx);
-                                this.list.update(cx, |list, cx| list.focus(window, cx));
-                            }
-                            cx.notify();
-                        })),
-                )
-                .content(content),
-        )
+        div()
+            .flex_none()
+            .py_1()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(
+                Collapsible::new()
+                    .open(self.expanded)
+                    .child(
+                        div().flex().px_4().child(
+                            Button::new("thread-originals")
+                                .ghost()
+                                .small()
+                                .label(format!("{count} messages"))
+                                .icon(if self.expanded {
+                                    IconName::ChevronDown
+                                } else {
+                                    IconName::ChevronRight
+                                })
+                                .tooltip("Messages in this conversation")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.expanded = !this.expanded;
+                                    this.generation = this.generation.wrapping_add(1);
+                                    this.pending = false;
+                                    if let Some(work) = this.work.take() {
+                                        work.abort();
+                                    }
+                                    if this.expanded {
+                                        this.refresh(window, cx);
+                                        this.list.update(cx, |list, cx| list.focus(window, cx));
+                                    }
+                                    cx.notify();
+                                })),
+                        ),
+                    )
+                    .content(content),
+            )
     }
 }
 

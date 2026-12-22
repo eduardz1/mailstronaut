@@ -1,7 +1,7 @@
 //! GPUI Kit mailbox workspace. Mail and storage remain toolkit-independent.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     path::PathBuf,
     rc::Rc,
     sync::Arc,
@@ -9,44 +9,31 @@ use std::{
 };
 
 use gpui::assets::IconName as AssetIcon;
-use gpui::base::StyledExt as _;
 use gpui::component::{
-    ActiveTheme as _, Disableable as _, IconName, IndexPath, Selectable as _, Theme, ThemeMode,
-    WindowExt as _,
+    ActiveTheme as _, Disableable as _, IconName, IndexPath, Selectable as _, Sizable as _, Theme,
+    ThemeMode, WindowExt as _,
     alert::Alert,
-    attachment::{
-        Attachment, AttachmentActions, AttachmentContent, AttachmentDescription, AttachmentGroup,
-        AttachmentMedia, AttachmentTitle,
-    },
+    attachment::AttachmentActions,
     badge::Badge,
     button::{Button, ButtonVariants as _},
-    description_list::DescriptionList,
     empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle},
-    input::{Input, InputEvent, InputState, Textarea, TextareaState},
-    label::Label,
+    input::{Input, InputEvent, InputState, TextareaState},
     list::{List, ListEvent, ListState},
-    menu::{DropdownMenu as _, PopupMenuItem},
     notification::{Notification, NotificationDelivery},
     popover::Popover,
-    progress::Progress,
     resizable::{h_resizable, resizable_panel},
     setting::{SettingGroup, SettingItem, SettingPage, Settings},
     sidebar::{Sidebar, SidebarGroup, SidebarItem as _, SidebarMenu, SidebarMenuItem},
-    spinner::Spinner,
-    status_bar::StatusBar,
-    tab::{Tab, TabBar},
-    toolbar::{Toolbar, ToolbarGroup},
 };
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    KeyBinding, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, Window, div, prelude::FluentBuilder as _, px,
+    KeyBinding, ParentElement as _, Render, Styled as _, Subscription, Task, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use mailstronaut_config::{Account, Appearance, Config, source};
 use mailstronaut_core::{
     reminders::When,
     reply::Kind,
-    store::backfill::FolderCoverage,
     store::browse::{FilteredPage, Scope, SearchFilter},
     store::mailbox::{Cursor, Folder, FolderRole},
     worker::{Handle, Worker},
@@ -60,8 +47,21 @@ use crate::mailbox::{Priority, Row, Rows};
 
 mod attachment_open;
 mod deadlines;
-mod history;
 mod move_picker;
+mod reader;
+mod sync_view;
+
+const fn folder_icon(folder: &Folder) -> AssetIcon {
+    match folder.role {
+        _ if folder.inbox => AssetIcon::Inbox,
+        Some(FolderRole::Sent) => AssetIcon::Send,
+        Some(FolderRole::Drafts) => AssetIcon::FilePen,
+        Some(FolderRole::Trash) => AssetIcon::Trash,
+        Some(FolderRole::Archive) => AssetIcon::Archive,
+        Some(FolderRole::Junk) => AssetIcon::Ban,
+        None => AssetIcon::Folder,
+    }
+}
 
 /// How long a queued move can be undone before the server is told about it.
 const UNDO_GRACE: Duration = Duration::from_secs(8);
@@ -212,7 +212,6 @@ pub struct Workspace {
     /// Why the opened message was or was not flagged, if it has been analyzed.
     opened_analysis: Option<mailstronaut_priority::Analysis>,
     corrected_deadline: Option<mailstronaut_core::store::analysis::DeadlineCorrection>,
-    preferred_reader: ReaderMode,
     reader_notice: String,
     headers_open: bool,
     link_cancel: Option<CancellationToken>,
@@ -249,14 +248,8 @@ pub struct Workspace {
     /// The accepted configuration revision that owns the current history request.
     older_fetch: Option<u64>,
     announcer: Option<Arc<crate::mail_notify::Announcer>>,
-    syncing: BTreeSet<String>,
-    sync_progress: BTreeMap<String, crate::mail_sync::Fetch>,
-    cancelled_fetches: BTreeSet<String>,
-    sync_errors: BTreeMap<String, crate::mail_sync::Failure>,
+    sync: sync_view::Status,
     move_warnings: BTreeMap<String, String>,
-    history: Option<Vec<FolderCoverage>>,
-    history_task: Task<()>,
-    last_sync: String,
     last_wake: Instant,
 }
 
@@ -561,7 +554,7 @@ impl Workspace {
         Self::bind_keys(cx);
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search cached mail"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search mail"));
         let filters = cx.new(|cx| crate::search_filters::Filters::new(window, cx));
         let filter_events = cx.subscribe_in(&filters, window, |this, _, event, window, cx| {
             let crate::search_filters::Event::Applied(filter) = event;
@@ -584,6 +577,10 @@ impl Workspace {
                 }
                 // A query is cheap, but several keystrokes are still one search.
                 InputEvent::Change => {
+                    if this.view != View::Inbox {
+                        this.show_inbox(window, cx);
+                        this.search.update(cx, |input, cx| input.focus(window, cx));
+                    }
                     this.search_pause = cx.spawn_in(window, async move |this, cx| {
                         cx.background_executor().timer(SEARCH_PAUSE).await;
                         _ = this.update_in(cx, Self::refresh);
@@ -775,7 +772,6 @@ impl Workspace {
             opened_omitted: None,
             opened_analysis: None,
             corrected_deadline: None,
-            preferred_reader: ReaderMode::Html,
             reader_notice: String::new(),
             headers_open: false,
             link_cancel: None,
@@ -806,14 +802,8 @@ impl Workspace {
             older_reached: HashMap::new(),
             older_fetch: None,
             announcer: None,
-            syncing: BTreeSet::new(),
-            sync_progress: BTreeMap::new(),
-            cancelled_fetches: BTreeSet::new(),
-            sync_errors: BTreeMap::new(),
+            sync: sync_view::Status::default(),
             move_warnings: BTreeMap::new(),
-            history: None,
-            history_task: Task::ready(()),
-            last_sync: String::new(),
             last_wake: Instant::now(),
         };
         if demo {
@@ -1098,7 +1088,6 @@ impl Workspace {
         if self.selected.is_some() && self.view == View::Inbox {
             self.cancel_reader_requests();
             self.reader_mode = ReaderMode::Text;
-            self.preferred_reader = ReaderMode::Text;
             self.html_reader
                 .update(cx, crate::html_reader::HtmlReader::hide);
             self.mark_loaded(window, cx);
@@ -1180,6 +1169,14 @@ impl Workspace {
         self.refresh_rows(window, cx);
     }
 
+    /// The group belongs at the top of the unified view, never in searches.
+    fn shows_priority(&self) -> bool {
+        self.priority.is_some()
+            && self.scope == Scope::Inbox
+            && self.query.trim().is_empty()
+            && self.filter.is_empty()
+    }
+
     fn dismiss_priority(&self, message: i64, window: &Window, cx: &Context<Self>) {
         let Some(store) = self.handle() else {
             return;
@@ -1191,6 +1188,11 @@ impl Workspace {
             let result = job.await;
             _ = this.update_in(cx, |this, window, cx| {
                 if matches!(result, Ok(Ok(()))) {
+                    // Not kept for being open: it was dismissed, not just read.
+                    this.list.update(cx, |list, _| {
+                        let group = &mut list.delegate_mut().priority.rows;
+                        group.retain(|row| row.id != message);
+                    });
                     this.refresh_rows(window, cx);
                 } else {
                     this.status = "Unable to dismiss this message.".into();
@@ -1364,26 +1366,19 @@ impl Workspace {
     }
 
     fn page_status(&self, count: usize) -> String {
-        let base = self.lexical_page_status(count);
-        match &self.meaning {
-            Some(meaning) => format!("{base} · {}", meaning.label()),
-            None => base,
-        }
-    }
-
-    fn lexical_page_status(&self, count: usize) -> String {
+        let more = if self.browse.more { "+" } else { "" };
         if self.search_mode == SearchMode::Related && related_intent(&self.query) {
-            format!("{count} related conversations · suggested by meaning")
+            format!("{count}{more} related conversations")
         } else if self.query.trim().is_empty() && self.filter.is_empty() {
-            format!("{count} cached conversations · local cache")
+            String::new()
         } else {
             let matches = if count == 1 { "match" } else { "matches" };
-            format!("{count} {matches} · searched local cache")
+            format!("{count}{more} {matches}")
         }
     }
 
     fn show_page(&mut self, page: ListPage, window: &mut Window, cx: &mut Context<Self>) {
-        let (folders, unread, warnings, rows, group, aliases) = page;
+        let (folders, unread, warnings, rows, mut group, aliases) = page;
         self.move_warnings = warnings
             .into_iter()
             .filter(|(id, context)| {
@@ -1395,7 +1390,6 @@ impl Workspace {
                     == Some(context)
             })
             .collect();
-        self.watch_priority_expiry(&group.rows, window, cx);
         if self.folders != folders {
             self.folders = folders;
             if self.move_picker.is_some() {
@@ -1413,7 +1407,14 @@ impl Workspace {
             message_id: row.latest.id,
         });
         self.browse.loaded = count;
-        let rows = rows.into_iter().map(Row::from).collect();
+        let rows = rows.into_iter().map(Row::from).collect::<Vec<_>>();
+        if let Some(open) = self.selected.as_ref().filter(|_| self.shows_priority()) {
+            self.list
+                .read(cx)
+                .delegate()
+                .keep_open(open, &mut group, &rows);
+        }
+        self.watch_priority_expiry(&group.rows, window, cx);
         let excerpt = (self.search_mode == SearchMode::Words)
             .then(|| BodyExcerpt::for_words(&self.query))
             .flatten();
@@ -1467,11 +1468,7 @@ impl Workspace {
             .meaning
             .clone()
             .filter(|_| self.search_mode == SearchMode::Related);
-        // The group belongs at the top of the unified view, never in searches.
-        let show_priority = self.priority.is_some()
-            && self.scope == Scope::Inbox
-            && query.trim().is_empty()
-            && filter.is_empty();
+        let show_priority = self.shows_priority();
         let show_all = self.list.read(cx).delegate().show_all_priority;
         let displayed = self.list.read(cx).delegate();
         let previous = displayed
@@ -1480,6 +1477,17 @@ impl Workspace {
             .chain(&displayed.priority.rows)
             .filter_map(|row| row.conversation)
             .collect();
+        // Which account a message belongs to is only a question where several are mixed.
+        let names = if self.scope == Scope::Inbox && accounts.len() > 1 {
+            self.declaration
+                .active()
+                .into_iter()
+                .flat_map(|config| &config.accounts)
+                .map(|account| (account.id.clone(), self.account_label(account)))
+                .collect()
+        } else {
+            HashMap::new()
+        };
         self.list.update(cx, |list, cx| {
             let rows = list.delegate_mut();
             rows.loading = true;
@@ -1487,9 +1495,13 @@ impl Workspace {
             rows.indexing_words = self.search_mode == SearchMode::Words
                 && self.fuzzy.as_ref().is_some_and(|index| index.queued() > 0);
             rows.has_accounts = !accounts.is_empty();
+            rows.fetching = !self.sync.running.is_empty();
+            rows.account_names = names;
             cx.notify();
         });
-        self.status = "Searching local cache…".into();
+        if !self.query.trim().is_empty() {
+            self.status = "Searching…".into();
+        }
         let job = self.runtime.spawn(async move {
             let executable = std::env::current_exe()
                 .map_err(|_| "Unable to locate the conversation helper.".to_owned())?;
@@ -1506,10 +1518,11 @@ impl Workspace {
                     )
                     .await
                     .map_err(|error| error.to_string())?;
-                    handle
-                        .commit_conversations(snapshot, groups)
-                        .await
-                        .map_err(|error| error.to_string())?;
+                    match handle.commit_conversations(snapshot, groups).await {
+                        // Another window grouped newer mail first, which is just as good.
+                        Ok(()) | Err(mailstronaut_core::worker::Error::Conflict) => {}
+                        Err(error) => return Err(error.to_string()),
+                    }
                 }
             }
             if cancel.is_cancelled() {
@@ -1590,8 +1603,8 @@ impl Workspace {
         self.opened_message = None;
         self.reader_notice.clear();
         self.html_reader
-            .update(cx, crate::html_reader::HtmlReader::hide);
-        self.body = "Opening cached message…".into();
+            .update(cx, crate::html_reader::HtmlReader::leave);
+        self.body.clear();
         self.text_reader
             .update(cx, |reader, cx| reader.set_value("", window, cx));
         if self.demo {
@@ -1608,10 +1621,7 @@ impl Workspace {
             self.text_reader
                 .update(cx, |reader, cx| reader.set_value(text, window, cx));
             self.body.clear();
-            self.reader_mode = self.preferred_reader;
-            if self.reader_mode == ReaderMode::Html {
-                self.present_html(cx);
-            }
+            self.present_html(cx);
         } else if let Some(handle) = self.handle() {
             let job = self.runtime.spawn(async move {
                 let message = handle.message(row.account.clone(), row.id).await?;
@@ -1639,26 +1649,13 @@ impl Workspace {
                             this.opened_omitted = omitted;
                             this.opened_analysis = analysis;
                             this.corrected_deadline = corrected;
-                            let readable = message.readable_text();
-                            let text = readable.map_or_else(
-                                || "No readable body is cached.".into(),
-                                |text| crate::mailbox::display_text(&text),
-                            );
+                            let text = message.readable_text().unwrap_or_default();
+                            let text = crate::mailbox::display_text(&text);
                             this.text_reader
                                 .update(cx, |reader, cx| reader.set_value(text, window, cx));
                             this.body.clear();
                             this.opened_message = Some(Arc::new(message));
-                            this.reader_mode =
-                                if this.preferred_reader == ReaderMode::Html && this.has_html() {
-                                    ReaderMode::Html
-                                } else {
-                                    ReaderMode::Text
-                                };
-                            if this.reader_mode == ReaderMode::Text {
-                                this.mark_loaded(window, cx);
-                            } else {
-                                this.present_html(cx);
-                            }
+                            this.show_body(window, cx);
                         }
                         Ok(Err(error)) => this.body = error.to_string(),
                         Err(_) => this.body = "Message load interrupted.".into(),
@@ -1671,19 +1668,32 @@ impl Workspace {
         cx.notify();
     }
 
-    fn has_html(&self) -> bool {
-        self.demo
-            || self.opened_message.as_ref().is_some_and(|message| {
-                message.html.is_some() && !message.status.encrypted_unsupported
-            })
+    /// Every message with a body is shown by the same renderer, whether its sender wrote
+    /// HTML or plain text.
+    fn show_body(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.has_page() {
+            self.present_html(cx);
+            return;
+        }
+        self.reader_mode = ReaderMode::Text;
+        self.body = if self
+            .opened_message
+            .as_ref()
+            .is_some_and(|message| message.status.encrypted_unsupported)
+        {
+            "This message is encrypted, and Mailstronaut cannot decrypt it."
+        } else {
+            "This message has no text."
+        }
+        .into();
+        self.mark_loaded(window, cx);
     }
 
     fn present_html(&mut self, cx: &mut Context<Self>) {
-        if self.selected.is_none() || !self.has_html() || self.view != View::Inbox {
+        if self.selected.is_none() || !self.has_page() || self.view != View::Inbox {
             return;
         }
         self.reader_mode = ReaderMode::Html;
-        self.preferred_reader = ReaderMode::Html;
         let content = if self.demo {
             crate::html_worker::Content::Demo
         } else {
@@ -1721,7 +1731,8 @@ impl Workspace {
         }
         if matches!(event, crate::html_reader::Event::Failed(_)) {
             self.reader_mode = ReaderMode::Text;
-            self.reader_notice = "HTML could not be displayed. Showing cached text.".into();
+            self.reader_notice =
+                "This message could not be formatted, so this is its plain text.".into();
             self.html_reader
                 .update(cx, crate::html_reader::HtmlReader::hide);
         }
@@ -2109,10 +2120,10 @@ impl Workspace {
         use mailstronaut_mail::imap::Error;
         match failure {
             None | Some(Error::MoveUnavailable) => {
-                self.sync_errors.remove(account);
+                self.sync.errors.remove(account);
             }
             Some(error) => {
-                self.sync_errors.insert(
+                self.sync.errors.insert(
                     account.to_owned(),
                     crate::mail_sync::Failure {
                         message: format!("A message could not be moved. {error}."),
@@ -2127,80 +2138,13 @@ impl Workspace {
     fn restart_sync(&mut self, config: &Arc<Config>, window: &Window, cx: &mut Context<Self>) {
         self.start_meaning(config, window, cx);
         self.start_priority(config, window, cx);
-        self.sync_errors.clear();
-        self.syncing.clear();
-        self.sync_progress.clear();
-        self.cancelled_fetches.clear();
-        self.history = None;
-        self.refresh_history(cx);
+        self.sync = sync_view::Status::default();
         let handle = self.handle();
         self.sync_session.update(cx, |session, cx| {
             session.set_window_active(window.is_window_active());
             session.configure(config, handle, cx);
         });
         self.announcer = self.sync_session.read(cx).announcer();
-    }
-
-    fn sync_update(
-        &mut self,
-        update: crate::mail_sync::Update,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
-        match update {
-            crate::mail_sync::Update::Started(account) => {
-                self.sync_progress.remove(&account);
-                self.cancelled_fetches.remove(&account);
-                self.syncing.insert(account);
-            }
-            crate::mail_sync::Update::Progress(account, progress) => {
-                if self.syncing.contains(&account) {
-                    let first_window = progress.completed > 0
-                        && self
-                            .sync_progress
-                            .get(&account)
-                            .is_none_or(|previous| previous.completed == 0);
-                    self.sync_progress.insert(account, progress);
-                    if first_window && self.browse.loaded == 0 && self.query.is_empty() {
-                        self.refresh_rows(window, cx);
-                    }
-                }
-            }
-            crate::mail_sync::Update::Cancelled(account) => {
-                self.finish_sync(&account, cx);
-                self.cancelled_fetches.insert(account);
-                self.refresh_rows(window, cx);
-            }
-            crate::mail_sync::Update::Finished(account, result) => {
-                self.finish_sync(&account, cx);
-                match result {
-                    Ok(cycle) => {
-                        self.report_move_failure(&account, cycle.move_failure);
-                        self.last_sync = chrono::Local::now().format("%H:%M").to_string();
-                        if cycle.downloaded > 0
-                            || cycle.refreshed > 0
-                            || cycle.actions > 0
-                            || cycle.move_failure.is_some()
-                        {
-                            self.refresh_rows(window, cx);
-                        }
-                    }
-                    Err(error) => {
-                        self.sync_errors.insert(account, error);
-                        // Whatever failed, the pass may have put a hidden message back.
-                        self.refresh_rows(window, cx);
-                    }
-                }
-            }
-        }
-        cx.notify();
-    }
-
-    fn finish_sync(&mut self, account: &str, cx: &Context<Self>) {
-        self.syncing.remove(account);
-        self.sync_progress.remove(account);
-        self.refresh_history(cx);
-        self.wake_cache_indexes();
     }
 
     fn wake_cache_indexes(&self) {
@@ -2215,112 +2159,8 @@ impl Workspace {
         }
     }
 
-    fn sync_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.refresh(window, cx);
-        self.refresh_history(cx);
-        self.sync_session.read(cx).sync_all();
-    }
-
-    fn sync_status(&self) -> String {
-        let status = if !self.syncing.is_empty() {
-            format!("{} · syncing…", self.status)
-        } else if self.last_sync.is_empty() {
-            self.status.clone()
-        } else {
-            format!("{} · updated {}", self.status, self.last_sync)
-        };
-        if self.view == View::Inbox
-            && let (Some(history), Some(config)) = (&self.history, self.declaration.active())
-            && let Some(label) = history::label(
-                &self.scope,
-                &self.accounts,
-                history,
-                config.sync.initial_days,
-            )
-        {
-            return format!("{status} · {label}");
-        }
-        status
-    }
-
-    fn fetch_progress(&self, cx: &Context<Self>) -> Vec<gpui::Div> {
-        self.syncing
-            .iter()
-            .enumerate()
-            .map(|(index, account)| {
-                let fetch = self.sync_progress.get(account);
-                let (label, percent) = Self::format_fetch_progress(account, fetch);
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(div().child(label.clone()))
-                    .child(
-                        Progress::new(("sync-progress", index))
-                            .w(px(120.))
-                            .accessibility_label(label)
-                            .loading(percent.is_none())
-                            .value(percent.unwrap_or_default()),
-                    )
-                    .when_some(fetch, |row, fetch| {
-                        let cancel = fetch.cancel.clone();
-                        row.child(
-                            Button::new(format!("cancel-fetch-{account}"))
-                                .ghost()
-                                .label(if cancel.is_cancelled() {
-                                    "Stopping…"
-                                } else {
-                                    "Cancel"
-                                })
-                                .disabled(cancel.is_cancelled())
-                                .accessibility_label(format!("Cancel fetch for {account}"))
-                                .tooltip(format!("Cancel fetch for {account}"))
-                                .on_click(cx.listener(move |_, _, _, cx| {
-                                    cancel.cancel();
-                                    cx.notify();
-                                })),
-                        )
-                    })
-            })
-            .collect()
-    }
-
-    fn format_fetch_progress(
-        account: &str,
-        progress: Option<&crate::mail_sync::Fetch>,
-    ) -> (String, Option<f32>) {
-        let Some(progress) = progress else {
-            return (format!("{account} · connecting…"), None);
-        };
-        if progress.total.is_none() && progress.completed == 0 {
-            return (format!("{account} · {}: fetching…", progress.folder), None);
-        }
-        let label = progress.total.map_or_else(
-            || {
-                format!(
-                    "{} · {}: {} reviewed",
-                    account, progress.folder, progress.completed
-                )
-            },
-            |total| {
-                format!(
-                    "{} · {}: {} / {} reviewed",
-                    account, progress.folder, progress.completed, total
-                )
-            },
-        );
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "A bounded percentage is sufficient precision for the progress indicator"
-        )]
-        let percent = progress.total.filter(|total| *total > 0).map(|total| {
-            (100.0 * f64::from(progress.completed.min(total)) / f64::from(total)) as f32
-        });
-        (label, percent)
-    }
-
     fn sync_alert(&self, cx: &Context<Self>) -> impl IntoElement {
-        div().when_some(self.sync_errors.iter().next(), |view, (account, error)| {
+        div().when_some(self.sync.errors.iter().next(), |view, (account, error)| {
             let name = self
                 .declaration
                 .active()
@@ -2336,7 +2176,7 @@ impl Workspace {
                     )
                 },
             );
-            if self.sync_errors.len() > 1 {
+            if self.sync.errors.len() > 1 {
                 message.push_str(" More accounts need attention.");
             }
             let dismiss = account.clone();
@@ -2353,7 +2193,7 @@ impl Workspace {
                         .min_w_0()
                         .flex_1()
                         .on_close(cx.listener(move |this, _, _, cx| {
-                            this.sync_errors.remove(&dismiss);
+                            this.sync.errors.remove(&dismiss);
                             cx.notify();
                         })),
                 )
@@ -2361,7 +2201,7 @@ impl Workspace {
                     Button::new(format!("retry-sync-{account}"))
                         .label("Retry")
                         .accessibility_label(format!("Retry sync for {name}"))
-                        .disabled(self.syncing.contains(account))
+                        .disabled(self.sync.running.contains(account))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.sync_session.read(cx).retry(&retry);
                         })),
@@ -2742,7 +2582,7 @@ impl Workspace {
         let config = self.declaration.active();
         let ownership = self.preferences.read(cx).ownership_label();
         let source_details = self.preferences.clone();
-        let general = SettingPage::new("Configuration")
+        let general = SettingPage::new("General")
             .description("Preferences use your native Nix source. Managed and user-authored expressions stay read-only here.")
             .resettable(false)
             .group(
@@ -2883,13 +2723,14 @@ impl Workspace {
     fn count_badge(count: usize) -> impl IntoElement {
         // Badge intentionally overhangs its child. Reserve that space inside
         // the sidebar suffix so 99+ is never clipped at the menu's right edge.
-        div()
-            .w_9()
-            .h_5()
-            .flex_shrink_0()
-            .pr_3()
-            .pt_1()
-            .child(Badge::new().count(count).child(div().w_6().h_3()))
+        div().when(count > 0, |view| {
+            view.w_9()
+                .h_5()
+                .flex_shrink_0()
+                .pr_3()
+                .pt_1()
+                .child(Badge::new().count(count).child(div().w_6().h_3()))
+        })
     }
 
     fn mail_routes(&self, attention: usize, cx: &Context<Self>) -> SidebarMenu {
@@ -2902,7 +2743,7 @@ impl Workspace {
             .sum();
         SidebarMenu::new()
             .child(
-                SidebarMenuItem::new("Unified inbox")
+                SidebarMenuItem::new("Inbox")
                     .icon(IconName::Inbox)
                     .active(self.view == View::Inbox && self.scope == Scope::Inbox)
                     .suffix(move |_, _| Self::count_badge(unread))
@@ -2910,14 +2751,14 @@ impl Workspace {
             )
             .child(
                 SidebarMenuItem::new("Drafts & outbox")
-                    .icon(IconName::Folder)
+                    .icon(AssetIcon::FilePen)
                     .active(self.view == View::Compose)
                     .suffix(move |_, _| Self::count_badge(attention))
                     .on_click(cx.listener(|this, _, window, cx| this.show_compose(window, cx))),
             )
             .child(
                 SidebarMenuItem::new("Reminders")
-                    .icon(IconName::Calendar)
+                    .icon(AssetIcon::AlarmClock)
                     .active(self.view == View::Reminders)
                     .suffix(move |_, _| Self::count_badge(overdue))
                     .on_click(cx.listener(|this, _, window, cx| this.show_reminders(window, cx))),
@@ -2925,16 +2766,18 @@ impl Workspace {
     }
 
     fn account_label(&self, account: &mailstronaut_config::Account) -> String {
+        // One person's accounts often carry the same name; then only their short names in
+        // the configuration tell them apart, and all are labelled alike.
         let duplicate = self.declaration.active().is_some_and(|config| {
-            config
+            let names: HashSet<_> = config
                 .accounts
                 .iter()
-                .filter(|other| other.display_name == account.display_name)
-                .count()
-                > 1
+                .map(|other| &other.display_name)
+                .collect();
+            names.len() < config.accounts.len()
         });
         if duplicate {
-            format!("{} · {}", account.id, account.display_name)
+            account.id.clone()
         } else {
             account.display_name.clone()
         }
@@ -2956,9 +2799,9 @@ impl Workspace {
                             .map(|account| {
                                 let scope = Scope::Account(account.id.clone());
                                 SidebarMenuItem::new(self.account_label(account))
-                                    .icon(IconName::Inbox)
+                                    .icon(AssetIcon::AtSign)
                                     .accessibility_label(format!(
-                                        "All cached mail · {} · {}",
+                                        "All mail · {} · {}",
                                         account.display_name, account.id
                                     ))
                                     .active(self.view == View::Inbox && self.scope == scope)
@@ -2980,14 +2823,10 @@ impl Workspace {
                                                 let wire = folder.name.clone();
                                                 let unread = self.unread_badge(folder);
                                                 SidebarMenuItem::new(folder.label())
-                                                    .icon(if folder.inbox {
-                                                        IconName::Inbox
-                                                    } else {
-                                                        IconName::Folder
-                                                    })
+                                                    .icon(folder_icon(folder))
                                                     .suffix(move |_, _| Self::count_badge(unread))
                                                     .accessibility_label(format!(
-                                                        "Cached folder · {} · {} · {unread} unread",
+                                                        "{} · {} · {unread} unread",
                                                         account.display_name,
                                                         folder.label()
                                                     ))
@@ -3060,8 +2899,9 @@ impl Workspace {
         h_resizable("mail-panes")
             .child(
                 resizable_panel()
-                    .size(px(360.))
-                    .size_range(px(280.)..px(600.))
+                    .size(px(380.))
+                    .size_range(px(280.)..px(640.))
+                    .fixed()
                     .child(self.message_list(cx)),
             )
             .child(resizable_panel().child(self.reader(cx)))
@@ -3073,16 +2913,17 @@ impl Workspace {
         div()
             .flex()
             .items_center()
-            .gap_4()
-            .p_4()
+            .gap_2()
+            .px_4()
+            .py_2()
             .border_b_1()
             .border_color(border)
-            .child(div().flex_1().when(self.view == View::Inbox, |view| {
+            .child({
                 let filters = self.filters.clone();
-                view.flex()
+                div().flex_1().flex()
                     .items_center()
                     .gap_2()
-                    .child(Input::new(&self.search))
+                    .child(Input::new(&self.search).cleanable(true).prefix(gpui::component::Icon::new(IconName::Search).small()))
                     .when(self.meaning.is_some(), |view| view.child(
                         Button::new("related-mail")
                             .icon(AssetIcon::Sparkles)
@@ -3112,7 +2953,7 @@ impl Workspace {
                             )
                             .content(move |_, _, _| filters.clone()),
                     )
-            }))
+            })
             .child(
                 Button::new("compose")
                     .primary()
@@ -3122,16 +2963,15 @@ impl Workspace {
                     .disabled(self.accounts.is_empty() || !self.composer.read(cx).has_store())
                     .on_click(cx.listener(|this, _, window, cx| this.compose(window, cx))),
             )
-            .when(self.view == View::Inbox, |view| {
-                view.child(
-                    Button::new("refresh")
-                        .icon(AssetIcon::RefreshCw)
-                        .accessibility_label("Sync mail or refresh cache")
-                        .tooltip("Sync mail / refresh cache · Ctrl+R")
-                        .loading(!self.syncing.is_empty())
-                        .on_click(cx.listener(|this, _, window, cx| this.sync_now(window, cx))),
-                )
-            })
+            .child(
+                Button::new("refresh")
+                    .ghost()
+                    .icon(AssetIcon::RefreshCw)
+                    .accessibility_label("Check for mail")
+                    .tooltip("Check for mail · Ctrl+R")
+                    .loading(self.sync.requested)
+                    .on_click(cx.listener(|this, _, window, cx| this.sync_now(window, cx))),
+            )
             .child(
                 Button::new("appearance")
                     .ghost()
@@ -3228,6 +3068,11 @@ impl Workspace {
             && self.query.trim().is_empty()
             && self.filter.is_empty()
             && self.handle().is_some()
+            // Without a limit on history, older mail is already on its way by itself.
+            && self
+                .declaration
+                .active()
+                .is_some_and(|config| config.sync.initial_days.is_some())
             && !self.older_targets().is_empty()
     }
 
@@ -3296,194 +3141,12 @@ impl Workspace {
                         .delivery(NotificationDelivery::InApp),
                     cx,
                 );
-                this.refresh_history(cx);
                 this.refresh_rows(window, cx);
             });
         })
         .detach();
         cx.notify();
     }
-    fn reader(&self, cx: &Context<Self>) -> impl IntoElement {
-        let muted = cx.theme().muted_foreground;
-        div()
-            .id("reader-scroll")
-            .size_full()
-            .flex()
-            .flex_col()
-            .p_8()
-            .child(self.selected.as_ref().map_or_else(
-                || {
-                    div().child(div().text_2xl().child("Room to focus.")).child(
-                        div()
-                            .mt_3()
-                            .text_color(muted)
-                            .child("Open a message to read it here."),
-                    )
-                },
-                |row| {
-                    div()
-                        .mb_6()
-                        .child(div().text_2xl().font_semibold().child(row.subject.clone()))
-                        .child(
-                            div()
-                                .mt_2()
-                                .text_sm()
-                                .text_color(muted)
-                                .child(format!("{} · {}", row.sender, row.account)),
-                        )
-                },
-            ))
-            .when_some(self.selected.as_ref(), |view, _| {
-                view.child(self.message_actions(cx))
-                    .child(self.thread_reader.clone())
-                    .child(self.reader_tools(cx))
-            })
-            .when_some(self.opened_message.as_ref(), |view, message| {
-                view.child(self.message_details(message, cx))
-                    .child(Self::received_attachments(message, cx))
-                    .child(self.remote_attachments(cx))
-                    .child(self.analysis_notes(cx))
-            })
-            .when(!self.reader_notice.is_empty(), |view| {
-                view.child(
-                    div()
-                        .text_sm()
-                        .text_color(muted)
-                        .child(self.reader_notice.clone()),
-                )
-            })
-            .when(
-                self.selected.is_some()
-                    && self.reader_mode == ReaderMode::Text
-                    && self.body.is_empty(),
-                |view| {
-                    view.child(
-                        div().flex_1().min_h_0().child(
-                            Textarea::new(&self.text_reader)
-                                .readonly(true)
-                                .appearance(false)
-                                .bordered(false)
-                                .aria_label("Message text")
-                                .accessibility_id("message-text")
-                                .h_full()
-                                .w_full(),
-                        ),
-                    )
-                },
-            )
-            .when(
-                self.selected.is_some()
-                    && self.reader_mode == ReaderMode::Html
-                    && self.body.is_empty(),
-                |view| view.child(div().flex_1().min_h_0().child(self.html_reader.clone())),
-            )
-            .when(!self.body.is_empty(), |view| view.child(self.body.clone()))
-    }
-
-    fn received_attachments(
-        message: &mailstronaut_core::mime::Projection,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
-        let listed = message.listed_attachments();
-        div().when(!listed.is_empty(), |view| {
-            view.mb_3()
-                .child(AttachmentGroup::new("received-attachments").children(
-                    listed.into_iter().map(|(index, part)| {
-                        let name = part.name.clone().unwrap_or_else(|| "Attachment".into());
-                        let kind = part.media_type.clone().unwrap_or_default();
-                        Attachment::new()
-                            .media(AttachmentMedia::new().child(AssetIcon::FileText))
-                            .id(("received-attachment", index))
-                            .w_full()
-                            .actions(Self::attachment_actions(index, false, &name, cx))
-                            .content(
-                                AttachmentContent::new()
-                                    .title(AttachmentTitle::new(name))
-                                    .description(AttachmentDescription::new(format!(
-                                        "{} · {kind}",
-                                        crate::composer::size_label(part.decoded_size)
-                                    ))),
-                            )
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.save_attachment(index, window, cx);
-                            }))
-                    }),
-                ))
-        })
-    }
-
-    /// Why this message was flagged, and each date found with the words it came from. Mail
-    /// is untrusted, so the quote is shown as plain text and only ever as a quote.
-    fn analysis_notes(&self, cx: &Context<Self>) -> impl IntoElement {
-        let notes: Vec<String> = self
-            .opened_analysis
-            .as_ref()
-            .map_or_else(Vec::new, |analysis| {
-                if self.corrected_deadline.is_some() {
-                    return Vec::new();
-                }
-                crate::mail_priority::explanation(analysis)
-                    .into_iter()
-                    .chain(crate::mail_priority::deadline_notes(analysis))
-                    .collect()
-            });
-        let muted = cx.theme().muted_foreground;
-        div()
-            .when(!notes.is_empty(), |view| {
-                view.mb_3()
-                    .children(notes.into_iter().enumerate().map(|(index, note)| {
-                        Label::new(note)
-                            .id(("analysis-note", index))
-                            .text_sm()
-                            .text_color(muted)
-                    }))
-            })
-            .child(self.deadline_controls(cx))
-    }
-
-    /// Attachments of a message too large to keep are listed like any others, and
-    /// downloaded from the server only when saved.
-    fn remote_attachments(&self, cx: &Context<Self>) -> impl IntoElement {
-        let omitted = self.opened_omitted.as_ref();
-        div().when_some(omitted, |view, omitted| {
-            let muted = cx.theme().muted_foreground;
-            view.mb_3()
-                .child(
-                    Label::new(format!(
-                        "This message is {}, too large to keep on this device. Its attachments stay on the server until you open or save them.",
-                        crate::composer::size_label(omitted.size as usize)
-                    ))
-                    .text_sm()
-                    .text_color(muted)
-                    .mb_2(),
-                )
-                .when(!omitted.attachments.is_empty(), |view| {
-                    view.child(AttachmentGroup::new("remote-attachments").children(
-                        omitted.attachments.iter().enumerate().map(|(index, part)| {
-                            let name = part.name.clone().unwrap_or_else(|| "Attachment".into());
-                            let size = usize::try_from(part.size).unwrap_or(usize::MAX);
-                            Attachment::new()
-                            .media(AttachmentMedia::new().child(AssetIcon::FileText))
-                                .id(("remote-attachment", index))
-                                .w_full()
-                                .actions(Self::attachment_actions(index, true, &name, cx))
-                                .content(
-                                    AttachmentContent::new()
-                                        .title(AttachmentTitle::new(name))
-                                        .description(AttachmentDescription::new(format!(
-                                            "On the server · about {}",
-                                            crate::composer::size_label(size)
-                                        ))),
-                                )
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.save_remote_attachment(index, window, cx);
-                                }))
-                        }),
-                    ))
-                })
-        })
-    }
-
     /// The chooser comes first, so that nothing is downloaded for a save that is cancelled.
     fn save_remote_attachment(&self, index: usize, window: &Window, cx: &Context<Self>) {
         let (Some(row), Some(part), Some(store)) = (
@@ -3638,279 +3301,6 @@ impl Workspace {
         })
         .detach();
     }
-
-    fn message_details(
-        &self,
-        message: &mailstronaut_core::mime::Projection,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
-        let headers = &message.headers;
-        let zone = &self.list.read(cx).delegate().time_zone;
-        gpui::component::collapsible::Collapsible::new()
-            .open(self.headers_open)
-            .content(
-                div()
-                    .id("message-details-scroll")
-                    .max_h(px(180.))
-                    .overflow_y_scroll()
-                    .mb_3()
-                    .child(
-                        DescriptionList::new()
-                            .columns(1)
-                            .bordered(false)
-                            .item("From", crate::mailbox::addresses(&headers.from), 1)
-                            .item("To", crate::mailbox::addresses(&headers.to), 1)
-                            .item("Cc", crate::mailbox::addresses(&headers.cc), 1)
-                            .item(
-                                "Sent",
-                                headers.date.map_or_else(
-                                    || "Date unavailable".into(),
-                                    |date| crate::mailbox::date(date, zone),
-                                ),
-                                1,
-                            )
-                            .item(
-                                "Received",
-                                self.selected.as_ref().map_or_else(
-                                    || "Date unavailable".into(),
-                                    |row| crate::mailbox::date(row.received_at, zone),
-                                ),
-                                1,
-                            ),
-                    ),
-            )
-    }
-
-    fn message_actions(&self, cx: &Context<Self>) -> impl IntoElement {
-        let unavailable = self.opened_message.is_none() || self.demo;
-        let (seen, starred) = self
-            .selected
-            .as_ref()
-            .map_or((false, false), |row| (row.seen, row.starred));
-        Toolbar::new("message-actions")
-            .mb_3()
-            .content(
-                ToolbarGroup::new("message-respond")
-                    .label("Respond")
-                    .child(
-                        Button::new("reply")
-                            .outline()
-                            .label("Reply")
-                            .tooltip("Alt+R")
-                            .disabled(unavailable)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.respond(Kind::Reply, window, cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("reply-all")
-                            .ghost()
-                            .label("Reply all")
-                            .tooltip("Alt+A")
-                            .disabled(unavailable)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.respond(Kind::ReplyAll, window, cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("forward")
-                            .ghost()
-                            .label("Forward")
-                            .tooltip("Alt+F · plain text, without attachments")
-                            .disabled(unavailable)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.respond(Kind::ForwardText, window, cx);
-                            })),
-                    ),
-            )
-            .content(self.move_controls(cx))
-            .content(self.remind_control(cx))
-            .content(
-                ToolbarGroup::new("message-state")
-                    .label("Message state")
-                    .child(
-                        Button::new("toggle-read")
-                            .ghost()
-                            .label(if seen { "Mark unread" } else { "Mark read" })
-                            .tooltip("Alt+U")
-                            .disabled(self.demo)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.toggle_flag(FlagChange::Seen, window, cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("toggle-star")
-                            .ghost()
-                            .label(if starred { "Unstar" } else { "Star" })
-                            .tooltip("Alt+S")
-                            .disabled(self.demo)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.toggle_flag(FlagChange::Starred, window, cx);
-                            })),
-                    ),
-            )
-    }
-
-    fn remind_control(&self, cx: &Context<Self>) -> impl IntoElement {
-        let workspace = cx.entity().downgrade();
-        let scheduled = self
-            .selected
-            .as_ref()
-            .is_some_and(|row| self.reminders.read(cx).is_scheduled(&row.account, row.id));
-        Button::new("remind-me")
-            .ghost()
-            .label(if scheduled {
-                "Reminder set"
-            } else {
-                "Remind me"
-            })
-            .disabled(self.demo)
-            .dropdown_menu(move |menu, _, _| {
-                let preset = |menu: gpui::component::menu::PopupMenu,
-                              label: &'static str,
-                              when: When| {
-                    let workspace = workspace.clone();
-                    menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
-                        _ = workspace.update(cx, |this, cx| this.remind_open(&when, window, cx));
-                    }))
-                };
-                let menu = preset(menu, "In one hour", When::Hour);
-                let menu = preset(menu, "This evening", When::Evening);
-                let menu = preset(menu, "Tomorrow morning", When::Tomorrow);
-                let workspace = workspace.clone();
-                menu.item(
-                    PopupMenuItem::new("Pick a time…").on_click(move |_, window, cx| {
-                        _ = workspace.update(cx, |this, cx| {
-                            if let Some(row) = &this.selected {
-                                let (account, id) = (row.account.clone(), row.id);
-                                this.reminders.update(cx, |reminders, cx| {
-                                    reminders.ask_custom(account, id, window, cx);
-                                });
-                            }
-                        });
-                    }),
-                )
-            })
-    }
-
-    fn move_controls(&self, cx: &Context<Self>) -> impl IntoElement {
-        ToolbarGroup::new("message-move")
-            .label("Move")
-            .child(
-                Button::new("archive")
-                    .ghost()
-                    .label("Archive")
-                    .tooltip("Alt+E · the whole conversation")
-                    .disabled(self.demo)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.move_to_role(FolderRole::Archive, window, cx);
-                    })),
-            )
-            .child(
-                Button::new("trash")
-                    .ghost()
-                    .label("Trash")
-                    .tooltip("Alt+D · the whole conversation")
-                    .disabled(self.demo)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.move_to_role(FolderRole::Trash, window, cx);
-                    })),
-            )
-            .content(self.move_picker_control())
-    }
-
-    fn reader_tools(&self, cx: &Context<Self>) -> impl IntoElement {
-        Toolbar::new("reader-tools")
-            .mb_4()
-            .content(
-                TabBar::new("reader-mode")
-                    .segmented()
-                    .selected_index(usize::from(self.reader_mode == ReaderMode::Html))
-                    .on_click(cx.listener(|this, index, window, cx| {
-                        if *index == 0 {
-                            this.focus_reader(window, cx);
-                        } else {
-                            this.present_html(cx);
-                        }
-                    }))
-                    .child(Tab::new().label("Text"))
-                    .child(Tab::new().label("HTML").disabled(!self.has_html())),
-            )
-            .content(
-                ToolbarGroup::new("reader-text-actions")
-                    .label("Message text")
-                    .child(
-                        Button::new("select-message-text")
-                            .ghost()
-                            .label("Select text")
-                            .tooltip("Text selection and copy · Ctrl+Shift+T")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.focus_reader(window, cx);
-                            })),
-                    ),
-            )
-            .content(self.link_menu(cx))
-            .content(
-                Button::new("message-details")
-                    .ghost()
-                    .label("Details")
-                    .selected(self.headers_open)
-                    .disabled(self.opened_message.is_none())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.headers_open = !this.headers_open;
-                        cx.notify();
-                    })),
-            )
-    }
-
-    fn link_menu(&self, cx: &Context<Self>) -> impl IntoElement {
-        let links = self.html_reader.read(cx).links();
-        let epoch = self.reading_generation;
-        let workspace = cx.entity().downgrade();
-        let restore_focus = workspace.clone();
-        Button::new("reader-web-links")
-            .ghost()
-            .label("Links")
-            .tooltip("Open in browser · first 128 web links · Ctrl+Shift+L")
-            .track_focus(&self.link_focus)
-            .disabled(
-                links.is_empty()
-                    || self.reader_mode != ReaderMode::Html
-                    || self.link_cancel.is_some(),
-            )
-            .dropdown_menu(move |mut menu, _, _| {
-                for link in links.iter() {
-                    let workspace = workspace.clone();
-                    let target = link.clone();
-                    menu = menu.item(PopupMenuItem::new(link.as_str().to_owned()).on_click(
-                        move |_, window, cx| {
-                            _ = workspace.update(cx, |this, cx| {
-                                this.open_link(epoch, target.clone(), window, cx);
-                            });
-                        },
-                    ));
-                }
-                menu
-            })
-            .on_open_change(move |open, window, cx| {
-                if !open {
-                    let workspace = restore_focus.clone();
-                    // This pin restores a context-only trigger handle. Restore
-                    // the Button's public focus handle after menu dismissal.
-                    window.defer(cx, move |window, cx| {
-                        _ = workspace.update(cx, |this, cx| {
-                            if epoch == this.reading_generation
-                                && this.view == View::Inbox
-                                && this.reader_mode == ReaderMode::Html
-                                && this.link_cancel.is_none()
-                            {
-                                window.focus(&this.link_focus, cx);
-                            }
-                        });
-                    });
-                }
-            })
-    }
 }
 
 impl Workspace {
@@ -4021,8 +3411,9 @@ impl Render for Workspace {
                     h_resizable("workspace-panes")
                         .child(
                             resizable_panel()
-                                .size(px(200.))
-                                .size_range(px(160.)..px(300.))
+                                .size(px(210.))
+                                .size_range(px(190.)..px(320.))
+                                .fixed()
                                 .child(self.sidebar(window, cx)),
                         )
                         .child(
@@ -4045,42 +3436,10 @@ impl Render for Workspace {
                         ),
                 ),
             )
-            // The composer reports its own draft state; mailbox counts would mislead there.
-            .when(
-                self.view != View::Compose
-                    || !self.syncing.is_empty()
-                    || !self.cancelled_fetches.is_empty(),
-                |view| {
-                    view.child(
-                        StatusBar::new().px_4().py_2().child(
-                            div()
-                                .w_full()
-                                .flex()
-                                .flex_wrap()
-                                .items_center()
-                                .gap_3()
-                                .when(self.view != View::Compose, |row| {
-                                    row.child(self.sync_status())
-                                })
-                                .when_some(
-                                    self.fuzzy
-                                        .as_ref()
-                                        .map(crate::mail_search::MailSearch::queued)
-                                        .filter(|count| *count > 0 && self.view == View::Inbox),
-                                    |row, count| {
-                                        row.child(Spinner::new()).child(format!(
-                                            "Updating search index · {count} pending"
-                                        ))
-                                    },
-                                )
-                                .children(self.fetch_progress(cx))
-                                .children(self.cancelled_fetches.iter().map(|account| {
-                                    div().child(format!("{account} · fetch cancelled"))
-                                })),
-                        ),
-                    )
-                },
-            )
+            // The composer says what became of the draft in a line of its own.
+            .when(self.view != View::Compose, |view| {
+                view.child(self.status_line(cx))
+            })
     }
 }
 
@@ -4089,34 +3448,6 @@ mod browse_tests {
     use super::*;
     use mailstronaut_core::store::mailbox::{Flags, Membership};
     use std::num::NonZeroU32;
-
-    #[test]
-    fn fetch_status_distinguishes_connecting_unknown_and_measured_progress() {
-        let mut fetch = crate::mail_sync::Fetch {
-            folder: "INBOX".into(),
-            completed: 0,
-            total: None,
-            cancel: CancellationToken::new(),
-        };
-        assert_eq!(
-            Workspace::format_fetch_progress("account", None),
-            ("account · connecting…".into(), None)
-        );
-        assert_eq!(
-            Workspace::format_fetch_progress("account", Some(&fetch)),
-            ("account · INBOX: fetching…".into(), None)
-        );
-        fetch.completed = 7;
-        assert_eq!(
-            Workspace::format_fetch_progress("account", Some(&fetch)),
-            ("account · INBOX: 7 reviewed".into(), None)
-        );
-        fetch.total = Some(10);
-        assert_eq!(
-            Workspace::format_fetch_progress("account", Some(&fetch)),
-            ("account · INBOX: 7 / 10 reviewed".into(), Some(70.))
-        );
-    }
 
     #[tokio::test]
     async fn concurrent_windows_reuse_the_same_store_owner() {

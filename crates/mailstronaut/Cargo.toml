@@ -20,6 +20,7 @@ async-channel.workspace = true
 futures-util.workspace = true
 iana-time-zone.workspace = true
 image.workspace = true
+jiff.workspace = true
 directories.workspace = true
 mailstronaut-config.workspace = true
 mailstronaut-core.workspace = true

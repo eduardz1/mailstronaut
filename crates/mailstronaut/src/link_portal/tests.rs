@@ -2,11 +2,7 @@
 
 use std::{collections::HashMap, fs::OpenOptions, io::Write as _, path::PathBuf, time::Duration};
 
-use zbus::{
-    Connection, fdo,
-    message::Header,
-    zvariant::{OwnedObjectPath, OwnedValue},
-};
+use zbus::{Connection, OwnedObjectPath, OwnedVariant, fdo, message::Header};
 
 use super::*;
 
@@ -34,7 +30,7 @@ impl Portal {
         &self,
         parent: &str,
         uri: &str,
-        options: HashMap<String, OwnedValue>,
+        options: HashMap<String, OwnedVariant>,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] connection: &Connection,
     ) -> fdo::Result<OwnedObjectPath> {
@@ -88,7 +84,7 @@ impl Portal {
                         response_path,
                         "org.freedesktop.portal.Request",
                         "Response",
-                        &(response, HashMap::<String, OwnedValue>::new()),
+                        &(response, HashMap::<String, OwnedVariant>::new()),
                     )
                     .await
                     .expect("synthetic response");
@@ -112,14 +108,11 @@ fn root() -> PathBuf {
 
 async fn server(root: PathBuf) -> Connection {
     zbus::connection::Builder::session()
-        .expect("private bus")
         .name("org.freedesktop.portal.Desktop")
-        .expect("synthetic portal name")
         .serve_at(
             "/org/freedesktop/portal/desktop",
             Portal(root, tokio::runtime::Handle::current()),
         )
-        .expect("portal interface")
         .build()
         .await
         .expect("private portal")
@@ -133,8 +126,10 @@ fn target() -> Link {
         .paint(mailstronaut_render::View {
             width: 100,
             height: 80,
+            window_height: 80,
             scale: 1.0,
             dark: false,
+            paper: [255; 3],
             scroll_x: 0.0,
             scroll_y: 0.0,
         })

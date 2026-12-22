@@ -6,6 +6,7 @@ mod account_actions;
 mod accounts;
 mod assets;
 mod attachment_portal;
+mod civil;
 mod composer;
 mod config_cli;
 mod config_export;
@@ -64,6 +65,12 @@ struct LifecycleRequests {
     target: Option<workspace::PendingOpen>,
 }
 
+/// The one native window and its retained root view.
+type Opened = (
+    gpui::AnyWindowHandle,
+    gpui::WeakEntity<workspace::Workspace>,
+);
+
 type Requests = Rc<RefCell<LifecycleRequests>>;
 
 fn wake_lifecycle(
@@ -81,13 +88,7 @@ fn open_main_window(
     runtime: Arc<tokio::runtime::Runtime>,
     services: Services,
     cx: &mut gpui::App,
-) -> Result<
-    (
-        gpui::AnyWindowHandle,
-        gpui::WeakEntity<workspace::Workspace>,
-    ),
-    &'static str,
-> {
+) -> gpui::Task<Result<Opened, &'static str>> {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
@@ -97,11 +98,15 @@ fn open_main_window(
         app_id: Some(include_str!("../../../assets/app-id").into()),
         ..gpui::component::TitleBar::window_options()
     };
-    let (window, view) = gpui::open_window(options, cx, |window, cx| {
+    let opening = gpui::open_window(options, cx, move |window, cx| {
         cx.new(|cx| workspace::Workspace::new(config, demo, runtime, services, window, cx))
+    });
+    cx.spawn(async move |_| {
+        let (window, view) = opening
+            .await
+            .map_err(|_| "Unable to open a Wayland window.")?;
+        Ok((window, view.downgrade()))
     })
-    .map_err(|_| "Unable to open a Wayland window.")?;
-    Ok((window, view.downgrade()))
 }
 
 #[expect(
@@ -221,9 +226,7 @@ fn main() -> ExitCode {
                     .sync
                     .update(cx, |session, cx| session.configure(declaration, handle, cx));
             }
-            let initial = if background {
-                None
-            } else {
+            let initial = (!background).then(|| {
                 open_main_window(
                     config.clone(),
                     demo,
@@ -231,12 +234,7 @@ fn main() -> ExitCode {
                     services.clone(),
                     cx,
                 )
-                .ok()
-            };
-            if !background && initial.is_none() {
-                eprintln!("Unable to open the native Wayland window.");
-                cx.quit();
-            }
+            });
             let requests = Rc::new(RefCell::new(LifecycleRequests::default()));
             let (wake, receiver) = async_channel::bounded(1);
             let close_requests = requests.clone();
@@ -287,12 +285,8 @@ fn main() -> ExitCode {
                 demo,
                 ui_runtime,
                 environment,
-                background,
                 cx,
             );
-            if !background {
-                cx.activate(true);
-            }
         });
     // Keep the session name until the platform and its window-owned work stop.
     _ = runtime.block_on(instance.close());
@@ -339,21 +333,30 @@ fn listen_for_activation(
 fn run_lifecycle(
     receiver: async_channel::Receiver<()>,
     requests: Requests,
-    initial: Option<(
-        gpui::AnyWindowHandle,
-        gpui::WeakEntity<workspace::Workspace>,
-    )>,
+    initial: Option<gpui::Task<Result<Opened, &'static str>>>,
     services: Services,
     config: Option<PathBuf>,
     demo: bool,
     runtime: Arc<tokio::runtime::Runtime>,
     environment: GraphicalEnvironment,
-    initially_headless: bool,
     cx: &gpui::App,
 ) {
     cx.spawn(async move |cx| {
-        let mut current = initial;
-        let mut headless = initially_headless;
+        let mut headless = initial.is_none();
+        let mut current = None;
+        if let Some(opening) = initial {
+            match opening.await {
+                Ok(opened) => {
+                    current = Some(opened);
+                    cx.update(|cx| cx.activate(true));
+                }
+                Err(error) => {
+                    eprintln!("{error}");
+                    cx.update(|cx| cx.quit());
+                    return;
+                }
+            }
+        }
         while receiver.recv().await.is_ok() {
             let request = std::mem::take(&mut *requests.borrow_mut());
             if request.activate || request.target.is_some() {
@@ -373,7 +376,7 @@ fn run_lifecycle(
                         }
                         headless = false;
                     }
-                    let Ok(opened) = cx.update(|cx| {
+                    let opening = cx.update(|cx| {
                         open_main_window(
                             config.clone(),
                             demo,
@@ -381,7 +384,8 @@ fn run_lifecycle(
                             services.clone(),
                             cx,
                         )
-                    }) else {
+                    });
+                    let Ok(opened) = opening.await else {
                         eprintln!("Unable to reopen the native Wayland window.");
                         {
                             let mut pending = requests.borrow_mut();

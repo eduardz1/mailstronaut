@@ -1,31 +1,33 @@
 //! Native deadline correction for the currently opened original.
 use super::Workspace;
 use gpui::component::{
-    ActiveTheme as _, WindowExt as _,
-    button::{Button, ButtonVariants as _},
+    Sizable as _, WindowExt as _,
+    button::Button,
     date_picker::{DatePicker, DatePickerState, DateTime},
     label::Label,
     notification::{Notification, NotificationDelivery},
     time_field::TimePrecision,
 };
 use gpui::{
-    AppContext as _, Context, IntoElement, ParentElement as _, Styled as _, Window, div,
+    AppContext as _, Context, ParentElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _,
 };
 use mailstronaut_core::store::analysis::CorrectDeadline;
 
 impl Workspace {
-    pub(super) fn deadline_controls(&self, cx: &Context<Self>) -> impl IntoElement {
-        let visible = self.corrected_deadline.is_some()
-            || self
-                .opened_analysis
-                .as_ref()
-                .is_some_and(|analysis| !analysis.deadlines.is_empty());
-        div().when(visible, |view| {
-            view.flex()
+    pub(super) fn deadline_controls(&self, cx: &Context<Self>) -> Option<gpui::Div> {
+        let found = self
+            .opened_analysis
+            .as_ref()
+            .is_some_and(|analysis| !analysis.deadlines.is_empty());
+        if self.corrected_deadline.is_none() && !found {
+            return None;
+        }
+        Some(
+            div()
+                .flex()
                 .items_center()
                 .gap_2()
-                .mb_3()
                 .when_some(self.corrected_deadline.as_ref(), |view, corrected| {
                     let date = corrected.date.format("%-d %B %Y");
                     let when = corrected.time.map_or_else(
@@ -33,20 +35,20 @@ impl Workspace {
                         |time| format!("{date}, {}", time.format("%H:%M")),
                     );
                     view.child(
-                        Label::new(format!("Your deadline: {when} ({})", corrected.zone))
-                            .text_sm()
-                            .text_color(cx.theme().muted_foreground),
+                        Label::new(format!("Your deadline: {when} ({})", corrected.zone)).text_sm(),
                     )
                 })
                 .child(
                     Button::new("correct-deadline")
-                        .ghost()
-                        .label("Correct deadline")
+                        .outline()
+                        .xsmall()
+                        .label("Change date")
+                        .accessibility_label("Correct deadline")
                         .on_click(
                             cx.listener(|this, _, window, cx| this.correct_deadline(window, cx)),
                         ),
-                )
-        })
+                ),
+        )
     }
 
     fn correct_deadline(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -84,13 +86,11 @@ impl Workspace {
                 picker.date_format("%Y-%m-%d")
             }
         });
-        picker.update(cx, |picker, cx| {
-            picker.set_date_time(
-                date.and_time(time.unwrap_or(chrono::NaiveTime::MIN)),
-                window,
-                cx,
-            );
-        });
+        if let Some(local) =
+            crate::civil::date_time(date.and_time(time.unwrap_or(chrono::NaiveTime::MIN)))
+        {
+            picker.update(cx, |picker, cx| picker.set_date_time(local, window, cx));
+        }
 
         let (generation, revision) = (self.reading_generation, self.declaration.revision());
         let (account, message) = (row.account.clone(), row.id);
@@ -115,6 +115,9 @@ impl Workspace {
                 .ok_text("Save deadline")
                 .on_ok(move |_, window, cx| {
                     let DateTime::Single(Some(local)) = picker.read(cx).date_time() else {
+                        return false;
+                    };
+                    let Some(local) = crate::civil::naive(local) else {
                         return false;
                     };
                     let edit = CorrectDeadline {

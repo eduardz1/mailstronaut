@@ -126,7 +126,6 @@ impl Store {
                   AND (s.message_id=?2 OR s.message_id IN (
                    SELECT other.message_id FROM conversation_members mine
                    JOIN conversation_members other ON other.account_id=mine.account_id AND other.conversation_id=mine.conversation_id
-                   JOIN accounts a ON a.id=mine.account_id AND a.projected_thread_revision=a.thread_revision
                    WHERE mine.account_id=?1 AND mine.message_id=?2))
                  LIMIT 257",
             )?;

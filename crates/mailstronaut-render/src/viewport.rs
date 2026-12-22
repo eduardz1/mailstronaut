@@ -1,17 +1,21 @@
 //! Retained passive document; only bounded viewport pixels leave its owner thread.
 
-use anyrender::ImageRenderer as _;
+use anyrender::{AntiAliasing, ImageRenderer as _, PaintScene as _};
 use anyrender_vello_cpu::VelloCpuImageRenderer;
-use blitz_dom::DocumentConfig;
-use blitz_html::HtmlDocument;
+use blitz_dom::{BaseDocument, DocumentConfig, UserAgentStylesheet};
+use blitz_html::DocumentHtmlParser;
 use blitz_traits::{
     navigation::DummyNavigationProvider,
     shell::{ColorScheme, DummyShellProvider, Viewport},
 };
 
 use super::{
-    DenyResources, Error, Frame, InlineImage, Link, MAX_HTML_BYTES, MAX_LINKS, MAX_PIXELS,
-    MAX_SIDE, resources, sanitize,
+    DenyResources, Error, Frame, InlineImage, Link, MAX_DEPTH, MAX_HTML_BYTES, MAX_LINKS,
+    MAX_NODES, MAX_PIXELS, MAX_SIDE, night::Night, resources, sanitize,
+};
+use peniko::{
+    Color, Fill,
+    kurbo::{Affine, Rect},
 };
 use std::sync::{
     Arc,
@@ -20,17 +24,24 @@ use std::sync::{
 
 const MAX_DOCUMENT_SIDE: f64 = 1_000_000.0;
 
-/// Physical viewport dimensions and a CSS-pixel scroll position.
+/// One raster of a document: its physical size, and where it starts in CSS pixels.
+///
+/// The raster may be taller than the window showing it, so that scrolling only moves pixels
+/// which already exist. Layout always follows the window.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct View {
     /// Physical raster width.
     pub width: u32,
     /// Physical raster height.
     pub height: u32,
+    /// Physical height of the window onto the document, used for viewport-relative layout.
+    pub window_height: u32,
     /// Physical pixels per logical CSS pixel, from the native window.
     pub scale: f32,
     /// Selected native color scheme, forwarded to Blitz media queries.
     pub dark: bool,
+    /// The window's own background, used where the email has none.
+    pub paper: [u8; 3],
     /// Horizontal CSS scroll offset; clamped to the content extent.
     pub scroll_x: f64,
     /// Vertical CSS scroll offset; clamped to the content extent.
@@ -41,6 +52,8 @@ impl View {
     pub(crate) fn validate(self) -> Result<(), Error> {
         if self.width == 0
             || self.height == 0
+            || self.window_height == 0
+            || self.window_height > MAX_SIDE
             || self.width > MAX_SIDE
             || self.height > MAX_SIDE
             || u64::from(self.width) * u64::from(self.height) > MAX_PIXELS
@@ -62,11 +75,11 @@ impl View {
 /// Construct, paint and drop on one bounded rendering worker, never the UI thread.
 /// It exposes no DOM events, navigation, shell or resource-loading authority.
 pub struct Document {
-    dom: HtmlDocument,
+    dom: BaseDocument,
     resources: Arc<DenyResources>,
     renderer: VelloCpuImageRenderer,
     links: Arc<[Link]>,
-    painted_view: Option<View>,
+    arranged: Option<View>,
 }
 
 impl Document {
@@ -78,7 +91,7 @@ impl Document {
         if html.len() > MAX_HTML_BYTES {
             return Err(Error::ContentLimit);
         }
-        let images = Arc::new(resources::Images::new(images)?);
+        let images = Arc::new(resources::Images::new(images));
         let html = sanitize(html, images.clone())?;
         let resources = Arc::new(DenyResources {
             blocked: AtomicUsize::new(0),
@@ -91,14 +104,16 @@ impl Document {
             shell_provider: Some(Arc::new(DummyShellProvider)),
             ..DocumentConfig::default()
         };
-        let mut document = HtmlDocument::from_html(&html, config);
+        let mut document = BaseDocument::new(config);
+        images.install(&mut document);
+        DocumentHtmlParser::parse_into_mutator(&mut document.mutate(), &html);
         let mut pending = vec![(document.root_node().id, 0_usize)];
         let mut count = 0;
         let mut links = Vec::new();
         while let Some((id, depth)) = pending.pop() {
             count += 1;
             let node = document.get_node(id).ok_or(Error::ContentLimit)?;
-            if depth > 128 || count + pending.len() + node.children.len() > 4096 {
+            if depth > MAX_DEPTH || count + pending.len() + node.children.len() > MAX_NODES {
                 return Err(Error::ContentLimit);
             }
             pending.extend(node.children.iter().rev().map(|child| (*child, depth + 1)));
@@ -115,18 +130,19 @@ impl Document {
                 links.push(link);
             }
         }
-        // Blitz beta.2 uses the initial medium border width for collapsed-table
-        // gutters/painting even when border-style is none. A UA-level email
-        // reset prevents phantom layout borders without overriding author CSS.
-        // Remove when upstream resolves used-width handling for collapsed tables.
-        document.add_user_agent_stylesheet("table, td, th { border-width: 0; }");
-        images.install(&mut document);
+        // Collapsed tables reserve the initial medium border width even where border-style is
+        // none, so layout tables would show phantom gutters. Mail without a font is meant to
+        // use the reader's, which is a sans-serif one here as in most clients. Both sit at
+        // user-agent level, below anything the sender wrote.
+        document.add_user_agent_stylesheet(UserAgentStylesheet::parse(
+            "table, td, th { border-width: 0; } html { font-family: sans-serif; } body { font-size: 15px; line-height: 1.5; margin: 12px 24px 24px; }",
+        ));
         Ok(Self {
             dom: document,
             resources,
             renderer: VelloCpuImageRenderer::new(1, 1),
             links: links.into(),
-            painted_view: None,
+            arranged: None,
         })
     }
 
@@ -136,11 +152,53 @@ impl Document {
     /// # Errors
     /// Rejects invalid sizes/scales/coordinates or excessive CSS layout extents.
     pub fn paint(&mut self, view: View) -> Result<Frame, Error> {
-        self.painted_view = None;
+        let (origin, content_width, content_height) = self.arrange(view)?;
+        let scale = f64::from(view.scale);
+        let paper = Color::from_rgb8(view.paper[0], view.paper[1], view.paper[2]);
+        self.renderer.resize(view.width, view.height);
+        let mut pixels = Vec::new();
+        self.renderer.render_to_vec(
+            |scene| {
+                let page = Rect::new(0.0, 0.0, view.width.into(), view.height.into());
+                scene.fill(
+                    Fill::NonZero,
+                    Affine::IDENTITY,
+                    paper,
+                    None,
+                    &page,
+                    AntiAliasing::Disabled,
+                );
+                // The document already lays out at the native scale; no further zoom applies.
+                let (dom, width, height) = (&mut self.dom, view.width, view.height);
+                if view.dark {
+                    let mut scene = Night::new(scene, scale, paper);
+                    blitz_paint::paint_scene(&mut scene, dom, 1.0, width, height, 0, 0);
+                } else {
+                    blitz_paint::paint_scene(scene, dom, 1.0, width, height, 0, 0);
+                }
+            },
+            &mut pixels,
+        );
+        Ok(Frame {
+            width: view.width,
+            height: view.height,
+            pixels,
+            origin_x: origin.x,
+            origin_y: origin.y,
+            content_width,
+            content_height,
+            blocked_resources: self.resources.blocked.load(Ordering::Relaxed),
+            links: self.links.clone(),
+        })
+    }
+
+    /// Lay out for this view and scroll to it. Returns the clamped origin and content size.
+    fn arrange(&mut self, view: View) -> Result<(blitz_dom::Point<f64>, f64, f64), Error> {
+        self.arranged = None;
         view.validate()?;
         let viewport = Viewport::new(
             view.width,
-            view.height,
+            view.window_height,
             view.scale,
             if view.dark {
                 ColorScheme::Dark
@@ -150,15 +208,20 @@ impl Document {
         );
         if self.dom.viewport() != &viewport {
             self.dom.set_viewport(viewport);
-            self.dom.resolve(0.0);
+            self.dom.resolve_at_frame_time();
         }
         let layout = self.dom.root_element().final_layout();
-        let content_width = f64::from(layout.size.width.max(layout.scrollable_overflow_rect.right));
+        let content_width = f64::from(
+            layout
+                .size
+                .width
+                .max(layout.scrollable_overflow_rect.right()),
+        );
         let content_height = f64::from(
             layout
                 .size
                 .height
-                .max(layout.scrollable_overflow_rect.bottom),
+                .max(layout.scrollable_overflow_rect.bottom()),
         );
         if [content_width, content_height]
             .into_iter()
@@ -167,62 +230,34 @@ impl Document {
             return Err(Error::ContentLimit);
         }
         let scale = f64::from(view.scale);
-        self.dom.set_viewport_scroll(blitz_dom::Point {
+        let origin = blitz_dom::Point {
             x: view
                 .scroll_x
                 .min((content_width - f64::from(view.width) / scale).max(0.0)),
             y: view
                 .scroll_y
                 .min((content_height - f64::from(view.height) / scale).max(0.0)),
-        });
-        self.renderer.resize(view.width, view.height);
-        let mut pixels = Vec::new();
-        self.renderer.render_to_vec(
-            |scene| {
-                blitz_paint::paint_scene(
-                    scene,
-                    &mut self.dom,
-                    scale,
-                    view.width,
-                    view.height,
-                    0,
-                    0,
-                );
-            },
-            &mut pixels,
-        );
-        self.painted_view = Some(view);
-        Ok(Frame {
-            width: view.width,
-            height: view.height,
-            pixels,
-            content_width,
-            content_height,
-            blocked_resources: self.resources.blocked.load(Ordering::Relaxed),
-            links: self.links.clone(),
-        })
+        };
+        self.dom.set_viewport_scroll(origin);
+        self.arranged = Some(view);
+        Ok((origin, content_width, content_height))
     }
 
-    fn document_point(&self, view: View, (x, y): (f32, f32)) -> Option<(f32, f32)> {
-        if self.painted_view != Some(view)
-            || !x.is_finite()
-            || !y.is_finite()
-            || x < 0.0
-            || y < 0.0
-            || f64::from(x) >= f64::from(view.width) / f64::from(view.scale)
-            || f64::from(y) >= f64::from(view.height) / f64::from(view.scale)
+    /// Turn a CSS document position into the arranged raster's coordinates, which is what
+    /// Blitz hit-tests. A position scrolled out of the raster still has a place in the layout.
+    fn raster_point(&self, (x, y): (f64, f64)) -> Option<(f32, f32)> {
+        if ![x, y]
+            .into_iter()
+            .all(|n| n.is_finite() && (0.0..=MAX_DOCUMENT_SIDE).contains(&n))
         {
             return None;
         }
-        let scroll = self.dom.viewport_scroll();
-        let x = f64::from(x) + scroll.x;
-        let y = f64::from(y) + scroll.y;
-        // Document extents and the viewport have already been bounded by paint.
+        let origin = self.dom.viewport_scroll();
         #[expect(
             clippy::cast_possible_truncation,
-            reason = "Blitz's public hit API uses f32; paint bounds finite document coordinates to one million CSS pixels. Fractional layout is narrowed to that engine's precision."
+            reason = "Blitz's public hit API uses f32; document coordinates are bounded to one million CSS pixels."
         )]
-        let point = (x as f32, y as f32);
+        let point = ((x - origin.x) as f32, (y - origin.y) as f32);
         Some(point)
     }
 
@@ -231,18 +266,21 @@ impl Document {
         self.dom.clear_text_selection();
     }
 
-    /// Select between two logical viewport positions in the same painted frame.
+    /// Select between two CSS document positions in this view's layout.
     /// Blitz maps both positions to text clusters, orders the range and paints the highlight.
     /// The host alone handles explicit clipboard requests.
     pub fn select_text(
         &mut self,
         view: View,
-        anchor: (f32, f32),
-        focus: (f32, f32),
+        anchor: (f64, f64),
+        focus: (f64, f64),
     ) -> Option<String> {
         self.clear_selection();
+        if self.arranged != Some(view) {
+            self.arrange(view).ok()?;
+        }
         let position = |point| {
-            let (x, y) = self.document_point(view, point)?;
+            let (x, y) = self.raster_point(point)?;
             self.dom.find_text_position(x, y)
         };
         let (a, start) = position(anchor)?;
@@ -264,13 +302,16 @@ impl Document {
         self.dom.get_selected_text()
     }
 
-    /// Identify a web link under a CSS viewport point in the last successful frame.
+    /// Identify a web link under a CSS document position in this view's layout.
     ///
-    /// This reads layout only. It sends no DOM event or navigation request. The
-    /// exact painted view must match; unknown, hidden and unsupported targets fail.
+    /// This reads layout only. It sends no DOM event or navigation request. Unknown,
+    /// hidden and unsupported targets fail.
     #[must_use]
-    pub fn link_at(&self, view: View, x: f32, y: f32) -> Option<Link> {
-        let (x, y) = self.document_point(view, (x, y))?;
+    pub fn link_at(&mut self, view: View, x: f64, y: f64) -> Option<Link> {
+        if self.arranged != Some(view) {
+            self.arrange(view).ok()?;
+        }
+        let (x, y) = self.raster_point((x, y))?;
         let hit = self.dom.hit(x, y)?;
         let mut id = Some(hit.node_id);
         while let Some(current) = id {
@@ -295,8 +336,10 @@ mod tests {
         View {
             width: 100,
             height: 80,
+            window_height: 80,
             scale: 1.0,
             dark: false,
+            paper: [255; 3],
             scroll_x: 0.0,
             scroll_y: 0.0,
         }
@@ -314,34 +357,33 @@ mod tests {
         let view = View {
             width: 200,
             height: 96,
+            window_height: 96,
             scale: 2.0,
             scroll_y: 200.0,
             ..view()
         };
-        let start = (0.1, 10.);
-        let end = (99., 34.);
-        assert!(doc.select_text(view, start, end).is_none());
+        let start = (0.1, 210.);
+        let end = (99., 234.);
         let plain = doc.paint(view).expect("current layout");
         for (a, b) in [(start, end), (end, start)] {
             assert_eq!(doc.select_text(view, a, b).as_deref(), Some("Café 世界"));
             assert_ne!(doc.paint(view).expect("highlight").pixels, plain.pixels);
         }
-        assert!(
-            doc.select_text(
-                View {
-                    scroll_y: 0.,
-                    ..view
-                },
-                start,
-                end
-            )
-            .is_none()
+        // The same document range survives scrolling to another raster.
+        let top = View {
+            scroll_y: 0.,
+            ..view
+        };
+        assert_eq!(
+            doc.select_text(top, start, end).as_deref(),
+            Some("Café 世界")
         );
+        doc.clear_selection();
         assert_eq!(
             doc.paint(view).expect("cleared highlight").pixels,
             plain.pixels
         );
-        assert!(doc.select_text(view, start, (f32::NAN, 12.)).is_none());
+        assert!(doc.select_text(view, start, (f64::NAN, 212.)).is_none());
     }
 
     #[test]
@@ -367,6 +409,7 @@ mod tests {
             .paint(View {
                 width: 200,
                 height: 160,
+                window_height: 160,
                 scale: 2.0,
                 scroll_y: 300.0,
                 ..view()
@@ -381,6 +424,7 @@ mod tests {
             .paint(View {
                 width: 400,
                 height: 160,
+                window_height: 160,
                 scale: 2.0,
                 scroll_y: 300.0,
                 ..view()
@@ -394,11 +438,16 @@ mod tests {
         let dark = document
             .paint(View {
                 dark: true,
+                paper: [10; 3],
                 scroll_y: f64::MAX,
                 ..view()
             })
             .expect("clamped end");
-        assert_eq!(center(&dark), &[255, 255, 0, 255]);
+        let adapted = center(&dark);
+        assert!(
+            adapted[0] > adapted[2] && adapted[0] < 80,
+            "the dark rule's yellow is adapted: {adapted:?}"
+        );
         assert_eq!(dark.pixels.len(), first.pixels.len());
     }
 
@@ -489,57 +538,47 @@ mod tests {
     }
 
     #[test]
-    fn link_hits_follow_the_actual_painted_view_scroll_scale_and_source() {
+    fn link_hits_follow_the_actual_arranged_scroll_scale_and_source() {
         let html = "<style>body{margin:0;}a{display:block;width:100px;height:40px}</style><a href='https://example.test/top'><span>Top</span></a><div style='height:200px'></div><a href='https://example.test/end'><b>End</b></a>";
         let mut document = Document::new(html, &[]).expect("document");
-        assert!(
-            document.link_at(view(), 10.0, 10.0).is_none(),
-            "no link before painting"
-        );
         let frame = document.paint(view()).expect("top frame");
         assert_eq!(
             document.link_at(view(), 10.0, 10.0),
             Some(frame.links[0].clone())
         );
         assert!(document.link_at(view(), 10.0, 70.0).is_none());
-        for (x, y) in [
-            (f32::NAN, 10.0),
-            (10.0, f32::INFINITY),
-            (-1.0, 10.0),
-            (100.0, 10.0),
-            (10.0, 80.0),
-        ] {
+        for (x, y) in [(f64::NAN, 10.0), (10.0, f64::INFINITY), (-1.0, 10.0)] {
             assert!(document.link_at(view(), x, y).is_none());
         }
         let end = View {
             scroll_y: f64::MAX,
             ..view()
         };
-        assert!(
-            document.link_at(end, 10.0, 50.0).is_none(),
-            "unpainted scroll cannot hit an old frame"
-        );
         document.paint(end).expect("clamped end");
         assert_eq!(
-            document.link_at(end, 10.0, 50.0),
+            document.link_at(end, 10.0, 250.0),
             Some(frame.links[1].clone())
         );
-        assert!(document.link_at(view(), 10.0, 10.0).is_none());
+        assert_eq!(
+            document.link_at(end, 10.0, 10.0),
+            Some(frame.links[0].clone()),
+            "positions belong to the document, not to the raster"
+        );
         let scaled = View {
             width: 200,
             height: 160,
+            window_height: 160,
             scale: 2.0,
             ..end
         };
         document.paint(scaled).expect("2x native scale");
         assert_eq!(
-            document.link_at(scaled, 10.0, 50.0),
+            document.link_at(scaled, 10.0, 250.0),
             Some(frame.links[1].clone())
         );
-        assert!(document.link_at(end, 10.0, 50.0).is_none());
         let mut other = Document::new("<p>Another message, no links</p>", &[]).expect("new source");
         assert!(other.paint(scaled).expect("new frame").links.is_empty());
-        assert!(other.link_at(scaled, 10.0, 50.0).is_none());
+        assert!(other.link_at(scaled, 10.0, 250.0).is_none());
     }
 
     #[test]

@@ -41,3 +41,11 @@ codegen-backend = "llvm"
 
 [profile.test.package.anyrender_vello_cpu]
 codegen-backend = "llvm"
+
+# JPEG colour conversion uses an AVX2 intrinsic pinned Cranelift does not implement
+# (llvm.x86.avx2.pmul.hr.sw in zune_jpeg::color_convert::avx, inline-image test).
+[profile.dev.package.zune-jpeg]
+codegen-backend = "llvm"
+
+[profile.test.package.zune-jpeg]
+codegen-backend = "llvm"

@@ -10,20 +10,25 @@ use candle_nn::VarBuilder;
 use candle_transformers::models::bert::{BertModel, Config};
 use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
-use tokenizers::{Encoding, Tokenizer, TruncationParams};
+use tokenizers::{EncodeOptions, Tokenizer};
 
 /// The only sentence model accepted by this version.
 pub const MODEL_REVISION: &str = "e8f8c211226b894fcb81acc59f3b34ba3efd5f42";
 /// Hash-pinned installation metadata, also consumed by Nix packaging.
 pub const MODEL_MANIFEST: &str = include_str!("../models/minilm.json");
 /// Versioned model plus projection policy; changing windows invalidates old vectors.
-pub const POLICY: &str = "minilm-e8f8c211-mean-l2-128-stride32-first8-v1";
+pub const POLICY: &str = "minilm-e8f8c211-mean-l2-128-stride32-first8-v2";
 /// Number of normalized coordinates in an embedding.
 pub const DIMENSIONS: usize = 384;
 /// Maximum document windows. Coverage is explicit when text exceeds this bound.
 pub const MAX_WINDOWS: usize = 8;
 const DOCUMENT_BYTES: usize = 32 * 1024;
 const QUERY_BYTES: usize = 1024;
+/// Tokens per window, including the model's opening and closing markers.
+const WINDOW_TOKENS: usize = 128;
+/// Tokens repeated between neighbouring windows.
+const WINDOW_OVERLAP: usize = 32;
+const WINDOW_CONTENT: usize = WINDOW_TOKENS - 2;
 const VERIFY_CHUNK_BYTES: usize = 1024 * 1024;
 
 /// A redacted inference or installation failure. Contains no input or file paths.
@@ -94,7 +99,7 @@ fn verified(
         digest.update(chunk);
     }
     if file.read(&mut [0]).map_err(|_| Error::Installation)? != 0
-        || format!("{:x}", digest.finalize()) != artifact.sha256
+        || hex::encode(digest.finalize()) != artifact.sha256
     {
         return Err(Error::Installation);
     }
@@ -114,6 +119,8 @@ pub struct Projection {
 pub struct Encoder {
     model: BertModel,
     tokenizer: Tokenizer,
+    opening: u32,
+    closing: u32,
 }
 impl Encoder {
     /// Verify every pinned artifact and initialize the existing model architecture.
@@ -145,7 +152,7 @@ impl Encoder {
                 }
                 "tokenizer.json" => {
                     tokenizer =
-                        Some(Tokenizer::from_bytes(bytes).map_err(|_| Error::Installation)?);
+                        Some(tokenizers::from_bytes(bytes).map_err(|_| Error::Installation)?);
                 }
                 _ => (),
             }
@@ -161,24 +168,53 @@ impl Encoder {
         )
         .map_err(|_| Error::Inference)?;
         let model = BertModel::load(builder, &config).map_err(|_| Error::Inference)?;
-        let mut tokenizer = tokenizer.ok_or(Error::Installation)?;
-        // The library handles special tokens, Unicode, overlap and overflow windows.
-        tokenizer
-            .with_truncation(Some(TruncationParams {
-                max_length: 128,
-                stride: 32,
-                ..Default::default()
-            }))
-            .map_err(|_| Error::Inference)?;
-        tokenizer.with_padding(None);
-        Ok(Self { model, tokenizer })
+        let tokenizer = tokenizer.ok_or(Error::Installation)?;
+        // An empty input is exactly the pair of markers this model expects around a window.
+        let markers = tokenizer
+            .encode(
+                "",
+                &EncodeOptions::default()
+                    .without_truncation()
+                    .without_padding(),
+            )
+            .wait()
+            .map_err(|_| Error::Installation)?;
+        let &[opening, closing] = markers.first().ok_or(Error::Installation)?.ids() else {
+            return Err(Error::Installation);
+        };
+        Ok(Self {
+            model,
+            tokenizer,
+            opening,
+            closing,
+        })
     }
 
-    fn window(&self, encoded: &Encoding) -> Result<Vec<f32>, Error> {
+    fn tokens(&self, text: &str) -> Result<Vec<u32>, Error> {
+        let options = EncodeOptions::no_specials()
+            .without_truncation()
+            .without_padding();
+        let encoded = self
+            .tokenizer
+            .encode(text, &options)
+            .wait()
+            .map_err(|_| Error::Input)?;
+        let ids = encoded.first().ok_or(Error::Input)?.ids().to_vec();
+        if ids.is_empty() {
+            return Err(Error::Input);
+        }
+        Ok(ids)
+    }
+
+    fn window(&self, tokens: &[u32]) -> Result<Vec<f32>, Error> {
+        let ids: Vec<u32> = std::iter::once(self.opening)
+            .chain(tokens.iter().copied())
+            .chain(std::iter::once(self.closing))
+            .collect();
         let result = (|| -> candle_core::Result<Vec<f32>> {
-            let input = Tensor::new(encoded.get_ids(), &Device::Cpu)?.unsqueeze(0)?;
-            let types = Tensor::new(encoded.get_type_ids(), &Device::Cpu)?.unsqueeze(0)?;
-            let mask = Tensor::new(encoded.get_attention_mask(), &Device::Cpu)?.unsqueeze(0)?;
+            let input = Tensor::new(ids.as_slice(), &Device::Cpu)?.unsqueeze(0)?;
+            let types = input.zeros_like()?;
+            let mask = input.ones_like()?;
             let hidden = self.model.forward(&input, &types, Some(&mask))?;
             let mask = mask.to_dtype(DType::F32)?.unsqueeze(2)?;
             let pooled = hidden
@@ -204,14 +240,11 @@ impl Encoder {
         {
             return Err(Error::Input);
         }
-        let encoded = self
-            .tokenizer
-            .encode(text, true)
-            .map_err(|_| Error::Input)?;
-        if !encoded.get_overflowing().is_empty() {
+        let tokens = self.tokens(text)?;
+        if tokens.len() > WINDOW_CONTENT {
             return Err(Error::Input);
         }
-        self.window(&encoded)
+        self.window(&tokens)
     }
 
     /// Encode bounded readable text into overlapping library-tokenized windows.
@@ -234,11 +267,8 @@ impl Encoder {
         if bounded.trim().is_empty() {
             return Err(Error::Input);
         }
-        let encoded = self
-            .tokenizer
-            .encode(bounded, true)
-            .map_err(|_| Error::Input)?;
-        let mut windows = std::iter::once(&encoded).chain(encoded.get_overflowing());
+        let tokens = self.tokens(bounded)?;
+        let mut windows = windows(&tokens);
         let vectors = windows
             .by_ref()
             .take(MAX_WINDOWS)
@@ -254,6 +284,15 @@ impl Encoder {
             truncated: byte_truncated || windows.next().is_some(),
         })
     }
+}
+
+/// Overlapping model windows in source order; the last one ends at the last token.
+fn windows(tokens: &[u32]) -> impl Iterator<Item = &[u32]> {
+    let step = WINDOW_CONTENT - WINDOW_OVERLAP;
+    (0..tokens.len())
+        .step_by(step)
+        .take_while(move |start| *start == 0 || start + WINDOW_OVERLAP < tokens.len())
+        .map(|start| &tokens[start..tokens.len().min(start + WINDOW_CONTENT)])
 }
 
 fn bounded_text(text: &str) -> (&str, bool) {
@@ -299,7 +338,7 @@ mod tests {
         let artifact = Artifact {
             name: "artifact".into(),
             size_bytes: u64::try_from(bytes.len()).expect("length"),
-            sha256: format!("{:x}", Sha256::digest(bytes)),
+            sha256: hex::encode(Sha256::digest(bytes)),
         };
         assert_eq!(
             verified(directory.path(), &artifact, &|| false).expect("verified link"),
@@ -326,7 +365,7 @@ mod tests {
         let artifact = Artifact {
             name: name.into(),
             size_bytes: u64::try_from(bytes.len()).expect("length"),
-            sha256: format!("{:x}", Sha256::digest(&bytes)),
+            sha256: hex::encode(Sha256::digest(&bytes)),
         };
         let checks = std::cell::Cell::new(0);
         let result = verified(directory.path(), &artifact, &|| {
@@ -334,6 +373,17 @@ mod tests {
             checks.get() == 3
         });
         assert_eq!(result, Err(Error::Cancelled));
+    }
+
+    #[test]
+    fn windows_overlap_and_cover_every_token_once_without_a_redundant_tail() {
+        let tokens: Vec<u32> = (0..300).collect();
+        let ranges: Vec<_> = windows(&tokens)
+            .map(|window| (window[0], window[window.len() - 1]))
+            .collect();
+        assert_eq!(ranges, [(0, 125), (94, 219), (188, 299)]);
+        assert_eq!(windows(&tokens[..126]).count(), 1);
+        assert_eq!(windows(&tokens[..127]).count(), 2);
     }
 
     #[test]

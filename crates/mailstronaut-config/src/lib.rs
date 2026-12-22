@@ -181,7 +181,7 @@ impl Default for Priority {
     #[inline]
     fn default() -> Self {
         Self {
-            enabled: false,
+            enabled: true,
             model_directory: None,
             model_revision: None,
             languages: vec!["en".into(), "fr".into(), "it".into()],
@@ -898,7 +898,7 @@ mod tests {
             panic!("valid expression rejected")
         };
         assert_eq!(config.schema_version, 1);
-        assert!(!config.priority.enabled);
+        assert!(config.priority.enabled);
         assert!(config.notifications.enabled);
         assert_eq!(config.sync.poll_seconds, 300);
     }
@@ -910,7 +910,7 @@ mod tests {
         assert_eq!(defaults.search.model_directory, None);
         let local = evaluate_unisolated(r#"{ schemaVersion = 1; search = { semantic = true; modelDirectory = "/not-installed-yet/model"; }; }"#).expect("pure configuration does not inspect or fetch models");
         assert!(local.search.semantic);
-        assert!(!local.priority.enabled);
+        assert!(local.priority.enabled);
         for invalid in [
             "{ schemaVersion = 1; search.semantic = true; }",
             r#"{ schemaVersion = 1; search.modelDirectory = "relative-model"; }"#,

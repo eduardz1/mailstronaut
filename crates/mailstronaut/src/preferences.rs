@@ -266,7 +266,7 @@ impl Preferences {
                         && let Some(draft) = &mut this.draft
                     {
                         let TimeFieldEvent::Change(time) = event;
-                        let value = time.format("%H:%M").to_string();
+                        let value = time.strftime("%H:%M").to_string();
                         if is_morning {
                             draft.morning = value;
                         } else {
@@ -347,7 +347,10 @@ impl Preferences {
             (&self.morning, &draft.morning),
             (&self.evening, &draft.evening),
         ] {
-            if let Ok(time) = chrono::NaiveTime::parse_from_str(value, "%H:%M") {
+            if let Some(time) = chrono::NaiveTime::parse_from_str(value, "%H:%M")
+                .ok()
+                .and_then(crate::civil::time)
+            {
                 field.update(cx, |field, cx| field.set_time(time, window, cx));
             }
         }
@@ -1027,13 +1030,13 @@ mod tests {
             serde_json::from_value(json!({"schemaVersion": 1, "accounts": []})).expect("config");
         let baseline = Values::from_config(&config);
         let mut draft = baseline.clone();
-        draft.priority = true;
+        draft.priority = false;
         draft.model_directory = " /models/local-classifier ".into();
         draft.model_revision = " pinned-revision ".into();
         assert_eq!(
             draft.patch(&baseline).expect("patch"),
             json!({"priority": {
-                "enabled": true, "modelDirectory": "/models/local-classifier", "modelRevision": "pinned-revision"
+                "enabled": false, "modelDirectory": "/models/local-classifier", "modelRevision": "pinned-revision"
             }})
         );
         let mut cleared = draft.clone();

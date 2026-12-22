@@ -150,24 +150,21 @@ async fn native_collection_lookup_does_not_create_storage() {
     let connection = zbus::Connection::session().await.expect("private bus");
     let proxy: zbus::Proxy<'_> = zbus::proxy::Builder::new(&connection)
         .destination("org.freedesktop.secrets")
-        .expect("fixture destination")
         .path("/org/freedesktop/secrets")
-        .expect("fixture path")
         .interface("org.freedesktop.Secret.Service")
-        .expect("fixture interface")
         .cache_properties(zbus::proxy::CacheProperties::No)
         .build()
         .await
         .expect("private Secret Service");
-    let original: zbus::zvariant::OwnedObjectPath = proxy
+    let original: zbus::OwnedObjectPath = proxy
         .call("ReadAlias", &("default",))
         .await
         .expect("original default alias");
-    let before: Vec<zbus::zvariant::OwnedObjectPath> = proxy
+    let before: Vec<zbus::OwnedObjectPath> = proxy
         .get_property("Collections")
         .await
         .expect("collection positive control");
-    let empty = zbus::zvariant::ObjectPath::try_from("/").expect("empty alias path");
+    let empty = zbus::ObjectPath::try_from("/").expect("empty alias path");
     proxy
         .call::<_, _, ()>("SetAlias", &("default", &empty))
         .await
@@ -175,17 +172,17 @@ async fn native_collection_lookup_does_not_create_storage() {
     // GNOME can restore its login fallback when another client opens a session.
     // Verify actual collection identities rather than treating removal of the
     // alias as proof that this provider has no usable default collection.
-    let resolved: zbus::zvariant::OwnedObjectPath = proxy
+    let resolved: zbus::OwnedObjectPath = proxy
         .call("ReadAlias", &("default",))
         .await
         .expect("observe the default alias before quiet lookup");
     let quiet = Store::connect_native_background().await;
     assert!(quiet.is_ok() || matches!(quiet, Err(Error::Unavailable)));
-    let after: Vec<zbus::zvariant::OwnedObjectPath> = proxy
+    let after: Vec<zbus::OwnedObjectPath> = proxy
         .get_property("Collections")
         .await
         .expect("collections after quiet access");
-    let alias: zbus::zvariant::OwnedObjectPath = proxy
+    let alias: zbus::OwnedObjectPath = proxy
         .call("ReadAlias", &("default",))
         .await
         .expect("unchanged missing alias");

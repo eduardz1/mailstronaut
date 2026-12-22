@@ -2,7 +2,7 @@
   description = "Mailstronaut: Rust workspace, development environment, and checks";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-  inputs.crane.url = "github:ipetkov/crane/692f7e9ef2ece8125b466f66f2af532b3edaed0d";
+  inputs.crane.url = "github:ipetkov/crane/d34be037e76a38deabf3b0e5605781e667f806f0";
   inputs.rust-overlay = {
     url = "github:oxalica/rust-overlay";
     inputs.nixpkgs.follows = "nixpkgs";
@@ -58,7 +58,8 @@
       packageFor =
         pkgs:
         let
-          craneLib = crane.mkLib pkgs;
+          # GPUI needs Rust 1.100, which can be newer than Nixpkgs' own compiler.
+          craneLib = (crane.mkLib pkgs).overrideToolchain (p: p.rust-bin.stable.latest.default);
           pname = "mailstronaut";
           version = "0.1.0";
           target = pkgs.stdenv.hostPlatform.rust.rustcTarget;
@@ -82,7 +83,7 @@
           };
           # fetchCargoVendor hashes its staging output. Keep its source limited
           # to Cargo.lock so application edits do not change dependency inputs.
-          cargoHash = "sha256-AHpa8tFGnbcLFI8lvwH15SOBqkF+t90W4dclKYQkZ0E=";
+          cargoHash = "sha256-AvKSOuhWk+LwZXnASe6E6BPT8RM2TV2O3ya/cvzCtbI=";
           cargoDeps =
             (pkgs.rustPlatform.fetchCargoVendor {
               inherit pname version;
@@ -135,8 +136,6 @@
               perl
               libclang
               llvm
-              clippy
-              rustfmt
               cacert
             ];
             buildInputs = with pkgs; [

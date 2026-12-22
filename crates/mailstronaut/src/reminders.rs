@@ -449,9 +449,10 @@ impl Reminders {
             if let (Some(at), Ok(zone)) = (
                 at.and_then(|at| chrono::DateTime::from_timestamp(at, 0)),
                 zone.parse::<chrono_tz::Tz>(),
-            ) {
+            ) && let Some(local) = crate::civil::date_time(at.with_timezone(&zone).naive_local())
+            {
                 picker.update(cx, |picker, cx| {
-                    picker.set_date_time(at.with_timezone(&zone).naive_local(), window, cx);
+                    picker.set_date_time(local, window, cx);
                 });
             }
         }
@@ -466,6 +467,9 @@ impl Reminders {
                 .on_ok(move |_, window, cx| {
                     let value = picker2.read(cx).date_time();
                     let DateTime::Single(Some(local)) = value else {
+                        return false;
+                    };
+                    let Some(local) = crate::civil::naive(local) else {
                         return false;
                     };
                     this.update(cx, |this, cx| {

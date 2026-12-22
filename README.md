@@ -79,13 +79,13 @@ the fallback. Folder changes, thread expansion and paging never mark mail Seen.
 
 The native text reader uses GPUI Kit's read-only multiline component. Use
 Ctrl+Shift+T to focus message text, Ctrl+A/C to select/copy, and the usual
-Home/End/Page keys to navigate. Ctrl+K focuses search; Ctrl+Shift+D toggles
+Home/End/Page keys to navigate. More → View as plain text opens it for a message. Ctrl+K focuses search; Ctrl+Shift+D toggles
 appearance. Focusing, copying and changing appearance do not open a message or
 mark additional mail Seen. Cached HTML opens in a bounded, passive Blitz viewport
 with native scrollbars, resize, HiDPI and theme handling. Drag across HTML text
-and press Ctrl+C to copy the highlighted passage. Use Text or Select text for
-keyboard selection across viewports. Remote
-resources stay blocked; only validated message-local PNG/JPEG images are supplied.
+and press Ctrl+C to copy the highlighted passage. Plain-text mail is shown the same
+way, so there is no mode to choose. Colors adapt to the dark theme. Remote
+resources stay blocked; only validated message-local images are supplied.
 Click a web link to open it through the desktop browser portal, or use Links in
 the reader toolbar (Ctrl+Shift+L, Enter, arrow keys, Enter). The picker displays
 canonical web addresses; file, script and other non-HTTP(S) targets are excluded.

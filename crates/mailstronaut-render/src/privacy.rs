@@ -127,7 +127,6 @@ fn denied_matrix(root: &std::path::Path, port: u16) {
     ];
     let images = [InlineImage {
         content_id: "known-local",
-        media_type: "image/png",
         bytes: include_bytes!("../../../assets/inline-fixture.png"),
     }];
     let mut blocked = 0;

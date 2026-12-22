@@ -5,10 +5,9 @@ use std::{
     rc::Rc,
 };
 
-use gpui::base::StyledExt as _;
+use gpui::base::StyledExt;
 use gpui::component::{
-    ActiveTheme as _, IconName, IndexPath, Sizable as _,
-    badge::Badge,
+    ActiveTheme as _, Icon, IconName, IndexPath, Sizable as _,
     button::{Button, ButtonVariants as _},
     empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle},
     label::Label,
@@ -17,15 +16,15 @@ use gpui::component::{
     tag::Tag,
 };
 use gpui::{
-    App, Context, HighlightStyle, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, Role, StatefulInteractiveElement as _, Styled as _, StyledText, Window, div,
-    prelude::FluentBuilder as _, px, rems,
+    App, Context, HighlightStyle, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
+    Role, StatefulInteractiveElement as _, Styled as _, StyledText, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use mailstronaut_core::store::mailbox::FolderRole;
 use mailstronaut_mail::imap::FlagChange;
 use mailstronaut_search::excerpt::BodyExcerpt;
 
-const ROW_HEIGHT: Pixels = px(124.);
+const ROW_HEIGHT: Pixels = px(78.);
 const SECTION_HEIGHT: Pixels = px(28.);
 
 #[derive(Clone)]
@@ -130,15 +129,40 @@ pub fn local_zone(declared: Option<&str>) -> String {
         .unwrap_or_else(|| "UTC".into())
 }
 
+fn civil(timestamp: i64, zone: &str) -> Option<chrono::DateTime<chrono_tz::Tz>> {
+    let zone = zone.parse::<chrono_tz::Tz>().unwrap_or(chrono_tz::UTC);
+    Some(chrono::DateTime::from_timestamp(timestamp, 0)?.with_timezone(&zone))
+}
+
+/// As little of a date as tells it apart from the others in a list.
+pub fn short_date(timestamp: i64, zone: &str, today: chrono::NaiveDate) -> String {
+    use chrono::Datelike as _;
+    let Some(date) = civil(timestamp, zone) else {
+        return String::new();
+    };
+    let format = match (today - date.date_naive()).num_days() {
+        0 => "%H:%M",
+        1 => "Yesterday",
+        2..=6 => "%A",
+        _ if date.year() == today.year() => "%-d %b",
+        _ => "%-d %b %Y",
+    };
+    date.format(format).to_string()
+}
+
+/// A date and time without the zone, for the top of an open message.
+pub fn long_date(timestamp: i64, zone: &str) -> String {
+    civil(timestamp, zone).map_or_else(String::new, |date| {
+        date.format("%a %-d %b %Y, %H:%M").to_string()
+    })
+}
+
 /// Native display follows the declared timezone; date formatting stays in Chrono.
 pub fn date(timestamp: i64, zone: &str) -> String {
-    let Some(date) = chrono::DateTime::from_timestamp(timestamp, 0) else {
-        return "Date unavailable".into();
-    };
-    let zone = zone.parse::<chrono_tz::Tz>().unwrap_or(chrono_tz::UTC);
-    date.with_timezone(&zone)
-        .format("%d %b %Y · %H:%M %Z")
-        .to_string()
+    civil(timestamp, zone).map_or_else(
+        || "Date unavailable".into(),
+        |date| date.format("%-d %b %Y, %H:%M %Z").to_string(),
+    )
 }
 
 /// Kit's text input draws a stray carriage return as a missing glyph, and MIME text
@@ -235,7 +259,11 @@ pub struct Rows {
     pub loading: bool,
     pub searching: bool,
     pub indexing_words: bool,
+    /// Mail is being fetched, so an empty list is probably only empty for now.
+    pub fetching: bool,
     pub has_accounts: bool,
+    /// Account labels by ID, while mail of several accounts is listed together.
+    pub account_names: HashMap<String, String>,
     pub time_zone: String,
     /// Called with a row's message when the user dismisses it from the priority group.
     pub on_dismiss: Option<Dismiss>,
@@ -291,6 +319,33 @@ impl Rows {
                 ungrouped.insert(message);
             }
             self.items.push(row);
+        }
+    }
+
+    /// Reading ends a message's priority, but moving its row away the moment it opens would
+    /// put another message under the pointer. The open one stays until another is opened.
+    pub fn keep_open(&self, open: &Row, group: &mut Priority, rows: &[Row]) {
+        if group.rows.iter().any(|row| row.same_group(open)) {
+            return;
+        }
+        let Some((index, old)) = self
+            .priority
+            .rows
+            .iter()
+            .enumerate()
+            .find(|(_, row)| row.same_group(open))
+        else {
+            return;
+        };
+        let now = chrono::Utc::now().timestamp();
+        if old.expires_at.is_some_and(|expires| expires <= now) {
+            return;
+        }
+        if let Some(row) = rows.iter().find(|row| row.same_group(open)) {
+            let mut row = row.clone();
+            row.due.clone_from(&old.due);
+            row.expires_at = old.expires_at;
+            group.rows.insert(index.min(group.rows.len()), row);
         }
     }
 
@@ -477,16 +532,15 @@ impl ListDelegate for Rows {
         cx: &mut Context<ListState<Self>>,
     ) -> Option<Self::Item> {
         let row = self.row(index)?;
-        let muted = cx.theme().muted_foreground;
         let today = mailbox_today(&self.time_zone);
         let due = row.due.as_deref().map(|due| due_label(due, today));
         let priority = index.section != self.mailbox_section();
-        let received = date(row.received_at, &self.time_zone);
+        let received = short_date(row.received_at, &self.time_zone, today);
+        let account = self.account_names.get(&row.account).cloned();
         let dismiss = priority
             .then(|| self.on_dismiss.clone())
             .flatten()
             .map(|dismiss| (dismiss, row.id));
-        let unread = row.unread > 0;
         let action = self.on_row_action.clone();
         let target = row.clone();
         Some(
@@ -500,69 +554,30 @@ impl ListDelegate for Rows {
                     ListItem::aria_active_descendant,
                 )
                 .h(ROW_HEIGHT)
-                .px_4()
+                .px_0()
+                .py_0()
                 .border_b_1()
                 .border_color(cx.theme().border)
                 .accessibility_label(row.accessibility_label(&received, priority, due.as_deref()))
                 .child(
                     div()
                         .id(("message-row-menu", row.id.cast_unsigned()))
-                        .w_full()
+                        .size_full()
                         .min_w_0()
+                        .flex()
+                        .gap_2()
+                        .pl_2()
+                        .pr_4()
+                        .py_2()
+                        .child(unread_mark(row.unread > 0, cx))
                         .child(
                             div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(Label::new(row.sender.clone()).flex_1().truncate())
-                                .when(row.starred, |view| {
-                                    view.child(
-                                        Label::new("★").text_color(cx.theme().primary).flex_none(),
-                                    )
-                                })
-                                .child(div().w_3().h_3().flex_shrink_0().when(unread, |view| {
-                                    view.child(
-                                        Badge::new()
-                                            .dot()
-                                            .color(cx.theme().primary)
-                                            .child(div().w_3().h_3()),
-                                    )
-                                }))
-                                .when_some(dismiss, |view, (dismiss, id)| {
-                                    view.child(
-                                        Button::new(("dismiss-priority", index.row))
-                                            .ghost()
-                                            .xsmall()
-                                            .icon(IconName::Close)
-                                            .accessibility_label(format!(
-                                                "Dismiss priority for {}",
-                                                row.subject
-                                            ))
-                                            .tooltip("Does not need attention")
-                                            .on_click(move |_, window, cx| {
-                                                // The row underneath must not also open,
-                                                // since opening a message marks it read.
-                                                cx.stop_propagation();
-                                                dismiss(id, window, cx);
-                                            }),
-                                    )
-                                }),
+                                .flex_1()
+                                .min_w_0()
+                                .child(row_sender(row, account, received, cx))
+                                .child(row_subject(row, dismiss, index.row, cx))
+                                .child(row_preview(row, self.body_excerpt.as_ref(), due, cx)),
                         )
-                        .child(
-                            Label::new(row.subject.clone())
-                                .truncate()
-                                .map(|label| if unread { label.font_semibold() } else { label }),
-                        )
-                        .child(row_preview(
-                            row,
-                            self.body_excerpt.as_ref(),
-                            due.is_some(),
-                            cx,
-                        ))
-                        .when_some(due, |view, due| {
-                            view.child(div().flex().child(Tag::warning().small().child(due)))
-                        })
-                        .child(row_footer(row, received, muted))
                         .context_menu(move |menu, _, _| match &action {
                             Some(action) => row_menu(menu, &target, action),
                             None => menu,
@@ -609,29 +624,113 @@ impl ListDelegate for Rows {
         Empty::new().header(
             EmptyHeader::new()
                 .title(EmptyTitle::new().child(if incomplete {
-                    "Searching indexed mail"
+                    "Still searching"
                 } else if self.searching {
-                    "No cached matches"
+                    "No matches"
+                } else if self.fetching && self.has_accounts {
+                    "Getting your mail…"
                 } else {
-                    "No cached mail"
+                    "No mail here"
                 }))
                 .description(EmptyDescription::new().child(if incomplete {
-                    "Results will update when the search index is ready."
+                    "More results may appear while your mail is being indexed."
                 } else if self.searching {
-                    "Try a different query. Only locally cached text is searched."
+                    "Try other words. Mail that has not been downloaded yet is not searched."
                 } else if self.has_accounts {
-                    "Use Sync mail to check for messages."
+                    if self.fetching {
+                        "The newest messages arrive first."
+                    } else {
+                        "New messages will appear here."
+                    }
                 } else {
-                    "Open Settings to connect an account and sync its inbox."
+                    "Open Settings to add an account."
                 })),
         )
     }
 }
 
+/// A dot beside unread mail, in a column of its own so that every sender lines up.
+fn unread_mark(unread: bool, cx: &App) -> impl IntoElement {
+    div().flex_none().w_2().pt_1p5().when(unread, |view| {
+        view.child(div().size_2().rounded_full().bg(cx.theme().primary))
+    })
+}
+
+fn row_sender(row: &Row, account: Option<String>, received: String, cx: &App) -> impl IntoElement {
+    let muted = cx.theme().muted_foreground;
+    let small = |text: String| Label::new(text).text_xs().text_color(muted).flex_none();
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(
+            Label::new(row.sender.clone())
+                .flex_1()
+                .min_w_0()
+                .text_sm()
+                .truncate()
+                .when(row.unread > 0, StyledExt::font_semibold),
+        )
+        .when_some(account, |view, account| view.child(small(account)))
+        .child(small(received))
+}
+
+fn row_subject(
+    row: &Row,
+    dismiss: Option<(Dismiss, i64)>,
+    index: usize,
+    cx: &App,
+) -> impl IntoElement {
+    let subject = if row.subject.trim().is_empty() {
+        "(no subject)".to_owned()
+    } else {
+        row.subject.clone()
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .h_6()
+        .child(
+            Label::new(subject)
+                .flex_1()
+                .min_w_0()
+                .text_sm()
+                .truncate()
+                .when(row.unread > 0, StyledExt::font_medium),
+        )
+        .when(row.messages > 1, |view| {
+            view.child(Tag::secondary().small().child(row.messages.to_string()))
+        })
+        .when(row.starred, |view| {
+            view.child(
+                Icon::new(IconName::StarFill)
+                    .xsmall()
+                    .text_color(cx.theme().warning),
+            )
+        })
+        .when_some(dismiss, |view, (dismiss, id)| {
+            view.child(
+                Button::new(("dismiss-priority", index))
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::Close)
+                    .accessibility_label(format!("Dismiss priority for {}", row.subject))
+                    .tooltip("Does not need attention")
+                    .on_click(move |_, window, cx| {
+                        // The row underneath must not also open, since opening a
+                        // message marks it read.
+                        cx.stop_propagation();
+                        dismiss(id, window, cx);
+                    }),
+            )
+        })
+}
+
 fn row_preview(
     row: &Row,
     excerpt: Option<&BodyExcerpt>,
-    deadline: bool,
+    due: Option<String>,
     cx: &App,
 ) -> impl IntoElement {
     let style = HighlightStyle {
@@ -640,52 +739,42 @@ fn row_preview(
     };
     let matches = excerpt.map_or_else(Vec::new, |excerpt| excerpt.highlights(&row.preview));
     div()
-        .line_height(rems(1.25))
-        .text_sm()
-        .text_color(cx.theme().muted_foreground)
-        // The deadline takes the place of the preview's second line.
-        .map(|view| {
-            if deadline {
-                view.truncate()
-            } else {
-                view.line_clamp(2)
-            }
-        })
-        .child(
-            StyledText::new(row.preview.clone())
-                .with_highlights(matches.into_iter().map(|range| (range, style))),
-        )
-}
-
-fn row_footer(row: &Row, received: String, muted: Hsla) -> impl IntoElement {
-    div()
         .flex()
         .items_center()
         .gap_2()
-        .w_full()
+        .when_some(due, |view, due| {
+            // Amber text is too faint on a light row; the border carries the color.
+            view.child(
+                Tag::warning()
+                    .outline()
+                    .small()
+                    .flex_none()
+                    .text_color(cx.theme().foreground)
+                    .child(due),
+            )
+        })
         .child(
-            Label::new(if row.messages > 1 {
-                format!("{} · {} messages", row.account, row.messages)
-            } else {
-                row.account.clone()
-            })
-            .text_xs()
-            .text_color(muted)
-            .flex_1()
-            .min_w_0()
-            .truncate(),
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+                .truncate()
+                .child(
+                    StyledText::new(row.preview.clone())
+                        .with_highlights(matches.into_iter().map(|range| (range, style))),
+                ),
         )
-        .child(Label::new(received).text_xs().text_color(muted).flex_none())
 }
 
-fn mailbox_today(zone: &str) -> chrono::NaiveDate {
+pub fn mailbox_today(zone: &str) -> chrono::NaiveDate {
     let zone = zone.parse::<chrono_tz::Tz>().unwrap_or(chrono_tz::UTC);
     chrono::Utc::now().with_timezone(&zone).date_naive()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Row, Rows, cut_group, date, display_text, due_label};
+    use super::{Priority, Row, Rows, cut_group, date, display_text, due_label};
     use gpui::px;
     use std::collections::HashMap;
 
@@ -705,6 +794,39 @@ mod tests {
             due: None,
             expires_at: None,
         }
+    }
+
+    #[test]
+    fn an_open_message_keeps_its_place_in_the_group_until_another_is_opened() {
+        let mut shown = Rows::default();
+        shown.priority.rows = vec![row("a", 1, None), row("a", 2, None), row("a", 3, None)];
+        shown.priority.rows[1].due = Some("2999-01-01".into());
+        let mailbox = [1, 2, 3].map(|id| {
+            let mut row = row("a", id, None);
+            row.seen = id == 2;
+            row
+        });
+        let group = || Priority {
+            rows: vec![row("a", 1, None), row("a", 3, None)],
+            more: false,
+        };
+        let ids = |group: &Priority| group.rows.iter().map(|row| row.id).collect::<Vec<_>>();
+        let mut kept = group();
+        shown.keep_open(&row("a", 2, None), &mut kept, &mailbox);
+        assert_eq!(ids(&kept), [1, 2, 3]);
+        assert!(kept.rows[1].seen, "it shows as read");
+        assert!(kept.rows[1].due.is_some());
+        let mut other = group();
+        shown.keep_open(&row("a", 3, None), &mut other, &mailbox);
+        assert_eq!(ids(&other), [1, 3]);
+        shown.priority.rows[1].expires_at = Some(0);
+        let mut expired = group();
+        shown.keep_open(&row("a", 2, None), &mut expired, &mailbox);
+        assert_eq!(
+            ids(&expired),
+            [1, 3],
+            "an expired one leaves even while open"
+        );
     }
 
     #[test]
@@ -734,23 +856,43 @@ mod tests {
     }
 
     #[test]
+    fn list_dates_say_only_what_tells_them_apart() {
+        let today = "2026-12-22".parse().expect("date");
+        for (date, expected) in [
+            ("2026-12-22T09:05:00Z", "10:05"),
+            // Local midnight decides the day, not UTC.
+            ("2026-12-21T23:30:00Z", "00:30"),
+            ("2026-12-21T12:00:00Z", "Yesterday"),
+            ("2026-12-17T12:00:00Z", "Thursday"),
+            ("2026-12-15T12:00:00Z", "15 Dec"),
+            ("2025-12-22T12:00:00Z", "22 Dec 2025"),
+        ] {
+            let timestamp = chrono::DateTime::parse_from_rfc3339(date).expect("time");
+            assert_eq!(
+                super::short_date(timestamp.timestamp(), "Europe/Paris", today),
+                expected
+            );
+        }
+    }
+
+    #[test]
     fn a_refresh_keeps_the_visible_original_and_intra_row_offset() {
         let mut rows = Rows {
             items: (1..=10).map(|id| row("a", id, None)).collect(),
             ..Rows::default()
         };
-        let anchor = rows.anchor(-px(260.)).expect("third row");
+        let anchor = rows.anchor(-px(200.)).expect("third row");
         assert_eq!(anchor.0.id, 3);
         rows.items.insert(0, row("a", 11, None));
         assert_eq!(
             rows.anchored_offset(anchor.clone(), &HashMap::new()),
-            Some(-px(384.))
+            Some(-px(278.))
         );
         // A priority section adds two fixed header heights, without opening anything.
         rows.priority.rows.push(row("b", 12, None));
         assert_eq!(
             rows.anchored_offset(anchor, &HashMap::new()),
-            Some(-px(564.))
+            Some(-px(412.))
         );
         assert!(
             rows.anchor(px(0.)).is_none(),
@@ -832,9 +974,9 @@ mod tests {
             .expect("instant")
             .timestamp();
         let after = before + 3600;
-        assert_eq!(date(before, "Europe/Paris"), "25 Oct 2026 · 02:30 CEST");
-        assert_eq!(date(after, "Europe/Paris"), "25 Oct 2026 · 02:30 CET");
-        assert_eq!(date(after, "UTC"), "25 Oct 2026 · 01:30 UTC");
+        assert_eq!(date(before, "Europe/Paris"), "25 Oct 2026, 02:30 CEST");
+        assert_eq!(date(after, "Europe/Paris"), "25 Oct 2026, 02:30 CET");
+        assert_eq!(date(after, "UTC"), "25 Oct 2026, 01:30 UTC");
         assert_eq!(date(i64::MAX, "UTC"), "Date unavailable");
     }
 }

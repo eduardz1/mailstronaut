@@ -399,7 +399,7 @@ fn read_blob(blobs: &Path, hash: &str) -> Result<Vec<u8>, Error> {
     file.take((crate::mime::MAX_INPUT_BYTES as u64) + 1)
         .read_to_end(&mut original)?;
     if original.len() > crate::mime::MAX_INPUT_BYTES
-        || format!("{:x}", Sha256::digest(&original)) != hash
+        || hex::encode(Sha256::digest(&original)) != hash
     {
         return Err(Error::CorruptBlob);
     }
@@ -431,7 +431,7 @@ fn backup_schema(connection: &Connection, root: &Path, version: u32) -> Result<(
 )]
 fn write_blob(blobs: &Path, bytes: &[u8]) -> Result<String, Error> {
     use std::io::{Read as _, Write as _};
-    let hash = format!("{:x}", Sha256::digest(bytes));
+    let hash = hex::encode(Sha256::digest(bytes));
     let destination = blobs.join(&hash);
     match fs::symlink_metadata(&destination) {
         Ok(metadata) => {
@@ -648,7 +648,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut store = Store::open(dir.path()).unwrap();
         store.ensure_account("a").unwrap();
-        let hash = format!("{:x}", sha2::Sha256::digest(b"synthetic"));
+        let hash = hex::encode(sha2::Sha256::digest(b"synthetic"));
         let path = store.blobs.join(&hash);
         fs::write(&path, b"corrupted").unwrap();
         assert!(matches!(

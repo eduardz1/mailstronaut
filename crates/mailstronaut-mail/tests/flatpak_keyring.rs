@@ -27,7 +27,7 @@ async fn seed_portal_keyring() {
         ("reference", REFERENCE),
         ("purpose", "password"),
     ]);
-    let unlocked = UnlockedKeyring::load(&keyring, oo7::Secret::from(secret))
+    let unlocked = UnlockedKeyring::load(&keyring, Some(oo7::Secret::from(secret)))
         .await
         .expect("portal keyring");
     unlocked

@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 
 use super::{Scope, View, Workspace};
+use gpui::assets::IconName as AssetIcon;
 use gpui::component::{
-    Disableable as _,
+    Disableable as _, Selectable as _,
     button::{Button, ButtonVariants as _},
     combobox::{Combobox, ComboboxEvent, ComboboxState},
     searchable_list::{SearchableListItem, SearchableVec},
@@ -108,21 +109,27 @@ impl Workspace {
     }
 
     pub(super) fn move_picker_control(&self) -> AnyElement {
-        let Some(picker) = &self.move_picker else {
-            return Button::new("move-to")
+        let button = || {
+            Button::new("move-to")
                 .ghost()
-                .label("Move to")
-                .disabled(true)
-                .into_any_element();
+                .icon(AssetIcon::FolderInput)
+                .accessibility_label("Move to folder")
+                .tooltip("Move to folder")
         };
+        let Some(picker) = &self.move_picker else {
+            return button().disabled(true).into_any_element();
+        };
+        let disabled = self.demo || picker.empty;
         Combobox::new(&picker.state)
-            .placeholder("Move to")
             .search_placeholder("Search folders…")
             .menu_width(px(250.))
-            .w(px(95.))
+            .w_auto()
             .appearance(false)
             .cleanable(false)
-            .disabled(self.demo || picker.empty)
+            .disabled(disabled)
+            .render_trigger(move |trigger, _, _| {
+                button().disabled(disabled).selected(trigger.is_open())
+            })
             .into_any_element()
     }
 }

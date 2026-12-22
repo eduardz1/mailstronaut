@@ -56,9 +56,9 @@ disabled until separately supported and tested.
 
 The retained renderer entry point is `Document::new` followed by `Document::paint`;
 `render` and `render_with_images` remain one-frame convenience functions. The host supplies
-borrowed, transfer-decoded PNG/JPEG bytes and MIME Content-IDs. Each call validates
-at most 64 images, 4 MiB encoded per image, and 16 MiB aggregate encoded plus
-retained RGBA bytes. Dimensions are inspected before pixel decode with the same
+borrowed, transfer-decoded PNG/JPEG/GIF/WebP bytes and MIME Content-IDs. Each call
+validates at most 256 images, 8 MiB encoded per image, and 128 MiB aggregate encoded
+plus retained RGBA bytes. An image outside those limits is left out alone. Dimensions are inspected before pixel decode with the same
 strict 4096-side limit used during decoding. The image library's decoder allocation
 limit is also set for header inspection and decoding, but is best-effort; this is
 not a measured process-memory cap, and scratch/font/frame memory is additional.
@@ -73,12 +73,12 @@ cache supplies those pixels. No process-global image registry is retained.
 
 This path is wired into the synthetic Wayland preview and cached HTML reader.
 `Projection::inline_rasters` reparses the bounded, revision-checked original with mail-parser and obtains
-transfer-decoded PNG/JPEG bytes. It rejects ambiguous/truncated parts, decode
+transfer-decoded raster bytes. It rejects ambiguous/truncated parts, decode
 problems and oversized resources; MIME IDs remain opaque data, with the stricter
 CID-key/signature/dimension checks applied in the renderer. The owner worker
 prepares these resources off the UI thread. Invalid extraction or image validation
 omits the local images with a visible notice; otherwise unsupported HTML falls
-back to the already loaded native text alternative. CSS CID backgrounds, SVG, GIF
+back to the already loaded native text alternative. CSS CID backgrounds, SVG
 and arbitrary data URLs are not enabled. A private namespace is an application
 lookup key, not a claim about browser-origin semantics.
 
@@ -94,7 +94,7 @@ Link Debug and application errors omit target values.
 
 Only explicit current-message clicks/menu selections invoke ASHPD's browser
 portal. Source epoch and current-frame geometry fence
-stale actions. Settings, text mode and source replacement cancel pending local
+stale actions. Settings, plain-text view and source replacement cancel pending local
 waits; timeouts and refusals have visible redacted status with no shell fallback.
 An already launched browser cannot be recalled. Kit's button focus handle and
 menu navigation support Ctrl+Shift+L/Enter/arrow keys/Escape. The renderer still
@@ -104,7 +104,7 @@ is locally available.
 
 ## Collapsed-table defaults
 
-Blitz 0.3.0-beta.2 uses the initial medium cell border width for collapsed-table
+Blitz (first seen in 0.3.0-beta.2) uses the initial medium cell border width for collapsed-table
 layout and painting even when the computed style is `none`. The synthetic empty
 2×2 layout regression painted 1,710 black pixels before mitigation. The embedder
 adds a user-agent stylesheet `table, td, th { border-width: 0; }`, using Blitz's
@@ -118,9 +118,9 @@ border widths are corrected and the reset can be removed.
 
 ## Budgets, layout and lifetime
 
-Initial implementation limits: decoded HTML at most 256 KiB, bounded node/depth
-counts, at most 16 MiB supplied local resources, frame dimensions at most 4096 per
-axis and at most 8 million pixels. Validate finite scale/scroll/size values before
+Initial implementation limits: decoded HTML at most 2 MiB, 40,000 nodes and 400
+levels, at most 128 MiB supplied local resources, frame dimensions at most 4096 per
+axis and at most 16,777,216 pixels, which covers a 4K HiDPI reader. Validate finite scale/scroll/size values before
 allocation or narrowing integer conversions. Tune limits from recorded fixtures,
 not from an unbounded document. Rasterize the viewport rather than an entire long
 newsletter; reuse the active document and avoid painting unrelated offscreen work.
@@ -150,7 +150,7 @@ roots using Blitz's own text semantics. Only the native host writes to the
 clipboard, on an explicit copy action. Normal clicks still resolve links.
 
 Sizes, scroll positions, scale, themes and message changes retire the selection.
-Use the Text tab or Select text for keyboard selection and copying across
+Use More → View as plain text for keyboard selection and copying across
 viewports. Focused renderer and worker tests cover selection direction, Unicode,
 highlighted pixels, stale geometry, source replacement and dragging across a
 link. [Native clipboard checks](evidence/P01-cached-html.md#selecting-text-in-the-html-viewport)
@@ -158,9 +158,16 @@ exercise pointer selection independently from assistive-technology acceptance.
 
 ## Native viewport and text alternative
 
-GPUI Kit's segmented `TabBar` and `Toolbar` select HTML or native text. Standard
+There is no HTML/text choice to make: every message is one page. Plain text becomes HTML
+(`mime/page.rs`) with quotes, wrapping, `format=flowed` and web links, so it uses the same
+font, spacing, selection and dark theme as other mail. The native text component remains
+for long keyboard selection and assistive technology, under More → View as plain text, and
+as the fallback when a page cannot be laid out. Standard
 `ScrollHandle` and Kit horizontal/vertical scrollbars own scrolling; a small GPUI
 canvas bridge measures their public bounds and paints the matching viewport.
+The reader rasterizes more than the visible part and keeps the last finished raster on
+screen until its replacement is ready, so scrolling, resizing and theme changes do not
+flash an empty page.
 Home/End/Page Up/Page Down act on the scroll handle. Invalid native geometry
 falls back to text. Successfully presenting a current frame can consume an
 existing explicit-open authorization for Seen; layout completion, passive focus,
@@ -180,9 +187,10 @@ long unbroken content, malformed markup, Unicode and missing images. Blitz has
 incomplete browser compatibility: document actual limitations and provide a native
 text reader instead of silently substituting another engine or stripping all layout.
 
-Use Blitz's viewport color scheme/media handling. A GPUI Kit dark/light theme does
-not imply that a hard-coded white email becomes dark; do not invert raster images.
-Keep native controls/theme and document colors distinct. Resize/HiDPI changes
+Use Blitz's viewport color scheme/media handling, so a sender's own dark rules apply.
+Few senders write any, so `night.rs` adapts what is painted in the dark theme: light
+surfaces take the reader's background, dark text becomes light, and hue is kept. Colors
+which already suit a dark page stay. Raster images are never altered. Resize/HiDPI changes
 invalidate frames; generations prevent an old width/theme/message from repainting.
 Hide/close cancels rendering and releases message data when no longer needed.
 
@@ -215,9 +223,9 @@ HTML raster remains open.
 
 ## Selected API sources
 
-- [GPUI Kit facade](https://docs.rs/gpui-kit/0.10.0/gpui_kit/) and
+- [GPUI Kit facade](https://docs.rs/gpui-kit/1.1.0/gpui_kit/) and
   [getting started](https://gpui-kit.com/docs/getting-started/).
-- [Blitz source](https://github.com/DioxusLabs/blitz) and the published 0.3.0-beta.2
+- [Blitz source](https://github.com/DioxusLabs/blitz) and the published 0.3.0-beta.8
   DOM/HTML/paint/traits crates. Keep the four versions aligned.
 - [Aviary reference](https://github.com/Catvert/aviary): CPU raster/image embedding;
   inspect exact revisions and patches before drawing compatibility conclusions.

@@ -130,9 +130,8 @@ fn browse_page() -> String {
     format!("
 WITH page AS (
  SELECT m.id,m.account_id,m.subject,m.sender,m.preview,m.received_at,
- CASE WHEN a.projected_thread_revision=a.thread_revision THEN cm.conversation_id END AS conversation
+ cm.conversation_id AS conversation
  FROM messages m INDEXED BY inbox_order
- JOIN accounts a ON a.id=m.account_id
  LEFT JOIN conversation_members cm ON cm.account_id=m.account_id AND cm.message_id=m.id
  WHERE m.account_id IN (SELECT value FROM json_each(?1)) AND (?5 IS NULL OR m.account_id=?5)
  AND ?9 IS NULL AND ?10 IS NULL AND ?11=''
@@ -140,8 +139,7 @@ WITH page AS (
  AND EXISTS(SELECT 1 FROM {scoped})
  AND NOT EXISTS(
   SELECT 1 FROM conversation_members other JOIN messages newer ON newer.id=other.message_id
-  WHERE a.projected_thread_revision=a.thread_revision
-  AND other.account_id=cm.account_id AND other.conversation_id=cm.conversation_id
+  WHERE other.account_id=cm.account_id AND other.conversation_id=cm.conversation_id
   AND (newer.received_at>m.received_at OR (newer.received_at=m.received_at AND newer.id>m.id))
   AND EXISTS(SELECT 1 FROM {newer}))
  ORDER BY m.received_at DESC,m.id DESC LIMIT ?4
@@ -206,9 +204,8 @@ WITH {hits}inbox AS (
  AND (?5 IS NULL OR m.account_id=?5) AND (?6 IS NULL OR f.id=?6)
  AND (?8=0 OR f.is_inbox=1) GROUP BY m.id
 ), tagged AS (
- SELECT i.*,CASE WHEN a.projected_thread_revision=a.thread_revision THEN cm.conversation_id ELSE NULL END AS conversation,
- CASE WHEN a.projected_thread_revision=a.thread_revision AND cm.conversation_id IS NOT NULL THEN cm.conversation_id ELSE -i.id END AS group_key
- FROM inbox i JOIN accounts a ON a.id=i.account_id LEFT JOIN conversation_members cm ON cm.account_id=i.account_id AND cm.message_id=i.id
+ SELECT i.*,cm.conversation_id AS conversation,COALESCE(cm.conversation_id,-i.id) AS group_key
+ FROM inbox i LEFT JOIN conversation_members cm ON cm.account_id=i.account_id AND cm.message_id=i.id
 ), ranked AS (
  SELECT *,SUM(NOT seen) OVER(PARTITION BY account_id,group_key) AS unread_count,
  MAX(starred) OVER(PARTITION BY account_id,group_key) AS thread_starred,
