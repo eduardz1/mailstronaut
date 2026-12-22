@@ -40,6 +40,11 @@ use gpui::{
     WindowOptions, WindowingModes, WindowingRequest, px, size,
 };
 
+/// Freed memory goes back to the system. The usual allocator keeps the many small pieces of the
+/// language model's word list long after the model is gone, a few hundred megabytes in all.
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 type SharedStore = Arc<tokio::sync::OnceCell<Arc<mailstronaut_core::worker::Worker>>>;
 
 #[derive(Clone)]

@@ -12,6 +12,7 @@ readme.workspace = true
 publish = false
 
 [dependencies]
+mimalloc.workspace = true
 gpui-kit.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true

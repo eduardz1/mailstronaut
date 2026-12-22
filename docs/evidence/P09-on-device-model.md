@@ -12,6 +12,7 @@ it along, so on NixOS there is nothing to download, choose or configure.
 | Frozen set of 18 harder messages | Rules alone: precision 0.50, recall 0.11. Rules and model: 0.69 and 1.00. |
 | Rebuilding the classifier from the repository, `nix build .#attention-weights` | Identical to the committed weights, byte for byte. |
 | A private copy of a large real mailbox, offline | Three unread messages were listed out of several hundred judged. All three did need something done; no promotion was listed. Nothing from that mailbox is kept here. |
+| Memory on the synthetic mailboxes, release build | About 560 MB of its own with the model loaded, 200 MB a minute after its last use, and no CPU use when idle. Before mimalloc it stayed at 465 MB. |
 | Same mailbox, first reading for search by meaning | About 5 messages a second with two low-priority threads (1.3 cores), newest first; well over an hour for tens of thousands. Mail already read is searchable meanwhile. |
 
 ![What needs attention](artifacts/p09-on-device/attention.png)

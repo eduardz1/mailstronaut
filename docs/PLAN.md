@@ -723,7 +723,7 @@ Use the [priority/model component mapping](INTERFACE.md#p09-priority-deadlines-a
   now judge unread mail up to 30 days old together](evidence/P09-on-device-model.md),
   newest first, on two low-priority threads, and the model is released when idle. No
   consent is asked, because nothing leaves the computer and one switch turns it off.
-  Memory after release remains to be measured.
+  Idle, the process holds about 200 MB of its own memory; with the model about 560 MB.
 - [ ] Select a pinned/hashed/licensed lightweight EN/FR/IT model after reference
   logits, held-out quality, confidence and resource measurements. Abstain on
   unreadable/encrypted/unsupported/ambiguous input; treat model text as untrusted.
