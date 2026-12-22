@@ -107,6 +107,25 @@ has no navigation or native shell authority. There is no login page inside the
 reader. Forms and email content do not call native actions, even when a resource
 is locally available.
 
+## Images from the web
+
+They are left out until the reader presses "Load images", for that message only. The
+renderer never fetches: it names the addresses it left out, and the application
+downloads them and opens the document again with their bytes, held to the same decoding
+limits as inline images. Images of a pixel or two, or hidden ones, exist to report that a
+mail was opened; they are never offered and never loaded.
+
+`mailstronaut-mail`'s `web_images` loads over HTTPS only, eight at a time and for at most
+30 seconds. It sends no cookies, referring page or application name. Hosts without a
+public name or address are refused, also behind DNS or a redirect. The sender can still
+see that somebody loaded the images, when, and from which network address. The choice is
+not remembered. CSS backgrounds from the web stay blocked.
+
+## Links drawn as buttons
+
+Blitz does not paint padding on inline boxes. A link whose own style has a background and
+padding becomes an inline block, which looks the same elsewhere and keeps its padding.
+
 ## Collapsed-table defaults
 
 Blitz (first seen in 0.3.0-beta.2) uses the initial medium cell border width for collapsed-table

@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use mailstronaut_core::mime::{InlineRaster, Projection};
-use mailstronaut_render::{Document, Frame, InlineImage, Link, View};
+use mailstronaut_render::{Document, Frame, InlineImage, Link, RemoteImage, View};
 use tokio::sync::{mpsc, watch};
 
 const DEMO_HTML: &str = "<style>body{font:17px sans-serif;margin:32px;color:#243044;background:#fff}h1{font-size:30px}td{padding:18px}@media(prefers-color-scheme:dark){body{background:#20242b;color:#edf1fa}}</style><h1>A little more space for your mail.</h1><p>This synthetic email is laid out by Blitz and painted by Vello CPU.</p><table style='width:100%;border-collapse:collapse'><tr><td style='background:#dce9ff;color:#173b73'>Native Wayland</td><td style='background:#e1f2e8;color:#164c34'>Rust throughout</td></tr></table><p>Tables, inline CSS and Unicode: Bonjour · Ciao · 世界.</p><p><img src='cid:demo-badge' width='96' height='32' alt='Local raster image'> Message-local PNG · no fetching.</p>";
@@ -11,6 +11,8 @@ const DEMO_HTML: &str = "<style>body{font:17px sans-serif;margin:32px;color:#243
 pub enum Content {
     Demo,
     Mail(Arc<Projection>),
+    /// A message with the images from the web that its reader asked for, by address.
+    WithWebImages(Arc<Projection>, Vec<(String, Vec<u8>)>),
 }
 
 impl Content {
@@ -23,7 +25,7 @@ impl Content {
                     bytes: include_bytes!("../../../assets/inline-fixture.png").to_vec(),
                 }],
             ),
-            Self::Mail(message) => (
+            Self::Mail(message) | Self::WithWebImages(message, _) => (
                 message
                     .page()
                     .ok_or(mailstronaut_render::Error::ContentLimit)?
@@ -38,7 +40,15 @@ impl Content {
                 bytes: &image.bytes,
             })
             .collect();
-        Document::new(&html, &borrowed)
+        let web = match self {
+            Self::WithWebImages(_, images) => images.as_slice(),
+            Self::Demo | Self::Mail(_) => &[],
+        };
+        let web: Vec<_> = web
+            .iter()
+            .map(|(url, bytes)| RemoteImage { url, bytes })
+            .collect();
+        Document::with_remote(&html, &borrowed, &web)
     }
 }
 

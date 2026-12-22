@@ -126,9 +126,12 @@ RECEIPT = """<body style="background:#fff"><table align="center" width="480" sty
     for n in range(1, 7)
 ) + """</table><p style="font-size:20px"><b>Total: €157.50</b></p><p style="background:#fff3cd;border:1px solid #ffe69c;padding:12px;color:#664d03">Your card ending 0000 was charged.</p></td></tr></table></body>"""
 
-REMOTE = """<body style="margin:0;background:#eeeeee"><center><table width="560" style="background:#fff;font-family:Georgia,serif"><tr><td><img src="https://images.example.test/banner.png" width="560" height="180" alt="Winter catalogue"></td></tr>
+# Pictures on the web, one of them there only to report the opening. Neither is loaded unasked;
+# MAILSTRONAUT_DAILY_PICTURE can name a real public one to try "Load images" with.
+PICTURE = os.environ.get("MAILSTRONAUT_DAILY_PICTURE", "https://images.example.test/banner.png")
+REMOTE = """<html><head><title>PAGE TITLE</title></head><body style="margin:0;background:#eeeeee"><center><table width="560" style="background:#fff;font-family:Georgia,serif"><tr><td><img src="%s" width="560" height="180" alt="Winter catalogue"></td></tr>
 <tr><td style="padding:28px;color:#222"><h2 style="color:#b3261e">Everything for a longer night</h2><p>Red torches, warm gloves and star charts are 20%% off until %s.</p>
-<a href="https://example.test/shop" style="background:#b3261e;color:#fff;padding:12px 24px;text-decoration:none">Shop now</a></td></tr></table></center><img src="https://tracker.example.test/o.gif" width="1" height="1"></body>""" % soon(6)
+<a href="https://example.test/shop" style="background:#b3261e;color:#fff;padding:12px 24px;text-decoration:none">Shop now</a></td></tr></table></center><img src="https://tracker.example.test/o.gif" width="1" height="1"></body></html>""" % (PICTURE, soon(6))
 
 DARKAWARE = """<style>body{background:#fff;color:#111}.card{background:#f0f4ff;padding:20px;border-radius:8px}@media (prefers-color-scheme:dark){body{background:#101418;color:#e8eaed}.card{background:#1c2430}}</style>
 <div class="card"><h2>Your weekly report</h2><p>Three alerts, no incidents. This email carries its own dark colours.</p></div>"""

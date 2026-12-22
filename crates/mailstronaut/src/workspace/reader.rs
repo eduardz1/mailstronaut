@@ -29,7 +29,7 @@ use mailstronaut_core::{
 };
 use mailstronaut_mail::imap::FlagChange;
 
-use super::{ReaderMode, View, Workspace};
+use super::{ReaderMode, View, WebImages, Workspace};
 use crate::mailbox::Row;
 
 impl Workspace {
@@ -504,6 +504,7 @@ impl Workspace {
                 ToolbarGroup::new("message-more")
                     .label("More")
                     .with_size(gpui::component::Size::Medium)
+                    .content(self.web_images_button(cx))
                     .content(self.link_menu(cx))
                     .content(self.more_menu(cx)),
             )
@@ -583,6 +584,30 @@ impl Workspace {
                         }),
                 )
             })
+    }
+
+    /// Shown only for a message with images that were left out.
+    fn web_images_button(&self, cx: &Context<Self>) -> impl IntoElement {
+        let loading = matches!(self.web_images, WebImages::Loading(_));
+        let offered = self.reader_mode == ReaderMode::Html
+            && !self.demo
+            && !matches!(self.web_images, WebImages::Loaded(_))
+            && !self.html_reader.read(cx).web_images().is_empty();
+        div().when(offered, |view| {
+            view.child(
+                Button::new("load-web-images")
+                    .outline()
+                    .small()
+                    .label(if loading {
+                        "Loading images…"
+                    } else {
+                        "Load images"
+                    })
+                    .tooltip("The sender may notice that you opened this message")
+                    .disabled(loading)
+                    .on_click(cx.listener(|this, _, window, cx| this.load_web_images(window, cx))),
+            )
+        })
     }
 
     fn link_menu(&self, cx: &Context<Self>) -> impl IntoElement {

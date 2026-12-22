@@ -211,6 +211,7 @@ pub struct Workspace {
     headers_open: bool,
     link_cancel: Option<CancellationToken>,
     preview_cancel: Option<CancellationToken>,
+    web_images: WebImages,
     previews: crate::attachment_portal::Previews,
     search: Entity<InputState>,
     filters: Entity<crate::search_filters::Filters>,
@@ -272,6 +273,14 @@ fn sentence(error: &str) -> String {
     let mut letters = error.trim().trim_end_matches('.').chars();
     let first = letters.next().into_iter().flat_map(char::to_uppercase);
     first.chain(letters).chain(['.']).collect()
+}
+
+/// Images on the web that the open message shows.
+enum WebImages {
+    /// Not asked for, as with every message at first.
+    Left,
+    Loading(CancellationToken),
+    Loaded(Arc<crate::html_worker::Content>),
 }
 
 /// Identifies the progress notification, so that the result replaces it.
@@ -773,6 +782,7 @@ impl Workspace {
             headers_open: false,
             link_cancel: None,
             preview_cancel: None,
+            web_images: WebImages::Left,
             previews: services.previews,
             search,
             filters,
@@ -1697,15 +1707,17 @@ impl Workspace {
         }
         self.reader_mode = ReaderMode::Html;
         let content = if self.demo {
-            crate::html_worker::Content::Demo
+            Arc::new(crate::html_worker::Content::Demo)
+        } else if let WebImages::Loaded(content) = &self.web_images {
+            content.clone()
         } else {
             let Some(message) = self.opened_message.clone() else {
                 return;
             };
-            crate::html_worker::Content::Mail(message)
+            Arc::new(crate::html_worker::Content::Mail(message))
         };
         self.html_reader.update(cx, |reader, cx| {
-            reader.show(Arc::new(content), self.reading_generation, cx);
+            reader.show(content, self.reading_generation, cx);
         });
         cx.notify();
     }
@@ -1751,6 +1763,52 @@ impl Workspace {
             cancel.cancel();
             self.reader_notice.clear();
         }
+        if let WebImages::Loading(cancel) = &self.web_images {
+            cancel.cancel();
+        }
+        self.web_images = WebImages::Left;
+    }
+
+    /// Fetch the images this message shows from the web. Only a click leads here.
+    fn load_web_images(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let urls = self.html_reader.read(cx).web_images();
+        let Some(message) = self.opened_message.clone() else {
+            return;
+        };
+        if urls.is_empty() || !matches!(self.web_images, WebImages::Left) {
+            return;
+        }
+        let cancel = self.lifetime.child_token();
+        self.web_images = WebImages::Loading(cancel.clone());
+        let epoch = self.reading_generation;
+        let job = self
+            .runtime
+            .spawn(cancel.run_until_cancelled_owned(async move {
+                mailstronaut_mail::web_images::load(&urls).await
+            }));
+        cx.spawn_in(window, async move |this, cx| {
+            let images = job.await.ok().flatten().unwrap_or_default();
+            _ = this.update(cx, |this, cx| {
+                if epoch != this.reading_generation {
+                    return;
+                }
+                if images.is_empty() {
+                    this.web_images = WebImages::Left;
+                    this.reader_notice = "The images could not be loaded.".into();
+                } else {
+                    let content =
+                        Arc::new(crate::html_worker::Content::WithWebImages(message, images));
+                    this.web_images = WebImages::Loaded(content.clone());
+                    if this.reader_mode == ReaderMode::Html && this.view == View::Inbox {
+                        this.html_reader
+                            .update(cx, |reader, cx| reader.complete(content, cx));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     fn open_link(

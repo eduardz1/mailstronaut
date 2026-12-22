@@ -35,12 +35,18 @@ remind me, the row menu, links, attachments, settings; light and dark; 1100, 144
 
 ![Light theme, conversation](artifacts/p06-daily-use/light-thread.png)
 
+## Images from the web
+
+Later the same day. The synthetic newsletter's banner was replaced with a real public
+picture (`MAILSTRONAUT_DAILY_PICTURE`). It stayed blank until "Load images" was pressed,
+then appeared in place in both themes, and the button went away. Its tracking pixel was
+neither offered nor loaded. Tests cover what is named, refused and sent.
+
+![Images loaded on request](artifacts/p06-daily-use/loaded-images.png)
+
 ## Not established here
 
 - The endless-progress fix is covered by a scripted server which returns a message of
   the wrong size, not by a real iCloud account.
-- Remote images are blocked and leave their space empty; there is no way to load them.
-- Blitz does not paint padding on inline links, so some buttons look tighter than in a
-  browser.
 - The older scripts under `experiments/` that click fixed coordinates belong to the
   layout they were recorded with. Their evidence is historical until they are updated.

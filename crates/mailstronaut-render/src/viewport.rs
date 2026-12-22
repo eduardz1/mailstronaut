@@ -10,8 +10,9 @@ use blitz_traits::{
 };
 
 use super::{
-    DenyResources, Error, Frame, InlineImage, Link, MAX_DEPTH, MAX_HTML_BYTES, MAX_LINKS,
-    MAX_NODES, MAX_PIXELS, MAX_SIDE, fonts, night::Night, resources, sanitize,
+    DenyResources, Error, Frame, InlineImage, Link, MAX_DEPTH, MAX_HTML_BYTES, MAX_INLINE_IMAGES,
+    MAX_LINKS, MAX_NODES, MAX_PIXELS, MAX_SIDE, RemoteImage, fonts, night::Night, resources,
+    sanitize,
 };
 use peniko::{
     Color, Fill,
@@ -79,7 +80,55 @@ pub struct Document {
     resources: Arc<DenyResources>,
     renderer: VelloCpuImageRenderer,
     links: Arc<[Link]>,
+    remote_images: Arc<[String]>,
     arranged: Option<View>,
+}
+
+/// Whether an image is too small to be looked at, or hidden: it only tells the sender that
+/// the mail was opened.
+fn reports_opening(node: &blitz_dom::Node) -> bool {
+    let tiny = |size: &str| {
+        let digits = size.trim().trim_end_matches("px").trim_end();
+        digits.parse::<f32>().is_ok_and(|size| size <= 2.)
+    };
+    let attribute = |name| node.data.attr(name).is_some_and(tiny);
+    attribute(blitz_dom::local_name!("width"))
+        || attribute(blitz_dom::local_name!("height"))
+        || node
+            .data
+            .attr(blitz_dom::local_name!("style"))
+            .is_some_and(|style| {
+                style
+                    .split(';')
+                    .filter_map(|rule| rule.split_once(':'))
+                    .any(|(name, value)| match name.trim() {
+                        "width" | "height" | "max-width" | "max-height" => {
+                            tiny(value.trim().trim_end_matches("!important"))
+                        }
+                        "display" => value.trim().starts_with("none"),
+                        _ => false,
+                    })
+            })
+}
+
+/// Mail draws a button as a link with a background and padding. Blitz does not paint padding
+/// on inline boxes, so such a link becomes an inline block, which holds its padding.
+fn button_style(node: &blitz_dom::Node) -> Option<String> {
+    if !node
+        .data
+        .is_element_with_tag_name(&blitz_dom::local_name!("a"))
+    {
+        return None;
+    }
+    let style = node.data.attr(blitz_dom::local_name!("style"))?;
+    let sets = |wanted: &str| {
+        style
+            .split(';')
+            .filter_map(|rule| rule.split_once(':'))
+            .any(|(name, _)| name.trim().to_ascii_lowercase().starts_with(wanted))
+    };
+    (sets("padding") && sets("background") && !sets("display"))
+        .then(|| format!("display:inline-block;{style}"))
 }
 
 impl Document {
@@ -88,10 +137,22 @@ impl Document {
     /// # Errors
     /// Rejects excessive HTML/DOM and invalid or excessive local resources.
     pub fn new(html: &str, images: &[InlineImage<'_>]) -> Result<Self, Error> {
+        Self::with_remote(html, images, &[])
+    }
+
+    /// The same document, with images from the web that the reader asked for.
+    ///
+    /// # Errors
+    /// As [`Self::new`]. An image that cannot be used is left out on its own.
+    pub fn with_remote(
+        html: &str,
+        images: &[InlineImage<'_>],
+        remote: &[RemoteImage<'_>],
+    ) -> Result<Self, Error> {
         if html.len() > MAX_HTML_BYTES {
             return Err(Error::ContentLimit);
         }
-        let images = Arc::new(resources::Images::new(images));
+        let images = Arc::new(resources::Images::new(images, remote));
         let html = sanitize(html, images.clone())?;
         let resources = Arc::new(DenyResources {
             blocked: AtomicUsize::new(0),
@@ -111,6 +172,8 @@ impl Document {
         let mut pending = vec![(document.root_node().id, 0_usize)];
         let mut count = 0;
         let mut links = Vec::new();
+        let mut left_out = Vec::new();
+        let mut buttons = Vec::new();
         while let Some((id, depth)) = pending.pop() {
             count += 1;
             let node = document.get_node(id).ok_or(Error::ContentLimit)?;
@@ -130,6 +193,37 @@ impl Document {
             {
                 links.push(link);
             }
+            if let Some(style) = button_style(node) {
+                buttons.push((id, style));
+            }
+            if let Some(url) = node
+                .data
+                .is_element_with_tag_name(&blitz_dom::local_name!("img"))
+                .then(|| node.data.attr(blitz_dom::local_name!("src")))
+                .flatten()
+                .and_then(resources::left_out)
+            {
+                left_out.push((id, (!reports_opening(node)).then(|| url.to_owned())));
+            }
+        }
+        for (id, style) in buttons {
+            let name =
+                blitz_dom::QualName::new(None, blitz_dom::ns!(), blitz_dom::local_name!("style"));
+            document.mutate().set_attribute(id, name, &style);
+        }
+        // An image without an address keeps its place in the layout and draws nothing.
+        let mut remote_images = Vec::new();
+        for (id, url) in left_out {
+            document.mutate().clear_attribute(
+                id,
+                blitz_dom::QualName::new(None, blitz_dom::ns!(), blitz_dom::local_name!("src")),
+            );
+            if let Some(url) = url
+                && remote_images.len() < MAX_INLINE_IMAGES
+                && !remote_images.contains(&url)
+            {
+                remote_images.push(url);
+            }
         }
         // Collapsed tables reserve the initial medium border width even where border-style is
         // none, so layout tables would show phantom gutters. Mail without a font is meant to
@@ -143,6 +237,7 @@ impl Document {
             resources,
             renderer: VelloCpuImageRenderer::new(1, 1),
             links: links.into(),
+            remote_images: remote_images.into(),
             arranged: None,
         })
     }
@@ -189,6 +284,7 @@ impl Document {
             content_width,
             content_height,
             blocked_resources: self.resources.blocked.load(Ordering::Relaxed),
+            remote_images: self.remote_images.clone(),
             links: self.links.clone(),
         })
     }
@@ -610,5 +706,12 @@ mod tests {
                 .as_str(),
             "https://example.test/unsubscribe"
         );
+    }
+
+    #[test]
+    fn a_link_drawn_as_a_button_keeps_its_padding() {
+        let html = "<style>body{margin:0;}</style><a href='https://example.test/' style='background:#ff0000;color:#ff0000;padding:20px 30px'>Go</a>";
+        let frame = crate::render(html, 100, 60, false).expect("button");
+        assert_eq!(frame.pixels[(4 * 100 + 4) * 4..][..4], [255, 0, 0, 255]);
     }
 }

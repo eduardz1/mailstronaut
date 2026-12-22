@@ -18,3 +18,6 @@ pub mod oauth;
 
 /// Shared password access and serialized encrypted OAuth refresh lifecycle.
 pub mod auth;
+
+/// Images from the web that the reader of a message explicitly asked for.
+pub mod web_images;

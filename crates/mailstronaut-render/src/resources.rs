@@ -31,6 +31,22 @@ pub struct InlineImage<'a> {
     pub bytes: &'a [u8],
 }
 
+/// An image that the reader asked to load from the web, fetched by the host.
+///
+/// The renderer has no network access of its own. It names the images it left out in
+/// [`crate::Frame::remote_images`], and shows what it is given for exactly those addresses.
+pub struct RemoteImage<'a> {
+    /// The address as the message has it.
+    pub url: &'a str,
+    /// Encoded image bytes, held to the same limits as an inline image.
+    pub bytes: &'a [u8],
+}
+
+/// Stands in for the address of an image that was left out, until the document is built.
+const LEFT_OUT: &str = "mailstronaut-blocked:";
+/// The longest address kept, enough for the tracking parameters newsletters add.
+const MAX_URL: usize = 4096;
+
 struct Raster {
     url: String,
     width: u32,
@@ -44,28 +60,44 @@ pub struct Images(BTreeMap<String, Raster>);
 impl Images {
     /// Decode every image that fits the budgets. One which does not is left out on its own,
     /// so a broken signature logo never costs a message its photographs.
-    pub(crate) fn new(images: &[InlineImage<'_>]) -> Self {
+    pub(crate) fn new(images: &[InlineImage<'_>], remote: &[RemoteImage<'_>]) -> Self {
         let generation = uuid::Uuid::new_v4();
         let mut output = Self::default();
         let mut total = 0;
-        for (index, image) in images.iter().take(MAX_INLINE_IMAGES).enumerate() {
+        // A Content-ID has no colon, so it never takes the place of an address.
+        let inline = images
+            .iter()
+            .filter(|image| valid_id(image.content_id))
+            .map(|image| (image.content_id, image.bytes));
+        let remote = remote
+            .iter()
+            .filter(|image| is_remote(image.url))
+            .map(|image| (image.url, image.bytes));
+        for (index, (name, bytes)) in inline.chain(remote).take(MAX_INLINE_IMAGES).enumerate() {
             let url = format!("mailstronaut-resource://message/{generation}/{index}");
-            if !output.0.contains_key(image.content_id)
-                && let Ok((raster, size)) = decode(image, url, MAX_RESOURCE_BYTES - total)
+            if !output.0.contains_key(name)
+                && let Ok((raster, size)) = decode(bytes, url, MAX_RESOURCE_BYTES - total)
             {
                 total += size;
-                output.0.insert(image.content_id.to_owned(), raster);
+                output.0.insert(name.to_owned(), raster);
             }
         }
         output
     }
 
-    pub(crate) fn resolve(&self, source: &str) -> Option<&str> {
+    /// Where to find an image of the message, or a note that it was left out.
+    pub(crate) fn resolve(&self, source: &str) -> Option<String> {
+        if is_remote(source) {
+            return Some(self.0.get(source.trim()).map_or_else(
+                || format!("{LEFT_OUT}{}", source.trim()),
+                |image| image.url.clone(),
+            ));
+        }
         let (scheme, id) = source.split_once(':')?;
         if !scheme.eq_ignore_ascii_case("cid") || !valid_id(id) {
             return None;
         }
-        self.0.get(id).map(|image| image.url.as_str())
+        self.0.get(id).map(|image| image.url.clone())
     }
 
     pub(crate) fn contains_url(&self, url: &str) -> bool {
@@ -92,16 +124,26 @@ impl Images {
     }
 }
 
+/// The address of an image that was left out.
+pub fn left_out(source: &str) -> Option<&str> {
+    source.strip_prefix(LEFT_OUT)
+}
+
+fn is_remote(source: &str) -> bool {
+    let source = source.trim();
+    source.len() <= MAX_URL
+        && source.split_once("://").is_some_and(|(scheme, _)| {
+            scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")
+        })
+}
+
 /// Decode one image, returning its cost against the message's remaining budget.
-fn decode(image: &InlineImage<'_>, url: String, budget: usize) -> Result<(Raster, usize), Error> {
-    if !valid_id(image.content_id) {
-        return Err(Error::InvalidResource);
-    }
-    if image.bytes.len() > MAX_IMAGE_BYTES {
+fn decode(bytes: &[u8], url: String, budget: usize) -> Result<(Raster, usize), Error> {
+    if bytes.len() > MAX_IMAGE_BYTES {
         return Err(Error::ResourceLimit);
     }
     // Declared types are often wrong ("image/jpg"); only the signature decides.
-    let format = image::guess_format(image.bytes).map_err(|_| Error::InvalidResource)?;
+    let format = image::guess_format(bytes).map_err(|_| Error::InvalidResource)?;
     if !matches!(
         format,
         ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Gif | ImageFormat::WebP
@@ -109,7 +151,7 @@ fn decode(image: &InlineImage<'_>, url: String, budget: usize) -> Result<(Raster
         return Err(Error::InvalidResource);
     }
     // Inspect dimensions before decoding or allocating the output pixels.
-    let mut header = ImageReader::with_format(Cursor::new(image.bytes), format);
+    let mut header = ImageReader::with_format(Cursor::new(bytes), format);
     header.limits(image_limits());
     let (width, height) = header
         .into_dimensions()
@@ -119,13 +161,12 @@ fn decode(image: &InlineImage<'_>, url: String, budget: usize) -> Result<(Raster
     }
     let decoded = usize::try_from(u64::from(width) * u64::from(height) * 4)
         .map_err(|_| Error::ResourceLimit)?;
-    let size = image
-        .bytes
+    let size = bytes
         .len()
         .checked_add(decoded)
         .filter(|size| *size <= budget)
         .ok_or(Error::ResourceLimit)?;
-    let mut reader = ImageReader::with_format(Cursor::new(image.bytes), format);
+    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
     reader.limits(image_limits());
     let pixels = reader
         .decode()
@@ -252,10 +293,9 @@ mod tests {
         let images = [inline("logo@example.test", &bytes)];
         let a = render_with_images(HTML, &images, 100, 100, false).expect("A image");
         assert_eq!(pixel(&a, 16, 16), &[255, 0, 0, 255]);
-        let retired = Images::new(&images)
+        let retired = Images::new(&images, &[])
             .resolve("cid:logo@example.test")
-            .expect("known CID")
-            .to_owned();
+            .expect("known CID");
         for source in [
             "cid:missing",
             "cid:logo%40example.test",
@@ -286,8 +326,8 @@ mod tests {
         assert_eq!(pixel(&a_again, 16, 16), &[255, 0, 0, 255]);
     }
 
-    fn attempt(id: &str, bytes: &[u8]) -> Result<usize, Error> {
-        decode(&inline(id, bytes), String::new(), MAX_RESOURCE_BYTES).map(|(_, size)| size)
+    fn attempt(bytes: &[u8]) -> Result<usize, Error> {
+        decode(bytes, String::new(), MAX_RESOURCE_BYTES).map(|(_, size)| size)
     }
 
     #[test]
@@ -307,23 +347,26 @@ mod tests {
             "with space",
             "世界",
         ] {
-            assert_eq!(attempt(id, &bytes), Err(Error::InvalidResource));
+            assert!(Images::new(&[inline(id, &bytes)], &[]).0.is_empty(), "{id}");
         }
         for data in [b"<svg/>".as_slice(), b"PRIVATE_BODY", &bytes[..20]] {
-            let error = attempt("PRIVATE_ID", data).expect_err("invalid image");
+            let error = attempt(data).expect_err("invalid image");
             assert_eq!(error, Error::InvalidResource);
             assert!(!format!("{error:?} {error}").contains("PRIVATE_"));
         }
-        let mixed = Images::new(&[
-            inline("broken", b"PRIVATE_BODY"),
-            inline("logo", &bytes),
-            inline("logo", b"later duplicate"),
-        ]);
+        let mixed = Images::new(
+            &[
+                inline("broken", b"PRIVATE_BODY"),
+                inline("logo", &bytes),
+                inline("logo", b"later duplicate"),
+            ],
+            &[],
+        );
         assert!(mixed.resolve("cid:broken").is_none());
         assert!(mixed.resolve("cid:logo").is_some());
         let (a, b) = (
-            Images::new(&[inline("logo", &bytes)]),
-            Images::new(&[inline("logo", &bytes)]),
+            Images::new(&[inline("logo", &bytes)], &[]),
+            Images::new(&[inline("logo", &bytes)], &[]),
         );
         assert_ne!(
             a.resolve("cid:logo"),
@@ -337,22 +380,65 @@ mod tests {
     #[test]
     fn encoded_decoded_dimension_and_count_budgets_are_enforced() {
         let large = vec![0; MAX_IMAGE_BYTES + 1];
-        assert_eq!(attempt("large", &large), Err(Error::ResourceLimit));
+        assert_eq!(attempt(&large), Err(Error::ResourceLimit));
         let wide = encoded(MAX_SIDE + 1, 1, ImageFormat::Png);
-        assert_eq!(attempt("wide", &wide), Err(Error::ResourceLimit));
+        assert_eq!(attempt(&wide), Err(Error::ResourceLimit));
         let tile = encoded(1024, 1024, ImageFormat::Png);
         assert!(tile.len() < 1024 * 1024, "small encoding of large pixels");
-        let cost = attempt("tile", &tile).expect("within budget");
+        let cost = attempt(&tile).expect("within budget");
         assert!(cost >= 1024 * 1024 * 4, "decoded pixels count");
         let ids: Vec<_> = (0..64).map(|index| format!("tile{index}")).collect();
         let group: Vec<_> = ids.iter().map(|id| inline(id, &tile)).collect();
-        let kept = Images::new(&group).0.len();
+        let kept = Images::new(&group, &[]).0.len();
         assert_eq!(kept, MAX_RESOURCE_BYTES / cost, "one budget per message");
         let small = encoded(1, 1, ImageFormat::Png);
         let ids: Vec<_> = (0..MAX_INLINE_IMAGES + 5)
             .map(|index| format!("dot{index}"))
             .collect();
         let many: Vec<_> = ids.iter().map(|id| inline(id, &small)).collect();
-        assert_eq!(Images::new(&many).0.len(), MAX_INLINE_IMAGES);
+        assert_eq!(Images::new(&many, &[]).0.len(), MAX_INLINE_IMAGES);
+    }
+
+    #[test]
+    fn web_images_are_named_and_only_the_supplied_ones_are_shown() {
+        let html = "<style>body{margin:0;background:#fff}img{display:block;width:32px;height:32px}</style>\
+            <img src='https://news.example.test/a.png?b=1&amp;c=2'>\
+            <img src='http://news.example.test/b.png'>\
+            <img src='https://news.example.test/a.png?b=1&amp;c=2'>\
+            <img src='https://news.example.test/open.gif' width='1' height='1'>\
+            <img src='https://news.example.test/hidden.gif' style='DISPLAY:none; display: none'>\
+            <img src='file:///etc/image.png'><img src='mailstronaut-blocked:https://forged.example.test/'>";
+        let frame = render_with_images(html, &[], 100, 100, false).expect("nothing loaded");
+        let named = [
+            "https://news.example.test/a.png?b=1&c=2".to_owned(),
+            "http://news.example.test/b.png".to_owned(),
+        ];
+        assert_eq!(*frame.remote_images, named);
+        assert_eq!(pixel(&frame, 16, 16), &[255, 255, 255, 255]);
+
+        let bytes = encoded(8, 8, ImageFormat::Png);
+        let remote = |url| RemoteImage { url, bytes: &bytes };
+        let mut document = crate::Document::with_remote(
+            html,
+            &[],
+            &[remote(&named[0]), remote("file:///etc/image.png")],
+        )
+        .expect("one image loaded");
+        let frame = document
+            .paint(crate::View {
+                width: 100,
+                height: 200,
+                window_height: 200,
+                scale: 1.0,
+                dark: false,
+                paper: [255; 3],
+                scroll_x: 0.0,
+                scroll_y: 0.0,
+            })
+            .expect("painted");
+        assert_eq!(pixel(&frame, 16, 16), &[255, 0, 0, 255], "supplied");
+        assert_eq!(pixel(&frame, 16, 48), &[255; 4], "not supplied");
+        assert_eq!(pixel(&frame, 16, 80), &[255, 0, 0, 255], "supplied, again");
+        assert_eq!(*frame.remote_images, named[1..], "still left out");
     }
 }

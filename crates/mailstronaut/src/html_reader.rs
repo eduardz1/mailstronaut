@@ -81,6 +81,7 @@ pub struct HtmlReader {
     retired: Vec<Arc<RenderImage>>,
     ready: bool,
     links: Arc<[Link]>,
+    web_images: Arc<[String]>,
     drag: Option<Drag>,
     action: Action,
     selected_text: Option<String>,
@@ -133,6 +134,7 @@ impl HtmlReader {
             retired: Vec::new(),
             ready: false,
             links: Arc::default(),
+            web_images: Arc::default(),
             drag: None,
             action: Action::Paint,
             selected_text: None,
@@ -187,6 +189,7 @@ impl HtmlReader {
         self.retire_tile();
         self.release();
         self.links = Arc::default();
+        self.web_images = Arc::default();
         self.ready = false;
         if let Some(sender) = &self.sender {
             sender.send_replace(None);
@@ -280,6 +283,7 @@ impl HtmlReader {
         match result {
             Ok(frame) => {
                 self.links = frame.links.clone();
+                self.web_images = frame.remote_images.clone();
                 self.extent = gpui::size(
                     Pixels::from(frame.content_width),
                     Pixels::from(frame.content_height),
@@ -313,6 +317,19 @@ impl HtmlReader {
             Err(()) => cx.emit(Event::Failed(epoch)),
         }
         cx.notify();
+    }
+
+    /// The same message with more to show. What is on screen stays there until then.
+    pub fn complete(&mut self, content: Arc<Content>, cx: &mut Context<Self>) {
+        self.content = Some(content);
+        self.reset_selection();
+        self.requested = None;
+        cx.notify();
+    }
+
+    /// Addresses of images on the web that this message shows and that were left out.
+    pub fn web_images(&self) -> Arc<[String]> {
+        self.web_images.clone()
     }
 
     pub fn links(&self) -> Arc<[Link]> {

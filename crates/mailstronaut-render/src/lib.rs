@@ -8,7 +8,9 @@ mod privacy;
 mod resources;
 mod viewport;
 pub use links::{Link, MAX_LINK_BYTES, MAX_LINKS};
-pub use resources::{InlineImage, MAX_IMAGE_BYTES, MAX_INLINE_IMAGES, MAX_RESOURCE_BYTES};
+pub use resources::{
+    InlineImage, MAX_IMAGE_BYTES, MAX_INLINE_IMAGES, MAX_RESOURCE_BYTES, RemoteImage,
+};
 pub use viewport::{Document, View};
 
 use core::{error::Error as StdError, fmt};
@@ -74,6 +76,9 @@ pub struct Frame {
     pub content_height: f64,
     /// Denied resource attempts, without retaining untrusted URLs.
     pub blocked_resources: usize,
+    /// Images on the web that the message shows and that were left out, each address once.
+    /// One of a pixel or two is there to report that the mail was opened, and is not listed.
+    pub remote_images: Arc<[String]>,
     /// Bounded canonical web links for explicit native actions; never auto-opened.
     pub links: Arc<[Link]>,
 }
@@ -132,10 +137,10 @@ fn sanitize(input: &str, images: Arc<resources::Images>) -> Result<String, Error
         .add_tag_attributes("font", &["color", "face", "size"])
         .add_tag_attributes("td", &["colspan", "rowspan"])
         .add_tag_attributes("th", &["colspan", "rowspan"])
-        .add_url_schemes(&["cid", "mailstronaut-resource"])
+        .add_url_schemes(&["cid", "mailstronaut-resource", "mailstronaut-blocked"])
         .attribute_filter(move |element, attribute, value| {
             if element == "img" && attribute == "src" {
-                images.resolve(value).map(|url| url.to_owned().into())
+                images.resolve(value).map(Into::into)
             } else if element == "img" && attribute == "srcset" {
                 None
             } else {
