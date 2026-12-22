@@ -138,16 +138,18 @@ fn main() -> ExitCode {
     };
     let runtime = Arc::new(runtime);
     let config = config_cli::selected_path(&arguments);
+    let link = config_cli::mail_link(&arguments);
     // Claim the session name before creating a toolkit, window or store owner.
     // A second launch only asks the existing process to activate its window.
-    let instance = match runtime.block_on(instance::launch(config.as_deref(), demo, background)) {
-        Ok(Some(instance)) => instance,
-        Ok(None) => return ExitCode::SUCCESS,
-        Err(message) => {
-            eprintln!("{message}");
-            return ExitCode::FAILURE;
-        }
-    };
+    let instance =
+        match runtime.block_on(instance::launch(config.as_deref(), demo, background, link)) {
+            Ok(Some(instance)) => instance,
+            Ok(None) => return ExitCode::SUCCESS,
+            Err(message) => {
+                eprintln!("{message}");
+                return ExitCode::FAILURE;
+            }
+        };
     let mut environment = GraphicalEnvironment::detect();
     if environment
         .wayland_display
@@ -203,6 +205,7 @@ fn main() -> ExitCode {
     };
     let ui_runtime = runtime.clone();
     let activations = instance.activations();
+    let links = instance.links();
     let disconnected = instance.disconnected();
     gpui::platform::linux(WindowingModes::WAYLAND | WindowingModes::HEADLESS)
         .with_windowing(if background {
@@ -243,6 +246,7 @@ fn main() -> ExitCode {
             });
             let requests = Rc::new(RefCell::new(LifecycleRequests::default()));
             let (wake, receiver) = async_channel::bounded(1);
+            listen_for_links(links, requests.clone(), wake.clone(), cx);
             let close_requests = requests.clone();
             let close_wake = wake.clone();
             cx.on_window_closed(move |cx, _| {
@@ -297,6 +301,23 @@ fn main() -> ExitCode {
     // Keep the session name until the platform and its window-owned work stop.
     _ = runtime.block_on(instance.close());
     ExitCode::SUCCESS
+}
+
+/// Show each mail link another application opened, once the window can.
+fn listen_for_links(
+    links: async_channel::Receiver<mailstronaut_core::mailto::Mailto>,
+    requests: Requests,
+    wake: async_channel::Sender<()>,
+    cx: &gpui::App,
+) {
+    cx.spawn(async move |_| {
+        while let Ok(link) = links.recv().await {
+            wake_lifecycle(&requests, &wake, |requests| {
+                requests.target = Some(workspace::PendingOpen::Compose(link));
+            });
+        }
+    })
+    .detach();
 }
 
 /// Forward passive activation on the UI thread and stop if session ownership ends.

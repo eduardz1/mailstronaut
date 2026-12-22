@@ -1,4 +1,4 @@
-//! Single-session ownership and bounded, passive window activation.
+//! Single-session ownership, bounded window activation and mail links from other applications.
 //!
 //! The store worker's existing profile lock remains the independent protection
 //! against another bus/process opening the same data. No mail is opened here.
@@ -6,6 +6,7 @@
 use std::{collections::HashMap, os::unix::ffi::OsStrExt as _, path::Path, time::Duration};
 
 use async_channel::{Receiver, Sender, TrySendError};
+use mailstronaut_core::mailto::Mailto;
 use zbus::{Connection, OwnedVariant, Variant, fdo};
 
 const NAME: &str = include_str!("../../../assets/app-id");
@@ -15,16 +16,25 @@ const PROFILE_KEY: &str = "io.github.eduardz1.Mailstronaut.profile";
 const BACKGROUND_KEY: &str = "io.github.eduardz1.Mailstronaut.background";
 const TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Mail links waiting for the window. More than this at once is not a person clicking.
+const MOST_LINKS: usize = 8;
+
 /// Held for the entire foreground application lifetime.
 pub struct Primary {
     connection: Connection,
     activations: Receiver<()>,
+    links: Receiver<Mailto>,
 }
 
 impl Primary {
     /// One coalescing queue; activation never loads mail or changes Seen.
     pub fn activations(&self) -> Receiver<()> {
         self.activations.clone()
+    }
+
+    /// `mailto:` links from other applications, each followed by one activation.
+    pub fn links(&self) -> Receiver<Mailto> {
+        self.links.clone()
     }
 
     /// Losing the session bus retires this owner instead of leaving it invisible
@@ -45,29 +55,28 @@ impl Primary {
 struct Application {
     profile: Vec<u8>,
     activations: Sender<()>,
+    links: Sender<Mailto>,
 }
 
-#[zbus::interface(name = "org.freedesktop.Application")]
 impl Application {
-    fn activate(&self, mut platform_data: HashMap<String, OwnedVariant>) -> fdo::Result<()> {
-        // A normal desktop Activate has no profile hint. Our executable adds one
-        // so --config/--demo cannot silently activate a different declaration.
-        if let Some(profile) = platform_data.remove(PROFILE_KEY) {
-            let profile = Vec::<u8>::try_from(profile)
-                .map_err(|_| fdo::Error::InvalidArgs("Invalid profile identity.".into()))?;
-            if profile != self.profile {
-                return Err(fdo::Error::AccessDenied(
-                    "Mailstronaut is already running with another configuration.".into(),
-                ));
-            }
+    /// A normal desktop call has no profile hint. Our executable adds one so that
+    /// --config/--demo cannot silently use a different declaration.
+    fn accept(&self, platform_data: &mut HashMap<String, OwnedVariant>) -> fdo::Result<()> {
+        let Some(profile) = platform_data.remove(PROFILE_KEY) else {
+            return Ok(());
+        };
+        let profile = Vec::<u8>::try_from(profile)
+            .map_err(|_| fdo::Error::InvalidArgs("Invalid profile identity.".into()))?;
+        if profile == self.profile {
+            Ok(())
+        } else {
+            Err(fdo::Error::AccessDenied(
+                "Mailstronaut is already running with another configuration.".into(),
+            ))
         }
-        if let Some(background) = platform_data.remove(BACKGROUND_KEY) {
-            let background = bool::try_from(background)
-                .map_err(|_| fdo::Error::InvalidArgs("Invalid launch mode.".into()))?;
-            if background {
-                return Ok(());
-            }
-        }
+    }
+
+    fn raise(&self) -> fdo::Result<()> {
         match self.activations.try_send(()) {
             Ok(()) | Err(TrySendError::Full(())) => Ok(()),
             Err(TrySendError::Closed(())) => Err(fdo::Error::Failed(
@@ -77,11 +86,45 @@ impl Application {
     }
 }
 
+#[zbus::interface(name = "org.freedesktop.Application")]
+impl Application {
+    fn activate(&self, mut platform_data: HashMap<String, OwnedVariant>) -> fdo::Result<()> {
+        self.accept(&mut platform_data)?;
+        if let Some(background) = platform_data.remove(BACKGROUND_KEY) {
+            let background = bool::try_from(background)
+                .map_err(|_| fdo::Error::InvalidArgs("Invalid launch mode.".into()))?;
+            if background {
+                return Ok(());
+            }
+        }
+        self.raise()
+    }
+
+    /// Start a message from a `mailto:` link. Nothing is sent, and no other address is opened.
+    fn open(
+        &self,
+        uris: Vec<String>,
+        mut platform_data: HashMap<String, OwnedVariant>,
+    ) -> fdo::Result<()> {
+        self.accept(&mut platform_data)?;
+        let link = uris
+            .into_iter()
+            .next()
+            .and_then(|uri| Mailto::parse(&uri))
+            .ok_or_else(|| fdo::Error::InvalidArgs("Not a usable mail link.".into()))?;
+        self.links.try_send(link).map_err(|_| {
+            fdo::Error::LimitsExceeded("Mailstronaut is busy with other links.".into())
+        })?;
+        self.raise()
+    }
+}
+
 /// Claim ownership, or forward this launch without starting another UI/backend.
 pub async fn launch(
     config: Option<&Path>,
     demo: bool,
     background: bool,
+    link: Option<String>,
 ) -> Result<Option<Primary>, &'static str> {
     let config = config.ok_or("Unable to locate the native configuration.")?;
     let absolute =
@@ -90,7 +133,7 @@ pub async fn launch(
     // Home Manager may replace a symlink with a new generation while we run.
     let mut profile = vec![u8::from(demo)];
     profile.extend_from_slice(absolute.as_os_str().as_bytes());
-    launch_profile_mode(profile, TIMEOUT, background).await
+    launch_profile_mode(profile, TIMEOUT, background, link).await
 }
 
 #[cfg(test)]
@@ -98,16 +141,18 @@ async fn launch_profile(
     profile: Vec<u8>,
     timeout: Duration,
 ) -> Result<Option<Primary>, &'static str> {
-    launch_profile_mode(profile, timeout, false).await
+    launch_profile_mode(profile, timeout, false, None).await
 }
 
 async fn launch_profile_mode(
     profile: Vec<u8>,
     timeout: Duration,
     background: bool,
+    link: Option<String>,
 ) -> Result<Option<Primary>, &'static str> {
     tokio::time::timeout(timeout, async {
         let (sender, activations) = async_channel::bounded(1);
+        let (link_sender, links) = async_channel::bounded(MOST_LINKS);
         let connection = zbus::connection::Builder::session()
             .method_timeout(timeout)
             .max_queued(const { std::num::NonZeroUsize::new(16).expect("nonzero queue") })
@@ -116,6 +161,7 @@ async fn launch_profile_mode(
                 Application {
                     profile: profile.clone(),
                     activations: sender,
+                    links: link_sender.clone(),
                 },
             )
             .build()
@@ -126,18 +172,31 @@ async fn launch_profile_mode(
             .await
         {
             Ok(fdo::RequestNameReply::PrimaryOwner | fdo::RequestNameReply::AlreadyOwner) => {
+                                if let Some(link) = link.as_deref().and_then(Mailto::parse) {
+                    _ = link_sender.try_send(link);
+                }
                 Ok(Some(Primary {
                     connection,
                     activations,
+                    links,
                 }))
             }
             Err(zbus::Error::NameTaken) => {
                 let profile = OwnedVariant::try_from(Variant::from(profile))
                     .map_err(|_| "Unable to encode activation request.")?;
                 let platform_data = HashMap::from([(PROFILE_KEY.to_owned(), profile), (BACKGROUND_KEY.to_owned(), OwnedVariant::from(background))]);
-                connection
-                    .call_method(Some(NAME), PATH, Some(INTERFACE), "Activate", &(platform_data,))
-                    .await
+                match link {
+                    Some(link) => {
+                        connection
+                            .call_method(Some(NAME), PATH, Some(INTERFACE), "Open", &(vec![link], platform_data))
+                            .await
+                    }
+                    None => {
+                        connection
+                            .call_method(Some(NAME), PATH, Some(INTERFACE), "Activate", &(platform_data,))
+                            .await
+                    }
+                }
                     .and_then(|reply| reply.body().deserialize::<()>())
                     .map_err(|_| {
                         "Mailstronaut is already running. Activation failed or its configuration differs."

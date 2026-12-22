@@ -33,6 +33,7 @@ use gpui::{
 };
 use mailstronaut_config::{Account, Appearance, Config, source};
 use mailstronaut_core::{
+    mailto::Mailto,
     reminders::When,
     reply::Kind,
     store::browse::{FilteredPage, Scope, SearchFilter},
@@ -143,13 +144,15 @@ enum View {
     Reminders,
 }
 
-/// A notification action explicitly chosen while the application had no window.
+/// Something explicitly opened from outside the window, waiting until it can be shown.
 #[derive(Clone)]
 pub enum PendingOpen {
     /// A new-mail notification was activated.
     Mail(crate::mail_notify::Opened),
     /// A reminder notification was activated.
     Reminder(mailstronaut_core::store::reminders::Reminder),
+    /// Another application, such as a browser, opened a mail link.
+    Compose(Mailto),
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -1826,6 +1829,16 @@ impl Workspace {
         {
             return;
         }
+        if link.is_mail() {
+            let account = self.selected.as_ref().map(|row| row.account.clone());
+            if let Some(link) = Mailto::parse(link.as_str()) {
+                self.compose_link(link, account.as_deref(), window, cx);
+            } else {
+                self.reader_notice = "This address cannot be used for a message.".into();
+                cx.notify();
+            }
+            return;
+        }
         let revision = self.declaration.revision();
         let cancel = self.lifetime.child_token();
         self.link_cancel = Some(cancel.clone());
@@ -2381,6 +2394,7 @@ impl Workspace {
         }
         window.activate_window();
         match target {
+            PendingOpen::Compose(link) => self.compose_link(link, None, window, cx),
             PendingOpen::Mail(click) => {
                 if !self.accounts.contains(&click.account) {
                     return;
@@ -2499,6 +2513,25 @@ impl Workspace {
         self.show_compose(window, cx);
         self.composer
             .update(cx, |composer, cx| composer.compose_new(window, cx));
+    }
+
+    /// Show a `mailto:` link as a new message. Nothing is sent until the reader does.
+    fn compose_link(
+        &mut self,
+        link: Mailto,
+        account: Option<&str>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.accounts.is_empty() || !self.composer.read(cx).has_store() {
+            self.status = "Add an account before composing a message.".into();
+            cx.notify();
+            return;
+        }
+        self.show_compose(window, cx);
+        self.composer.update(cx, |composer, cx| {
+            composer.compose_link(link, account, window, cx);
+        });
     }
 
     fn respond(&mut self, kind: Kind, window: &Window, cx: &mut Context<Self>) {

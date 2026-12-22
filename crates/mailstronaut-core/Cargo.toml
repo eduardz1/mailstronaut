@@ -29,6 +29,8 @@ rustix.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 mailstronaut-mail.workspace = true
+unicode-normalization.workspace = true
+url.workspace = true
 uuid.workspace = true
 
 [lints]

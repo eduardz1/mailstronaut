@@ -64,9 +64,22 @@ impl Folder {
     /// for display; `name` is what addresses the folder on the server.
     #[must_use]
     pub fn label(&self) -> String {
-        self.role
-            .map_or_else(|| folder_title(&self.name), |role| role.label().to_owned())
+        match self.role {
+            // Archived mail is in here, and so is everything else.
+            Some(FolderRole::Archive) if gmail_folder(&self.name).is_some() => {
+                folder_title(&self.name)
+            }
+            Some(role) => role.label().to_owned(),
+            None => folder_title(&self.name),
+        }
     }
+}
+
+/// The name of one of Gmail's own folders, without the container it keeps them in.
+fn gmail_folder(name: &str) -> Option<&str> {
+    ["[Gmail]/", "[Google Mail]/"]
+        .into_iter()
+        .find_map(|container| name.strip_prefix(container))
 }
 
 /// A folder's name for people: IMAP spells every inbox in capitals.
@@ -75,7 +88,7 @@ pub fn folder_title(name: &str) -> String {
     if name.eq_ignore_ascii_case("INBOX") {
         "Inbox".into()
     } else {
-        mailstronaut_mail::imap::display_name(name).into_owned()
+        mailstronaut_mail::imap::display_name(gmail_folder(name).unwrap_or(name)).into_owned()
     }
 }
 

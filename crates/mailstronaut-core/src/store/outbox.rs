@@ -78,6 +78,8 @@ pub struct DraftSummary {
     pub account: String,
     /// Decoded subject shown in the draft list.
     pub subject: String,
+    /// Recipients as typed so far.
+    pub to: String,
     /// Last committed editor revision.
     pub revision: u64,
 }
@@ -330,6 +332,7 @@ impl Store {
                 account,
                 revision: u64::try_from(revision).map_err(|_| Error::InvalidInput)?,
                 subject: content.subject,
+                to: content.to,
             })
         })
         .collect()

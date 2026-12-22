@@ -170,6 +170,7 @@ enum Command {
         Reply<std::collections::BTreeMap<i64, String>>,
     ),
     Correspondents(Vec<String>, Reply<std::collections::HashSet<String>>),
+    People(Vec<String>, i64, Reply<Vec<crate::people::Person>>),
     AnalysisPending(
         Vec<String>,
         u32,
@@ -572,6 +573,17 @@ impl Handle {
         accounts: Vec<String>,
     ) -> Result<std::collections::HashSet<String>, Error> {
         self.request(|reply| Command::Correspondents(accounts, reply))
+            .await
+    }
+    /// People to suggest as recipients, the likeliest first.
+    /// # Errors
+    /// Rejects too many accounts and reports storage failures.
+    pub async fn people(
+        &self,
+        accounts: Vec<String>,
+        now: i64,
+    ) -> Result<Vec<crate::people::Person>, Error> {
+        self.request(|reply| Command::People(accounts, now, reply))
             .await
     }
     /// Unread inbox mail not yet analyzed by this policy.
@@ -1524,6 +1536,9 @@ fn run(store: &mut Store, mut receiver: mpsc::Receiver<Command>) {
             }),
             Command::Correspondents(accounts, reply) => {
                 respond(reply, || store.correspondents(&accounts));
+            }
+            Command::People(accounts, now, reply) => {
+                respond(reply, || store.people(&accounts, now));
             }
             Command::AnalysisPending(accounts, policy, since, limit, reply) => {
                 respond(reply, || {

@@ -14,6 +14,9 @@ async fn open_with_timeout(
     cancel: &CancellationToken,
     timeout: Duration,
 ) -> Result<(), &'static str> {
+    if link.is_mail() {
+        return Err("This link starts a message.");
+    }
     let uri = ashpd::Uri::parse(link.as_str()).map_err(|_| "Invalid web link.")?;
     cancel
         .run_until_cancelled(tokio::time::timeout(timeout, async {

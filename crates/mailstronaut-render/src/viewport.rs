@@ -582,7 +582,7 @@ mod tests {
     }
 
     #[test]
-    fn links_are_web_only_canonical_bounded_and_redacted() {
+    fn links_are_web_or_mail_canonical_bounded_and_redacted() {
         let mut html = String::from("<base href='https://unexpected.test/'>");
         for raw in [
             "https://EXAMPLE.test/report?PRIVATE-TOKEN",
@@ -607,7 +607,7 @@ mod tests {
         }
         let mut document = Document::new(&html, &[]).expect("links document");
         let frame = document.paint(view()).expect("passive pixels");
-        assert_eq!(frame.links.len(), 3);
+        assert_eq!(frame.links.len(), 4);
         assert_eq!(
             frame.links[0].as_str(),
             "https://example.test/report?PRIVATE-TOKEN"
@@ -616,7 +616,9 @@ mod tests {
             frame.links[1].as_str(),
             "https://xn--cole-9oa.test/inscription"
         );
-        assert_eq!(frame.links[2].as_str(), "https://example.test/a%20b");
+        assert_eq!(frame.links[2].as_str(), "mailto:reader@example.test");
+        assert!(frame.links[2].is_mail() && !frame.links[1].is_mail());
+        assert_eq!(frame.links[3].as_str(), "https://example.test/a%20b");
         assert!(!format!("{:?}", frame.links).contains("PRIVATE-TOKEN"));
         let mut many = format!(
             "<a href='https://example.test/{}'>Long</a>",

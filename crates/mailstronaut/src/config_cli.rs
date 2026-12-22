@@ -23,6 +23,8 @@ pub fn dispatch(arguments: &[OsString]) -> Option<ExitCode> {
         {
             None
         }
+        [link] if is_mail_link(link) => None,
+        [flag, _path, link] if flag == OsStr::new("--config") && is_mail_link(link) => None,
         [flag] if flag == OsStr::new("--internal-evaluate-config") => Some(helper::run()),
         [flag] if flag == OsStr::new("--internal-evaluate-raw") => Some(helper::run_raw()),
         [flag] if flag == OsStr::new("--version") => {
@@ -31,7 +33,7 @@ pub fn dispatch(arguments: &[OsString]) -> Option<ExitCode> {
         }
         [flag] if flag == OsStr::new("--help") => {
             println!(
-                "Usage: mailstronaut [--demo | [--background] [--config FILE] | --version | config <init|check|export> [--path FILE] | config reconcile --declared FILE [--path FILE]]"
+                "Usage: mailstronaut [--demo | [--background] [--config FILE] | [--config FILE] mailto:ADDRESS | --version | config <init|check|export> [--path FILE] | config reconcile --declared FILE [--path FILE]]"
             );
             Some(ExitCode::SUCCESS)
         }
@@ -47,11 +49,26 @@ pub fn dispatch(arguments: &[OsString]) -> Option<ExitCode> {
                 }
             }
         }
-        _ => {
-            eprintln!("Unknown arguments. Use --help for usage.");
-            Some(ExitCode::from(2))
-        }
+        _ => Some(unknown()),
     }
+}
+
+fn unknown() -> ExitCode {
+    eprintln!("Unknown arguments. Use --help for usage.");
+    ExitCode::from(2)
+}
+
+fn is_mail_link(argument: &OsStr) -> bool {
+    argument
+        .to_str()
+        .and_then(|argument| argument.get(..7))
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("mailto:"))
+}
+
+/// The `mailto:` link this launch was given, as a browser does. It follows any `--config FILE`.
+pub fn mail_link(arguments: &[OsString]) -> Option<String> {
+    let link = arguments.last().filter(|link| is_mail_link(link))?;
+    link.to_str().map(str::to_owned)
 }
 
 /// Select a command and optional explicit file without interpreting user text.
@@ -122,7 +139,7 @@ fn configuration_command(arguments: &[OsString]) -> Result<String, String> {
 
 /// Select the same native source for GUI startup and explicit CLI checks.
 pub fn selected_path(arguments: &[OsString]) -> Option<PathBuf> {
-    if let [flag, path] = arguments
+    if let [flag, path] | [flag, path, _] = arguments
         && flag == OsStr::new("--config")
     {
         return Some(PathBuf::from(path));

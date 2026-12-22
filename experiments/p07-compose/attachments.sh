@@ -47,12 +47,12 @@ for _ in {1..100}; do [[ -f "$artifacts/portal-ready" ]] && break; kill -0 "$cho
 [[ -f "$artifacts/portal-ready" ]]
 # Composer positions measured from captures: the header's attach button, the card's body (which
 # reveals the remove control on hover), and the 20-pixel remove disc riding its upper corner.
-attach_x=568
-attach_y=134
+attach_x=578
+attach_y=119
 hover_x=620
-hover_y=340
+hover_y=325
 remove_x=744
-remove_y=311
+remove_y=296
 query() { python3 -c 'import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute(sys.argv[2]).fetchone()[0])' "$database" "$1" 2>/dev/null; }
 await() {
   local what=$1 expected=$2 sql=$3
@@ -97,7 +97,7 @@ click "$attach_x" "$attach_y"
 sleep .7
 [[ $(query "$pending") == 1 && $(query "$attachments") == 0 ]]
 capture unreadable-file
-click 1241 132 # Dismiss the persistent alert before retrying Attach.
+click 1241 117 # Dismiss the persistent alert before retrying Attach.
 python3 -c 'import pathlib,sys; print(pathlib.Path(sys.argv[1]).as_uri())' "$attachment" > "$artifacts/chooser-answer"
 click "$attach_x" "$attach_y"
 await 'the file chooser attached one file' 1 "$attachments"
@@ -121,12 +121,13 @@ capture removed
 # Switch away and back using two independently saved drafts. The last change to
 # the first body also has to survive closing before the normal debounce expires.
 wtype -M ctrl n -m ctrl -s 600
-await 'a distinct second draft exists' 2 "$open_drafts"
+await 'a new message leaves no draft before anything is typed' 1 "$open_drafts"
 click 750 440
 wtype 'Independent second draft.'
+await 'a distinct second draft exists' 2 "$open_drafts"
 await 'the second body belongs to a different draft' 1 "SELECT count(*) FROM drafts WHERE json_extract(content,'$.body')='Independent second draft.'"
 capture before-switch
-click 350 240
+click 350 206
 sleep .5
 capture switched-editor
 click 750 440

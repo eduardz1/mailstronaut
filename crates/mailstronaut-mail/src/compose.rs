@@ -185,9 +185,12 @@ impl Content {
     pub fn freeze_with_attachments(&self, files: &[AttachmentData]) -> Result<Frozen, Error> {
         self.validate()?;
         validate_attachments(files)?;
-        let id = format!("{}@mailstronaut.invalid", uuid::Uuid::new_v4());
+        let from: Mailbox = self.from.parse().map_err(|_| Error::Invalid)?;
+        // Mail filters distrust an identifier whose domain has nothing to do with the sender's.
+        let domain = Some(from.email.domain()).filter(|domain| domain.is_ascii());
+        let id = format!("{}@{}", uuid::Uuid::new_v4(), domain.unwrap_or("localhost"));
         let mut builder = Message::builder()
-            .from(self.from.parse().map_err(|_| Error::Invalid)?)
+            .from(from)
             .subject(&self.subject)
             .message_id(Some(format!("<{id}>")));
         for recipient in recipients(&self.to)? {
@@ -302,6 +305,8 @@ impl Frozen {
 }
 
 fn recipients(value: &str) -> Result<Vec<Mailbox>, Error> {
+    // A comma after the last recipient only invites another one.
+    let value = value.trim_end_matches(|c: char| c == ',' || c.is_whitespace());
     if value.trim().is_empty() {
         return Ok(Vec::new());
     }

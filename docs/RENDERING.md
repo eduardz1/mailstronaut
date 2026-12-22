@@ -97,6 +97,10 @@ backslashes, bidi embedding/isolate controls, embedded credentials and non-web s
 are rejected. Normal path spaces become percent-encoded and IDN hosts become ASCII.
 Link Debug and application errors omit target values.
 
+The pointer becomes a hand over a link. The renderer reports only whether it is over one, on a
+channel of its own, so that moving the mouse never waits behind painting. `mailto:` links open a
+draft from the account that received the message and never reach the browser portal.
+
 Only explicit current-message clicks/menu selections invoke ASHPD's browser
 portal. Source epoch and current-frame geometry fence
 stale actions. Settings, plain-text view and source replacement cancel pending local

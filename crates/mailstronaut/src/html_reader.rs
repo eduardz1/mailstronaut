@@ -6,12 +6,13 @@ use gpui::component::{ActiveTheme as _, scroll::ScrollableElement as _};
 use gpui::{
     Bounds, Context, Corners, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement,
     KeyBinding, MouseButton, ParentElement as _, Pixels, Render, RenderImage, ScrollHandle,
-    StatefulInteractiveElement as _, Styled as _, Task, Window, canvas, div, point, px,
+    StatefulInteractiveElement as _, Styled as _, Task, Window, canvas, div, point,
+    prelude::FluentBuilder as _, px,
 };
 use mailstronaut_render::{Link, View};
 use tokio::sync::watch;
 
-use crate::html_worker::{Action, Content, Reply, Request};
+use crate::html_worker::{Action, Content, Pointer, Reply, Request};
 
 gpui::actions!(
     html_reader,
@@ -87,6 +88,10 @@ pub struct HtmlReader {
     selected_text: Option<String>,
     copy_pending: bool,
     sender: Option<watch::Sender<Option<Request>>>,
+    pointer: Option<watch::Sender<Pointer>>,
+    /// Where the pointer last was in the window, to look again when the page moves under it.
+    mouse: Option<gpui::Point<Pixels>>,
+    over_link: bool,
     _responses: Task<()>,
 }
 impl EventEmitter<Event> for HtmlReader {}
@@ -100,8 +105,12 @@ impl HtmlReader {
             KeyBinding::new("end", DocumentEnd, Some("MailHtml")),
             KeyBinding::new("ctrl-c", CopySelection, Some("MailHtml")),
         ]);
-        let (sender, responses) = match crate::html_worker::start(runtime) {
-            Ok((sender, mut replies)) => {
+        let (channels, responses) = match crate::html_worker::start(runtime) {
+            Ok(crate::html_worker::Worker {
+                requests,
+                pointer,
+                mut replies,
+            }) => {
                 let task = cx.spawn_in(window, async move |this, cx| {
                     while let Some(reply) = replies.recv().await {
                         if this
@@ -117,10 +126,11 @@ impl HtmlReader {
                         }
                     });
                 });
-                (Some(sender), task)
+                (Some((requests, pointer)), task)
             }
             Err(_) => (None, Task::ready(())),
         };
+        let (sender, pointer) = channels.unzip();
         Self {
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
@@ -140,6 +150,9 @@ impl HtmlReader {
             selected_text: None,
             copy_pending: false,
             sender,
+            pointer,
+            mouse: None,
+            over_link: false,
             _responses: responses,
         }
     }
@@ -191,6 +204,7 @@ impl HtmlReader {
         self.links = Arc::default();
         self.web_images = Arc::default();
         self.ready = false;
+        self.over_link = false;
         if let Some(sender) = &self.sender {
             sender.send_replace(None);
         }
@@ -202,6 +216,7 @@ impl HtmlReader {
         if self.content.is_none() {
             return;
         }
+        self.point_at_mouse(cx);
         let Some(view) = visible.tile() else {
             cx.emit(Event::Failed(self.epoch));
             return;
@@ -254,6 +269,13 @@ impl HtmlReader {
 
     fn receive(&mut self, reply: Reply, window: &Window, cx: &mut Context<Self>) {
         let (serial, view, selected_text, result) = match reply {
+            Reply::OverLink { epoch, over } => {
+                if epoch == self.epoch && self.content.is_some() && over != self.over_link {
+                    self.over_link = over;
+                    cx.notify();
+                }
+                return;
+            }
             Reply::Link {
                 serial,
                 epoch,
@@ -359,6 +381,25 @@ impl HtmlReader {
         ))
     }
 
+    /// Ask what is under the pointer, unless that was already asked.
+    fn point_at_mouse(&mut self, cx: &mut Context<Self>) {
+        let point = self
+            .mouse
+            .and_then(|mouse| self.document_point(mouse))
+            .map(|(_, point)| (self.epoch, point));
+        if point.is_none() && self.over_link {
+            self.over_link = false;
+            cx.notify();
+        }
+        if let Some(pointer) = &self.pointer {
+            pointer.send_if_modified(|last| {
+                let changed = *last != point;
+                *last = point;
+                changed
+            });
+        }
+    }
+
     fn pointer_move(&mut self, position: gpui::Point<Pixels>, released: bool) {
         let Some((view, focus)) = self.document_point(position) else {
             if released {
@@ -444,9 +485,13 @@ impl HtmlReader {
                     });
                 }),
             )
-            .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, _| {
+            .when(self.over_link, gpui::Styled::cursor_pointer)
+            .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
+                this.mouse = Some(event.position);
                 if event.dragging() {
                     this.pointer_move(event.position, false);
+                } else {
+                    this.point_at_mouse(cx);
                 }
             }))
             .on_mouse_up(

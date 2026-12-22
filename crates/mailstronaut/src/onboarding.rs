@@ -51,6 +51,7 @@ struct Inputs {
     smtp_host: Entity<InputState>,
     smtp_port: Entity<InputState>,
     client: Entity<InputState>,
+    client_secret: Entity<InputState>,
     authorization: Entity<InputState>,
     token: Entity<InputState>,
     scopes: Entity<InputState>,
@@ -86,6 +87,11 @@ impl Inputs {
             smtp_host: line("smtp.example.org", window, cx),
             smtp_port: port("587", window, cx),
             client: line("Registered public desktop client ID", window, cx),
+            client_secret: cx.new(|cx| {
+                InputState::new(window, cx)
+                    .masked(true)
+                    .placeholder("Only if the provider issued one")
+            }),
             authorization: line("https://identity.example.org/authorize", window, cx),
             token: line("https://identity.example.org/token", window, cx),
             scopes: line("Space-separated mail scopes", window, cx),
@@ -108,7 +114,7 @@ pub struct Onboarding {
     advanced: bool,
     separate_password: bool,
     certificates: Vec<String>,
-    choosing_ca: bool,
+    choosing_file: bool,
     error: Option<&'static str>,
     submitted: Option<String>,
     incoming_reference: String,
@@ -185,7 +191,7 @@ impl Onboarding {
             advanced: false,
             separate_password: false,
             certificates: Vec::new(),
-            choosing_ca: false,
+            choosing_file: false,
             error: None,
             submitted: None,
             incoming_reference: uuid::Uuid::new_v4().to_string(),
@@ -254,6 +260,7 @@ impl Onboarding {
             smtp_port: value(&self.inputs.smtp_port),
             smtp_security: Self::selected(&self.smtp_tls, cx),
             client_id: value(&self.inputs.client),
+            client_secret: value(&self.inputs.client_secret),
             authorization_url: value(&self.inputs.authorization),
             token_url: value(&self.inputs.token),
             scopes: value(&self.inputs.scopes),
@@ -268,7 +275,7 @@ impl Onboarding {
     }
 
     fn add(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if !self.editor.read(cx).editable() || self.editor.read(cx).busy() || self.choosing_ca {
+        if !self.editor.read(cx).editable() || self.editor.read(cx).busy() || self.choosing_file {
             return;
         }
         match self.draft(cx).account() {
@@ -284,10 +291,10 @@ impl Onboarding {
     }
 
     fn browse_ca(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if !self.editor.read(cx).editable() || self.editor.read(cx).busy() || self.choosing_ca {
+        if !self.editor.read(cx).editable() || self.editor.read(cx).busy() || self.choosing_file {
             return;
         }
-        self.choosing_ca = true;
+        self.choosing_file = true;
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -297,7 +304,7 @@ impl Onboarding {
         cx.spawn_in(window, async move |this, cx| {
             let selected = paths.await;
             _ = this.update_in(cx, |this, window, cx| {
-                this.choosing_ca = false;
+                this.choosing_file = false;
                 match selected {
                     Ok(Ok(None)) => {}
                     Ok(Ok(Some(paths))) if paths.len() <= 16 => {
@@ -332,6 +339,79 @@ impl Onboarding {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Take the identifier and secret from the file Google offers with a new desktop client.
+    fn import_google(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if !self.editor.read(cx).editable() || self.editor.read(cx).busy() || self.choosing_file {
+            return;
+        }
+        self.choosing_file = true;
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Use this registration".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let selected = paths.await;
+            let result = match selected {
+                Ok(Ok(None)) => None,
+                Ok(Ok(Some(paths))) => Some(
+                    cx.background_executor()
+                        .spawn(async move { read_registration(paths.first()?) })
+                        .await
+                        .ok_or("This is not the file of a Google desktop application."),
+                ),
+                _ => Some(Err("The file chooser is unavailable.")),
+            };
+            _ = this.update_in(cx, |this, window, cx| {
+                this.choosing_file = false;
+                match result {
+                    None => {}
+                    Some(Ok((id, secret))) => {
+                        this.error = None;
+                        for (input, value) in [
+                            (&this.inputs.client, id),
+                            (&this.inputs.client_secret, secret),
+                        ] {
+                            input.update(cx, |input, cx| input.set_value(value, window, cx));
+                        }
+                    }
+                    Some(Err(error)) => this.error = Some(error),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn google(&self, disabled: bool, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let ready = !self.inputs.client.read(cx).value().trim().is_empty();
+        div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap_3()
+            .child(if ready {
+                Alert::success(
+                    "google-registration",
+                    "Ready. Add the account, then sign in with your browser.",
+                )
+            } else {
+                Alert::info(
+                    "google-registration",
+                    "Google lets only registered applications read mail. Create a desktop client in the Google Cloud console once, then choose the file it offers for download.",
+                )
+            })
+            .child(
+                Button::new("import-google")
+                    .outline()
+                    .label("Choose registration file…")
+                    .disabled(disabled)
+                    .on_click(cx.listener(|this, _, window, cx| this.import_google(window, cx))),
+            )
     }
 
     fn line(label: &'static str, input: &Entity<InputState>, disabled: bool) -> Field {
@@ -377,8 +457,22 @@ impl Onboarding {
             .content(
                 Form::vertical()
                     .columns(2)
-                    .when(oauth, |form| form.child(Self::line("Custom OAuth client ID", &self.inputs.client, disabled).required(true).col_span(2)
-                        .description("Developer override for a registered desktop application. This identifies the application, not your Google account.")))
+                    .when(oauth, |form| {
+                        form.child(
+                            Self::line("OAuth client ID", &self.inputs.client, disabled)
+                                .required(true)
+                                .col_span(2)
+                                .description("This identifies the application, not your account."),
+                        )
+                        .child(
+                            Field::new().label("OAuth client secret").col_span(2).child(
+                                Input::new(&self.inputs.client_secret)
+                                    .aria_label("OAuth client secret")
+                                    .mask_toggle()
+                                    .disabled(disabled),
+                            ),
+                        )
+                    })
                     .child(Self::line("Incoming login", &self.inputs.login, disabled))
                     .child(Self::line(
                         "Outgoing login",
@@ -462,11 +556,23 @@ impl Onboarding {
     }
 }
 
+/// Registration files are a few hundred bytes; anything large is something else.
+fn read_registration(path: &std::path::Path) -> Option<(String, String)> {
+    use std::io::Read as _;
+    let mut content = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(64 * 1024)
+        .read_to_end(&mut content)
+        .ok()?;
+    model::google_registration(&content)
+}
+
 impl Render for Onboarding {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let editor = self.editor.read(cx);
         let editable = editor.editable();
-        let busy = editor.busy() || self.choosing_ca;
+        let busy = editor.busy() || self.choosing_file;
         let dirty = editor.dirty();
         let disabled = !editable || busy;
         let provider = Self::selected(&self.provider, cx);
@@ -504,10 +610,9 @@ impl Render for Onboarding {
                     .child(Self::line("Token URL", &self.inputs.token, disabled).required(true).col_span(2))
                     .child(Self::line("Scopes", &self.inputs.scopes, disabled).required(true).col_span(2)))
                 .when(provider == "icloud", |form| form.child(Field::new().col_span(2).description("After saving, use an Apple app-specific password in the encrypted account controls."))))
-            .when(provider == "google", |view| view.child(Alert::info("google-registration",
-                "Google browser sign-in is not ready in this build: Mailstronaut needs its own registered OAuth application. You should not need to create a client ID. Developers can supply a custom registration in Advanced settings.")))
+            .when(provider == "google", |view| view.child(self.google(disabled, cx)))
             .child(self.advanced(disabled, cx))
-            .child(Button::new("add-account").primary().label(if busy { "Working…" } else if google_unconfigured { "Google sign-in unavailable" } else { "Add account" })
+            .child(Button::new("add-account").primary().label(if busy { "Working…" } else if google_unconfigured { "Choose the registration file first" } else { "Add account" })
                 .disabled(disabled || dirty || google_unconfigured).on_click(cx.listener(|this, _, window, cx| this.add(window, cx))))
     }
 }

@@ -21,6 +21,7 @@ pub struct Draft {
     pub smtp_port: String,
     pub smtp_security: &'static str,
     pub client_id: String,
+    pub client_secret: String,
     pub authorization_url: String,
     pub token_url: String,
     pub scopes: String,
@@ -88,7 +89,8 @@ impl Draft {
 
     fn oauth(&self, provider: &str, reference: &str) -> Value {
         let mut auth = json!({"kind": "oauth2", "provider": provider,
-            "clientId": self.client_id.trim(), "secretRef": reference});
+            "clientId": self.client_id.trim(), "clientSecret": nonempty(&self.client_secret),
+            "secretRef": reference});
         if provider == "custom" {
             auth["authorizationUrl"] = json!(self.authorization_url.trim());
             auth["tokenUrl"] = json!(self.token_url.trim());
@@ -97,6 +99,17 @@ impl Draft {
         }
         auth
     }
+}
+
+/// The identifier and secret in the file Google offers for download with a desktop client.
+pub fn google_registration(file: &[u8]) -> Option<(String, String)> {
+    let file: Value = serde_json::from_slice(file).ok()?;
+    let text = |name: &str| {
+        let value = file["installed"][name].as_str()?;
+        let usable = !value.is_empty() && value.len() <= 4096 && !value.contains(char::is_control);
+        usable.then(|| value.to_owned())
+    };
+    Some((text("client_id")?, text("client_secret")?))
 }
 
 fn nonempty(value: &str) -> Option<&str> {
@@ -162,6 +175,32 @@ mod tests {
         assert_eq!(cloud.user_name, "reader");
         assert_eq!(cloud.outgoing_user_name(), "reader@example.test");
         assert_eq!(cloud.incoming_endpoint().expect("IMAP").port, 993);
+    }
+
+    #[test]
+    fn only_a_desktop_registration_file_is_imported() {
+        let file = br#"{"installed":{"client_id":"id.apps.example.test","project_id":"p","client_secret":"SYNTHETIC","redirect_uris":["http://localhost"]}}"#;
+        assert_eq!(
+            google_registration(file),
+            Some(("id.apps.example.test".into(), "SYNTHETIC".into()))
+        );
+        let mut form = example();
+        form.provider = "google";
+        form.client_id = "id.apps.example.test".into();
+        form.client_secret = "SYNTHETIC".into();
+        let account = form.account().expect("Google declaration");
+        assert!(!format!("{account:?}").contains("SYNTHETIC"));
+        let Auth::Oauth2 { client_secret, .. } = account.auth else {
+            panic!("OAuth declaration");
+        };
+        assert_eq!(client_secret.expect("secret").as_str(), "SYNTHETIC");
+        for other in [
+            &br#"{"web":{"client_id":"id","client_secret":"s"}}"#[..],
+            br#"{"installed":{"client_id":"id"}}"#,
+            b"not json",
+        ] {
+            assert_eq!(google_registration(other), None);
+        }
     }
 
     #[test]

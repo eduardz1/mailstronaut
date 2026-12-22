@@ -1,6 +1,7 @@
 //! Native plain-text composer over the durable draft and outbox store.
 
 mod lists;
+mod recipients;
 
 use std::{sync::Arc, time::Duration};
 
@@ -29,6 +30,7 @@ use gpui::{
 use mailstronaut_config::{Account, Config};
 use mailstronaut_core::{
     attachments::read_files,
+    mailto::Mailto,
     reply,
     store::outbox::{Draft, DraftSummary, Summary},
     worker::{self, Handle},
@@ -96,12 +98,16 @@ pub struct Composer {
     subject: Entity<InputState>,
     body: Entity<TextareaState>,
     draft: Option<Draft>,
+    /// The last revision in the store: 0 for a new message nothing was typed in yet, which
+    /// leaves no draft behind.
     saved_revision: u64,
     generation: u64,
     autosave: CancellationToken,
     send_cancel: CancellationToken,
     activity: Activity,
     copies_open: bool,
+    /// People offered under To, Cc and Bcc.
+    suggestions: [recipients::List; 3],
     drafts: Vec<DraftSummary>,
     outgoing: Vec<Summary>,
     status: SharedString,
@@ -141,13 +147,15 @@ impl Composer {
             ToggleCopies,
             Some("Composer"),
         )]);
+        recipients::init(cx);
         let line = |placeholder: &'static str, window: &mut Window, cx: &mut Context<Self>| {
             cx.new(|cx| InputState::new(window, cx).placeholder(placeholder))
         };
-        let to = line("name@example.org, another@example.org", window, cx);
+        let to = line("Name or address", window, cx);
         let cc = line("Copy recipients", window, cx);
         let bcc = line("Blind copy recipients", window, cx);
         let subject = line("Subject", window, cx);
+        let suggestions = [&to, &cc, &bcc].map(|field| recipients::list(field, window, cx));
         let body = cx.new(|cx| TextareaState::new(window, cx));
         let identity = cx.new(|cx| {
             SelectState::new(
@@ -215,6 +223,7 @@ impl Composer {
             generation: 0,
             activity: Activity::Idle,
             copies_open: false,
+            suggestions,
             drafts: Vec::new(),
             outgoing: Vec::new(),
             status: "".into(),
@@ -309,6 +318,39 @@ impl Composer {
         self.switch(Target::New(identity), window, cx);
     }
 
+    /// Start a message from a `mailto:` link, from the account it was found in or the current one.
+    pub fn compose_link(
+        &mut self,
+        link: Mailto,
+        account: Option<&str>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy() {
+            self.error =
+                Some("Another message is still being sent. Open the link again after that.".into());
+            cx.notify();
+            return;
+        }
+        let account = account
+            .map(str::to_owned)
+            .or_else(|| self.selected_identity(cx).map(|identity| identity.account))
+            .or_else(|| {
+                self.identities
+                    .first()
+                    .map(|identity| identity.account.clone())
+            });
+        let draft = account
+            .and_then(|id| self.account(&id))
+            .and_then(|account| link.draft(&account));
+        if let Some(draft) = draft {
+            self.open_prepared(draft, window, cx);
+        } else {
+            self.error = Some("Add an account with a valid address first.".into());
+            cx.notify();
+        }
+    }
+
     pub fn open_prepared(&mut self, draft: Draft, window: &Window, cx: &mut Context<Self>) {
         self.switch(Target::Prepared(Box::new(draft)), window, cx);
     }
@@ -334,8 +376,12 @@ impl Composer {
     fn unsaved(&self) -> Option<Draft> {
         self.draft
             .as_ref()
-            .filter(|draft| draft.revision > self.saved_revision)
+            .filter(|draft| draft.revision > self.saved_revision && !self.untouched(draft))
             .cloned()
+    }
+
+    const fn untouched(&self, draft: &Draft) -> bool {
+        self.saved_revision == 0 && draft.revision == 1
     }
 
     /// Save pending edits now, without waiting for the autosave delay.
@@ -468,6 +514,7 @@ impl Composer {
         self.activity = Activity::Loading;
         self.error = None;
         let unsaved = self.unsaved();
+        let stored = !matches!(target, Target::New(_));
         let job = self.runtime.spawn(async move {
             if let Some(draft) = unsaved {
                 save_snapshot(&store, draft).await?;
@@ -476,7 +523,6 @@ impl Composer {
                 Target::New(identity) => {
                     let mut draft = Draft::new(identity.account, identity.from);
                     draft.content.body = reply::with_signature("", identity.signature.as_deref());
-                    save_snapshot(&store, draft.clone()).await?;
                     Ok(draft)
                 }
                 Target::Prepared(draft) => {
@@ -487,13 +533,14 @@ impl Composer {
                 Target::Recover { account, id } => store.recover_draft(account, id).await,
             }
         });
-        Self::watch_load(job, generation, window, cx);
+        Self::watch_load(job, generation, stored, window, cx);
         cx.notify();
     }
 
     fn watch_load(
         job: tokio::task::JoinHandle<Result<Draft, worker::Error>>,
         generation: u64,
+        stored: bool,
         window: &Window,
         cx: &Context<Self>,
     ) {
@@ -505,7 +552,7 @@ impl Composer {
                 }
                 this.activity = Activity::Idle;
                 match joined(result, "Opening the draft was interrupted.") {
-                    Ok(draft) => this.load(draft, window, cx),
+                    Ok(draft) => this.load(draft, stored, window, cx),
                     Err(error) => this.error = Some(error.into()),
                 }
                 this.refresh_lists(window, cx);
@@ -515,9 +562,9 @@ impl Composer {
         .detach();
     }
 
-    fn load(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
+    fn load(&mut self, draft: Draft, stored: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.copies_open = !draft.content.cc.is_empty() || !draft.content.bcc.is_empty();
-        self.saved_revision = draft.revision;
+        self.saved_revision = if stored { draft.revision } else { 0 };
         let content = &draft.content;
         for (field, value) in [
             (&self.to, &content.to),
@@ -532,13 +579,43 @@ impl Composer {
         });
         let start_in_body = !content.to.is_empty();
         self.draft = Some(draft);
-        self.status = "Saved locally.".into();
+        self.status = if stored { "Saved locally." } else { "" }.into();
         self.sync_identity(window, cx);
+        self.refresh_people(cx);
         if start_in_body {
             self.body.update(cx, |body, cx| body.focus(window, cx));
         } else {
             self.to.update(cx, |to, cx| to.focus(window, cx));
         }
+    }
+
+    /// Read whom to suggest while a message is open, so that new mail counts next time.
+    fn refresh_people(&self, cx: &Context<Self>) {
+        let (Some(store), Some(config)) = (self.store.clone(), self.config.clone()) else {
+            return;
+        };
+        let accounts = config.accounts.iter().map(|item| item.id.clone()).collect();
+        let declaration = self.declaration.clone();
+        let job = self.runtime.spawn(async move {
+            store
+                .people(accounts, chrono::Utc::now().timestamp())
+                .await
+                .map(Arc::<[_]>::from)
+        });
+        cx.spawn(async move |this, cx| {
+            // Without suggestions every address can still be typed.
+            let Ok(Ok(people)) = job.await else { return };
+            _ = this.update(cx, |this, cx| {
+                if declaration.is_cancelled() {
+                    return;
+                }
+                for list in &this.suggestions {
+                    let people = people.clone();
+                    list.update(cx, |list, _| list.delegate_mut().set_people(people));
+                }
+            });
+        })
+        .detach();
     }
 
     fn sync_identity(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -568,6 +645,10 @@ impl Composer {
             }
             return;
         }
+        if self.untouched(&draft) {
+            self.switch(Target::New(choice), window, cx);
+            return;
+        }
         let Some(store) = self.store.clone() else {
             return;
         };
@@ -585,13 +666,17 @@ impl Composer {
         self.generation = self.generation.wrapping_add(1);
         let generation = self.generation;
         self.activity = Activity::Loading;
+        let stored = self.saved_revision > 0;
         let job = self.runtime.spawn(async move {
+            if !stored {
+                save_snapshot(&store, draft.clone()).await?;
+            }
             store.ensure_account(choice.account.clone()).await?;
             let copy = store.copy_draft(moved, choice.account, choice.from).await?;
             store.discard_draft(draft.account, draft.id).await?;
             Ok(copy)
         });
-        Self::watch_load(job, generation, window, cx);
+        Self::watch_load(job, generation, true, window, cx);
         cx.notify();
     }
 
@@ -794,10 +879,14 @@ impl Composer {
         let (Some(store), Some(draft)) = (self.store.clone(), self.draft.clone()) else {
             return;
         };
-        let (account, id) = (draft.account, draft.id);
+        let stored = self.saved_revision > 0;
+        self.autosave.cancel();
         let job = self.runtime.spawn(async move {
-            store.ensure_account(account.clone()).await?;
-            store.discard_draft(account, id).await
+            store.ensure_account(draft.account.clone()).await?;
+            if !stored {
+                store.save_draft(draft.clone()).await?;
+            }
+            store.discard_draft(draft.account, draft.id).await
         });
         self.saved_revision = u64::MAX;
         self.close_editor(window, cx);
@@ -824,7 +913,8 @@ impl Composer {
         self.autosave.cancel();
         // A portal can stay open indefinitely. Save the pending edit while the
         // chooser is open and order the attachment transaction after that write.
-        let pending = self.unsaved().map(|draft| {
+        let unsaved = (draft.revision > self.saved_revision).then(|| draft.clone());
+        let pending = unsaved.map(|draft| {
             let store = store.clone();
             self.runtime
                 .spawn(async move { save_snapshot(&store, draft).await })
@@ -1027,7 +1117,7 @@ impl Composer {
                             .ghost()
                             .icon(IconName::Paperclip)
                             .accessibility_label("Attach files")
-                            .tooltip("Attach files · up to 16 files, 5 MiB in total")
+                            .tooltip("Attach files · up to 16 files, 20 MiB in total")
                             .disabled(busy)
                             .on_click(cx.listener(|this, _, window, cx| this.attach(window, cx))),
                     )
@@ -1067,26 +1157,33 @@ impl Composer {
                         .disabled(busy),
                 ),
             )
+            .child(Field::new().label("To").child(recipients::field(
+                &self.to,
+                &self.suggestions[0],
+                "To recipients",
+                busy,
+            )))
             .child(
-                Field::new().label("To").child(
-                    Input::new(&self.to)
-                        .aria_label("To recipients")
-                        .disabled(busy),
-                ),
+                Field::new()
+                    .label("Cc")
+                    .visible(self.copies_open)
+                    .child(recipients::field(
+                        &self.cc,
+                        &self.suggestions[1],
+                        "Cc recipients",
+                        busy,
+                    )),
             )
             .child(
-                Field::new().label("Cc").visible(self.copies_open).child(
-                    Input::new(&self.cc)
-                        .aria_label("Cc recipients")
-                        .disabled(busy),
-                ),
-            )
-            .child(
-                Field::new().label("Bcc").visible(self.copies_open).child(
-                    Input::new(&self.bcc)
-                        .aria_label("Bcc recipients")
-                        .disabled(busy),
-                ),
+                Field::new()
+                    .label("Bcc")
+                    .visible(self.copies_open)
+                    .child(recipients::field(
+                        &self.bcc,
+                        &self.suggestions[2],
+                        "Bcc recipients",
+                        busy,
+                    )),
             )
             .child(
                 Field::new().label("Subject").child(

@@ -84,7 +84,7 @@ sleep 1
 capture unreachable
 
 serve MAILSTRONAUT_SMTP_REJECT_DATA=1
-click 250 442
+click 259 378
 await_attempt
 await_state 'a temporary rejection still needs no warning' failed:0
 cp "$artifacts/received.eml" "$artifacts/rejected.eml"
@@ -92,7 +92,7 @@ sleep 1
 capture rejected
 
 serve MAILSTRONAUT_SMTP_DROP_ACK=1
-click 250 422
+click 259 358
 await_attempt
 await_state 'a lost acknowledgment becomes delivery unknown' delivery_unknown:1
 cp "$artifacts/received.eml" "$artifacts/unknown.eml"
@@ -112,7 +112,7 @@ printf '%s\n' 'OK: neither waiting nor a restart resent it'
 capture restarted
 
 # The decision is explicit: dismissing the warning sends nothing.
-click 277 417
+click 277 353
 sleep 1
 capture decision
 wtype -s 300 -k Escape -s 700
@@ -122,7 +122,7 @@ printf '%s\n' 'OK: dismissing the warning sent nothing'
 
 # An unreachable retry cannot erase that the earlier attempt may have delivered.
 stop_server
-click 277 417
+click 277 353
 sleep 1
 click 797 203
 sleep 2
@@ -132,7 +132,7 @@ capture unreachable-retry
 serve
 # The refused retry's banner sits above the outbox, and the longer warning in the row pushes
 # Send again down to 505. The banner is only cleared once the resend starts.
-click 277 505
+click 277 441
 sleep 1
 capture final-decision
 click 797 203

@@ -1,4 +1,4 @@
-//! Web-only link values validated with the renderer's existing URL library.
+//! Web and mail link values validated with the renderer's existing URL library.
 
 use core::fmt;
 
@@ -7,7 +7,7 @@ pub const MAX_LINKS: usize = 128;
 /// Maximum encoded length of an external web address.
 pub const MAX_LINK_BYTES: usize = 4096;
 
-/// A canonical HTTP(S) target from a sanitized email; not navigation authority.
+/// A canonical HTTP(S) or `mailto:` target from a sanitized email; not navigation authority.
 ///
 /// Constructed only by the renderer. A host must still require an explicit user
 /// action on the current document before giving this value to a browser portal.
@@ -28,6 +28,9 @@ impl Link {
         // Use the public URL type already supplied by Blitz, not a URL parser
         // or scheme/authority splitter implemented in the application.
         let url = document.url().join(raw).ok()?;
+        if url.scheme() == "mailto" && url.as_str().len() <= MAX_LINK_BYTES {
+            return Some(Self(url.into()));
+        }
         if !matches!(url.scheme(), "http" | "https")
             || url.host_str().is_none()
             || !url.username().is_empty()
@@ -37,6 +40,12 @@ impl Link {
             return None;
         }
         Some(Self(url.into()))
+    }
+
+    /// Whether this starts a message, for the application itself rather than a browser.
+    #[must_use]
+    pub fn is_mail(&self) -> bool {
+        self.0.starts_with("mailto:")
     }
 
     /// Canonical address, including the ASCII host, for native display/portal use.

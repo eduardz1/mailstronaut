@@ -50,9 +50,9 @@ trap session_cleanup EXIT
 # Composer positions measured from captures: the From selector, and the option for the second
 # account in its list.
 from_x=909
-from_y=182
+from_y=167
 option_x=780
-option_y=255
+option_y=239
 query() { python3 -c 'import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute(sys.argv[2]).fetchone()[0])' "$database" "$1" 2>/dev/null; }
 await() {
   local what=$1 expected=$2 sql=$3

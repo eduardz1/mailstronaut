@@ -7,7 +7,7 @@ use std::path::Path;
 use mailstronaut_core::store::{
     CacheCleared, Error, Store,
     backfill::Pass,
-    mailbox::{Flags, Folder, GmailId, Membership, UidSnapshot},
+    mailbox::{Flags, Folder, FolderRole, GmailId, Membership, UidSnapshot},
     reminders::Schedule,
 };
 
@@ -783,4 +783,23 @@ fn a_write_behind_another_handles_lock_is_refused_and_leaves_nothing_behind() {
         .cache_message("a", membership(&inbox, 1, false), 100, None, &bytes)
         .expect("written once the lock is released");
     assert!(first.message("a", cached).is_ok());
+}
+
+#[test]
+fn gmails_own_folders_are_shown_without_their_container() {
+    let label = |name: &str, role| {
+        Folder {
+            id: 1,
+            account: "a".into(),
+            name: name.into(),
+            uid_validity: None,
+            inbox: false,
+            role,
+        }
+        .label()
+    };
+    let archive = Some(FolderRole::Archive);
+    assert_eq!(label("[Gmail]/All Mail", archive), "All Mail");
+    assert_eq!(label("[Google Mail]/Important", None), "Important");
+    assert_eq!(label("Archives", archive), "Archive");
 }

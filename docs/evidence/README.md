@@ -8,6 +8,9 @@ its stated revision. Its screenshots, window interaction, renderer/privacy/theme
 accessibility and GUI package claims are **not** acceptance of the new stack.
 Those checklist rows were reset or replaced rather than carried forward.
 
+Sending, receiving and changing mail on the real accounts, recipient suggestions and `mailto:` links
+are in [P05-live-accounts.md](P05-live-accounts.md).
+
 Current explicit web-link and native picker/portal evidence is in
 [P01-web-links.md](P01-web-links.md); it records its own acceptance limits.
 

@@ -112,7 +112,14 @@ pub fn prepare(
     };
     content.subject = subject(message.headers.subject.as_deref().unwrap_or_default(), kind)?;
     if kind != Kind::ForwardText {
-        recipients(message, kind, sent_by_self, from, &is_self, &mut content)?;
+        recipients(
+            message,
+            kind,
+            (sent_by_self, sent_by_receiving),
+            from,
+            &is_self,
+            &mut content,
+        )?;
         ancestry(message, &mut content);
     }
     content.body = with_signature(&quoted(message, kind)?, account.signature.as_deref());
@@ -165,7 +172,7 @@ fn subject(subject: &str, kind: Kind) -> Result<String, Error> {
 fn recipients(
     message: &Projection,
     kind: Kind,
-    sent_by_self: bool,
+    (sent_by_self, sent_by_receiving): (bool, bool),
     from: Recipients,
     is_self: &impl Fn(&Address) -> bool,
     content: &mut Content,
@@ -175,7 +182,7 @@ fn recipients(
     } else if sent_by_self {
         parse(&message.headers.to)?
     } else {
-        from
+        from.clone()
     };
     let mut seen = BTreeSet::new();
     let mut to = Vec::new();
@@ -184,6 +191,15 @@ fn recipients(
     if kind == Kind::ReplyAll {
         add(parse(&message.headers.to)?, &mut to, &mut seen, is_self);
         add(parse(&message.headers.cc)?, &mut cc, &mut seen, is_self);
+    }
+    if to.is_empty() && cc.is_empty() {
+        // Everyone is the reader: mail between their own accounts, or a note to themselves.
+        let targets = if sent_by_receiving {
+            parse(&message.headers.to)?
+        } else {
+            from
+        };
+        add(targets, &mut to, &mut seen, &|_: &Address| false);
     }
     if to.is_empty() && cc.is_empty() {
         return Err(Error::Addresses);
@@ -342,7 +358,10 @@ fn quoted(message: &Projection, kind: Kind) -> Result<String, Error> {
             .headers
             .date
             .and_then(|timestamp| chrono::DateTime::from_timestamp(timestamp, 0))
-            .map(|date| date.to_rfc2822());
+            .map(|date| {
+                date.with_timezone(&chrono::Local)
+                    .format("%a, %-d %b %Y at %H:%M")
+            });
         push(
             &mut body,
             &date.map_or_else(

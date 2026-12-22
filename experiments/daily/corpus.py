@@ -99,7 +99,7 @@ h1{font-size:26px;color:#1f2933;margin:0 0 12px} p{font-size:16px;line-height:26
 <p>Observatories are putting one-metre mirrors back to work. This week: what changed, who is using them, and why it matters for your research.</p>
 <p><a class="btn" href="https://example.test/read">Read the full story</a></p></td></tr>
 %s
-<tr><td style="padding:24px 32px;background:#1f2933;color:#cbd2d9;font-size:13px;line-height:20px">You receive this because you subscribed.<br><a href="https://example.test/unsubscribe" style="color:#9fb3c8">Unsubscribe</a></td></tr>
+<tr><td style="padding:24px 32px;background:#1f2933;color:#cbd2d9;font-size:13px;line-height:20px">You receive this because you subscribed.<br><a href="mailto:editor@example.test?subject=About%%20this%%20issue" style="color:#9fb3c8">Write to the editor</a> · <a href="https://example.test/unsubscribe" style="color:#9fb3c8">Unsubscribe</a></td></tr>
 </table></td></tr></table></body></html>"""
 STORY = """<tr><td style="padding:8px 32px 24px"><table width="100%%"><tr><td width="130" valign="top"><img src="cid:logo" width="110" height="80" alt=""></td>
 <td valign="top"><p style="margin:0"><b>Story %d.</b> Spectra from a borrowed instrument show how much a patient schedule can do.</p>

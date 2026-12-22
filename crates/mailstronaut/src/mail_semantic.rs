@@ -128,6 +128,9 @@ impl Meaning {
         scope: Scope,
         filter: SearchFilter,
     ) -> Option<Hits> {
+        if !means_something(&query) {
+            return None;
+        }
         // Dropping an outdated query also retires it while it waits for the index.
         let pending = self.0.cancel.child_token();
         let _retire = pending.clone().drop_guard();
@@ -330,6 +333,17 @@ async fn batch(shared: &Arc<Shared>, directory: &Arc<Path>, store: &Handle) -> R
     Ok(!idle)
 }
 
+/// Codes, numbers and fragments of words are only worth finding literally: the model would put
+/// them next to arbitrary mail.
+fn means_something(query: &str) -> bool {
+    query
+        .split(|c: char| c.is_whitespace() || (c.is_ascii_punctuation() && c != '_'))
+        .any(|word| {
+            word.chars().all(char::is_alphabetic)
+                && (word.chars().count() >= 3 || word.chars().any(|c| c >= '\u{2e80}'))
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -373,6 +387,16 @@ mod tests {
         .await
         .expect("bounded model operation")
     }
+    #[test]
+    fn codes_are_not_given_a_meaning() {
+        for code in ["7f3k", "2026-12", "INV_0042", "a b", "", "#1234"] {
+            assert!(!means_something(code), "{code}");
+        }
+        for words in ["train tickets", "l'école", "invoice 0042", "发票"] {
+            assert!(means_something(words), "{words}");
+        }
+    }
+
     #[tokio::test]
     async fn an_unreadable_model_finds_nothing_and_leaves_its_work_queued() {
         let root = tempfile::tempdir().expect("private profile");

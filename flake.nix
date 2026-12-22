@@ -83,7 +83,7 @@
           };
           # fetchCargoVendor hashes its staging output. Keep its source limited
           # to Cargo.lock so application edits do not change dependency inputs.
-          cargoHash = "sha256-StCIHq2Cl0NA6BDPR4DrCbBNPnWBxpcIrsjTQ8nhJmg=";
+          cargoHash = "sha256-pEgsZ/Y6S5uQVq2lCWwTPcQC0jucnos63MmuDIr8F+c=";
           cargoDeps =
             (pkgs.rustPlatform.fetchCargoVendor {
               inherit pname version;
@@ -192,7 +192,12 @@
                 pkgs.makeDesktopItem {
                   name = builtins.readFile ./assets/app-id;
                   desktopName = "Mailstronaut";
-                  exec = "mailstronaut";
+                  exec = "mailstronaut %u";
+                  categories = [
+                    "Network"
+                    "Email"
+                  ];
+                  mimeTypes = [ "x-scheme-handler/mailto" ];
                 }
               }/share/applications/*.desktop -t "$out/share/applications"
             '';

@@ -207,6 +207,8 @@ fn typos_are_forgiven_according_to_word_length() {
     }
     // A correct word does not bring back its lookalikes.
     assert_eq!(search(&index, "person4"), [4]);
+    // Another number is not a typo of this one.
+    assert_eq!(search(&index, "peson4"), Vec::<i64>::new());
     // Nothing is close to this, and a short word gets no such tolerance.
     assert_eq!(search(&index, "zzzzzzzz"), Vec::<i64>::new());
     assert_eq!(search(&index, "ca"), Vec::<i64>::new());

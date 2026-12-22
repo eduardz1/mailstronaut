@@ -85,6 +85,30 @@ fn replying_to_own_sent_mail_targets_original_recipients_and_keeps_the_sender_al
     assert_eq!(draft.content.bcc, "");
 }
 #[test]
+fn mail_between_the_readers_own_accounts_can_be_answered() {
+    let mut other = account();
+    other.id = "other-account".into();
+    other.address = "other@example.test".into();
+    other.aliases.clear();
+    let answered = |headers: &str, kind| {
+        reply::prepare(
+            &account(),
+            std::slice::from_ref(&other),
+            &source(headers),
+            kind,
+        )
+        .expect("reply")
+        .content
+        .to
+    };
+    let between =
+        "From: other@example.test\r\nTo: me@example.test, other@example.test\r\nSubject: Files";
+    assert_eq!(answered(between, Kind::Reply), "other@example.test");
+    assert_eq!(answered(between, Kind::ReplyAll), "other@example.test");
+    let note = "From: me@example.test\r\nTo: me@example.test\r\nSubject: Note";
+    assert_eq!(answered(note, Kind::Reply), "me@example.test");
+}
+#[test]
 fn text_forward_is_a_new_thread_and_does_not_leak_bcc_or_promise_attachments() {
     let source = source(
         "From: Author <author@example.test>\r\nTo: me@example.test\r\nCc: colleague@example.test\r\nBcc: hidden@example.test\r\nSubject: Fwd: Topic\r\nMessage-ID: <child@example.test>\r\nReferences: <root@example.test>",

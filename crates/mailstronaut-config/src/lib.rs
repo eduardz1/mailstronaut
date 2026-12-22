@@ -303,6 +303,26 @@ pub enum Security {
     /// Required STARTTLS.
     Starttls,
 }
+/// The part of a desktop registration that Google calls a client secret. It is part of the
+/// application, not of an account, and grants no access to mail. Debug omits it all the same.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(transparent)]
+pub struct ClientSecret(String);
+
+impl ClientSecret {
+    /// The value for the token endpoint.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl core::fmt::Debug for ClientSecret {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("ClientSecret([REDACTED])")
+    }
+}
+
 /// Authentication metadata. Secret values are held in a credential service.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(
@@ -325,6 +345,8 @@ pub enum Auth {
         provider: OAuthProvider,
         /// Public client identifier.
         client_id: String,
+        /// What Google issues along with a desktop client's identifier.
+        client_secret: Option<ClientSecret>,
         /// Credential identifier.
         secret_ref: String,
         /// Custom authorization endpoint.
@@ -350,6 +372,8 @@ struct RawAuth {
     provider: Option<OAuthProvider>,
     /// Corresponding authentication field.
     client_id: Option<String>,
+    /// Corresponding authentication field.
+    client_secret: Option<ClientSecret>,
     /// Corresponding authentication field.
     authorization_url: Option<String>,
     /// Corresponding authentication field.
@@ -379,6 +403,7 @@ impl TryFrom<RawAuth> for Auth {
             AuthKind::Password => {
                 if raw.provider.is_some()
                     || raw.client_id.is_some()
+                    || raw.client_secret.is_some()
                     || raw.authorization_url.is_some()
                     || raw.token_url.is_some()
                     || raw.scopes.is_some()
@@ -393,6 +418,7 @@ impl TryFrom<RawAuth> for Auth {
             AuthKind::Oauth2 => Ok(Self::Oauth2 {
                 provider: raw.provider.ok_or("OAuth provider required")?,
                 client_id: raw.client_id.ok_or("OAuth client ID required")?,
+                client_secret: raw.client_secret,
                 secret_ref: raw.secret_ref,
                 authorization_url: raw.authorization_url,
                 token_url: raw.token_url,
@@ -588,12 +614,7 @@ fn validate_accounts(
                     account.auth,
                     Auth::Oauth2 {
                         provider: OAuthProvider::Google,
-                        client_id: _,
-                        secret_ref: _,
-                        authorization_url: _,
-                        token_url: _,
-                        scopes: _,
-                        sasl: _
+                        ..
                     }
                 ),
             "accounts.auth",
@@ -641,6 +662,7 @@ fn validate_auth(account: &Account, check: &mut impl FnMut(bool, &'static str, &
             Auth::Oauth2 {
                 provider,
                 client_id,
+                client_secret,
                 secret_ref,
                 authorization_url,
                 token_url,
@@ -651,6 +673,13 @@ fn validate_auth(account: &Account, check: &mut impl FnMut(bool, &'static str, &
                     valid_text(client_id),
                     "accounts.auth.clientId",
                     "invalid client ID",
+                );
+                check(
+                    client_secret
+                        .as_ref()
+                        .is_none_or(|secret| valid_text(secret.as_str())),
+                    "accounts.auth.clientSecret",
+                    "invalid client secret",
                 );
                 check(
                     valid_id(secret_ref),
@@ -902,6 +931,7 @@ mod tests {
         assert!(snix_serde::from_str::<Auth>(custom).is_ok());
         for source in [
             r#"{ kind = "password"; secretRef = "test"; clientId = "hybrid"; }"#,
+            r#"{ kind = "password"; secretRef = "test"; clientSecret = "hybrid"; }"#,
             r#"{ kind = "oauth2"; secretRef = "test"; provider = "google"; }"#,
             r#"{ kind = "password"; secretRef = "test"; unknown = true; }"#,
         ] {

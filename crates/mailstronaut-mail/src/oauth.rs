@@ -47,7 +47,9 @@ impl fmt::Display for Error {
         f.write_str(match self {
             Self::Configuration => "invalid or unsupported OAuth configuration",
             Self::Trust => "OAuth TLS certificate configuration failed",
-            Self::Reauthenticate => "OAuth authorization required; connect again in Accounts",
+            Self::Reauthenticate => {
+                "This account needs you to sign in: open Settings and choose the account"
+            }
             Self::Denied => "OAuth consent was declined",
             Self::Callback => "OAuth callback was rejected",
             Self::TimedOut => "OAuth authorization timed out",
@@ -149,6 +151,7 @@ impl Provider {
         let Auth::Oauth2 {
             provider,
             client_id,
+            client_secret,
             authorization_url,
             token_url,
             scopes,
@@ -223,10 +226,14 @@ impl Provider {
         if matches!(provider, OAuthProvider::Custom) && sasl.is_none() {
             return Err(Error::Configuration);
         }
-        let client = BasicClient::new(ClientId::new(client_id.clone()))
+        let mut client = BasicClient::new(ClientId::new(client_id.clone()))
             .set_auth_uri(AuthUrl::new(authorization.into()).map_err(|_| Error::Configuration)?)
             .set_token_uri(TokenUrl::new(token.into()).map_err(|_| Error::Configuration)?)
             .set_auth_type(AuthType::RequestBody);
+        // Google refuses a desktop client's code without it, even with PKCE.
+        if let Some(secret) = client_secret {
+            client = client.set_client_secret(oauth2::ClientSecret::new(secret.as_str().into()));
+        }
         Ok(Metadata {
             client,
             scopes: required,

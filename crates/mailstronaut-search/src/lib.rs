@@ -555,8 +555,12 @@ impl Index {
 }
 
 /// Short words have too many neighbors: at one or two letters, a single edit matches
-/// almost anything. Tantivy's fuzzy automaton supports at most two.
+/// almost anything. A number or code with one character changed is another number or code.
+/// Tantivy's fuzzy automaton supports at most two.
 fn allowed_typos(word: &str) -> u8 {
+    if word.chars().any(char::is_numeric) {
+        return 0;
+    }
     match word.chars().count() {
         0..=2 => 0,
         3..=5 => 1,

@@ -2,9 +2,10 @@
 
 use gpui::base::StyledExt as _;
 use gpui::component::{
-    ActiveTheme as _, Disableable as _, Selectable as _, WindowExt as _,
+    ActiveTheme as _, Disableable as _, WindowExt as _,
     button::{Button, ButtonVariant, ButtonVariants as _},
     label::Label,
+    list::ListItem,
 };
 use gpui::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
@@ -98,12 +99,27 @@ impl Composer {
             .as_ref()
             .is_some_and(|current| current.id == draft.id);
         let (account, id) = (draft.account.clone(), draft.id.clone());
-        Button::new(("open-draft", index))
-            .ghost()
-            .w_full()
-            .justify_start()
-            .label(subject(&draft.subject))
-            .tooltip(SharedString::from(draft.account.clone()))
+        let details = if draft.to.is_empty() {
+            draft.account.clone()
+        } else {
+            format!("To {} · {}", draft.to, draft.account)
+        };
+        ListItem::new(("open-draft", index))
+            .accessibility_label(subject(&draft.subject))
+            .rounded(cx.theme().radius)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .child(Label::new(subject(&draft.subject)).truncate())
+                    .child(
+                        Label::new(details)
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .truncate(),
+                    ),
+            )
             .selected(open)
             .disabled(self.busy())
             .on_click(cx.listener(move |this, _, window, cx| {

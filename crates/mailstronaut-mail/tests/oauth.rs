@@ -206,6 +206,7 @@ async fn pkce_callback_exchange_and_refresh_use_standard_grants_without_exposing
     let (port, mut requests, server) = fixture(vec![
         Reply::grant("SYNTHETIC-ACCESS-ONE", "SYNTHETIC-REFRESH-ONE"),
         Reply::grant("SYNTHETIC-ACCESS-TWO", "SYNTHETIC-REFRESH-TWO"),
+        Reply::grant("SYNTHETIC-ACCESS-TWO", "SYNTHETIC-REFRESH-TWO"),
     ])
     .await;
     let provider = Provider::prepare(&auth(port), &roots())
@@ -265,6 +266,21 @@ async fn pkce_callback_exchange_and_refresh_use_standard_grants_without_exposing
     let request = requests.recv().await.expect("refresh request");
     assert_eq!(request["grant_type"], "refresh_token");
     assert_eq!(request["refresh_token"], "SYNTHETIC-REFRESH-ONE");
+    // A provider that issued a client secret, as Google does, is sent it.
+    let mut registered = serde_json::to_value(auth(port)).expect("metadata");
+    registered["clientSecret"] = "SYNTHETIC-CLIENT-SECRET".into();
+    let registered: Auth = serde_json::from_value(registered).expect("registration");
+    Provider::prepare(&registered, &roots())
+        .await
+        .expect("prepare")
+        .refresh(
+            rotated.refresh().expect("refresh"),
+            &CancellationToken::new(),
+        )
+        .await
+        .expect("refresh grant");
+    let request = requests.recv().await.expect("registered request");
+    assert_eq!(request["client_secret"], "SYNTHETIC-CLIENT-SECRET");
     server.await.expect("fixture");
 }
 

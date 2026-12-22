@@ -34,6 +34,42 @@ impl Unresponsive {
     }
 }
 
+/// Another application's mail link reaches the running window, and nothing else does.
+async fn mail_links(primary: &Primary, client: &Connection) {
+    let (links, events) = (primary.links(), primary.activations());
+    let open = async |uri: &str| {
+        client
+            .call_method(
+                Some(NAME),
+                PATH,
+                Some(INTERFACE),
+                "Open",
+                &(vec![uri], HashMap::<String, OwnedVariant>::new()),
+            )
+            .await
+    };
+    assert!(open("https://example.test/").await.is_err());
+    assert!(links.is_empty() && events.is_empty());
+    open("mailto:reader@example.test").await.expect("mail link");
+    assert_eq!(
+        links.recv().await.ok(),
+        Mailto::parse("mailto:reader@example.test")
+    );
+    events.recv().await.expect("the window follows a link");
+    assert!(
+        launch_profile_mode(
+            b"synthetic-profile".to_vec(),
+            Duration::from_secs(2),
+            false,
+            Some("mailto:second@example.test".into()),
+        )
+        .await
+        .expect("forwarded link")
+        .is_none()
+    );
+    assert!(links.recv().await.is_ok() && events.recv().await.is_ok());
+}
+
 #[tokio::test]
 #[ignore = "requires the private session bus from experiments/p08-reminders/instance.sh"]
 async fn private_ownership_activation_conflicts_shutdown_and_timeout() {
@@ -64,19 +100,29 @@ async fn private_ownership_activation_conflicts_shutdown_and_timeout() {
     assert!(events.is_empty());
 
     assert!(
-        launch_profile_mode(b"synthetic-profile".to_vec(), Duration::from_secs(2), true)
-            .await
-            .expect("background launch")
-            .is_none()
+        launch_profile_mode(
+            b"synthetic-profile".to_vec(),
+            Duration::from_secs(2),
+            true,
+            None
+        )
+        .await
+        .expect("background launch")
+        .is_none()
     );
     assert!(
         events.is_empty(),
         "a background relaunch must not open a window"
     );
     assert!(
-        launch_profile_mode(b"other-profile".to_vec(), Duration::from_secs(2), true)
-            .await
-            .is_err(),
+        launch_profile_mode(
+            b"other-profile".to_vec(),
+            Duration::from_secs(2),
+            true,
+            None
+        )
+        .await
+        .is_err(),
         "background relaunch still checks profile identity"
     );
 
@@ -101,6 +147,8 @@ async fn private_ownership_activation_conflicts_shutdown_and_timeout() {
         "malformed profile data must be refused"
     );
     assert!(events.is_empty());
+
+    mail_links(&primary, &client).await;
 
     events.close();
     assert!(activate(&client, HashMap::new()).await.is_err());

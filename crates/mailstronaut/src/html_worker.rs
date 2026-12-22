@@ -74,7 +74,23 @@ pub enum Action {
     },
 }
 
+/// Where the pointer rests in the document of one opened message.
+pub type Pointer = Option<(u64, (f64, f64))>;
+
+/// The owner's ends of the worker's channels.
+pub struct Worker {
+    pub requests: watch::Sender<Option<Request>>,
+    /// Kept apart from requests, so that moving the pointer never replaces one.
+    pub pointer: watch::Sender<Pointer>,
+    pub replies: mpsc::Receiver<Reply>,
+}
+
 pub enum Reply {
+    /// Whether the pointer is over something that a click would open.
+    OverLink {
+        epoch: u64,
+        over: bool,
+    },
     Link {
         serial: u64,
         epoch: u64,
@@ -90,32 +106,69 @@ pub enum Reply {
     Retired,
 }
 
-pub fn start(
-    runtime: &tokio::runtime::Handle,
-) -> std::io::Result<(watch::Sender<Option<Request>>, mpsc::Receiver<Reply>)> {
+pub fn start(runtime: &tokio::runtime::Handle) -> std::io::Result<Worker> {
     let (sender, requests) = watch::channel(None);
+    let (pointer, position) = watch::channel(None);
     let (replies, receiver) = mpsc::channel(1);
     let runtime = runtime.clone();
     std::thread::Builder::new()
         .name("mailstronaut-html".into())
         .stack_size(mailstronaut_render::LAYOUT_STACK)
-        .spawn(move || run(&runtime, requests, &replies))?;
-    Ok((sender, receiver))
+        .spawn(move || run(&runtime, requests, position, &replies))?;
+    Ok(Worker {
+        requests: sender,
+        pointer,
+        replies: receiver,
+    })
 }
 
 struct Active {
+    epoch: u64,
     content: Arc<Content>,
     prepared: Result<Document, mailstronaut_render::Error>,
+}
+
+impl Active {
+    /// Only what is on screen can be pointed at, in the layout it was painted with.
+    fn over_link(&mut self, view: View, (epoch, (x, y)): (u64, (f64, f64))) -> Option<Reply> {
+        let document = self.prepared.as_mut().ok()?;
+        (epoch == self.epoch).then(|| Reply::OverLink {
+            epoch,
+            over: document.link_at(view, x, y).is_some(),
+        })
+    }
+}
+
+/// Wait for work; true means a request, false that only the pointer moved.
+async fn next(
+    requests: &mut watch::Receiver<Option<Request>>,
+    pointer: &mut watch::Receiver<Pointer>,
+) -> Option<bool> {
+    tokio::select! {
+        biased;
+        changed = requests.changed() => changed.ok().map(|()| true),
+        Ok(()) = pointer.changed() => Some(false),
+    }
 }
 
 fn run(
     runtime: &tokio::runtime::Handle,
     mut requests: watch::Receiver<Option<Request>>,
+    mut pointer: watch::Receiver<Pointer>,
     replies: &mpsc::Sender<Reply>,
 ) {
     let mut active: Option<Active> = None;
     let mut painted: Option<View> = None;
-    while runtime.block_on(requests.changed()).is_ok() {
+    while let Some(requested) = runtime.block_on(next(&mut requests, &mut pointer)) {
+        if !requested {
+            let position = *pointer.borrow_and_update();
+            let shown = active.as_mut().zip(painted);
+            let answer = shown.and_then(|(active, view)| active.over_link(view, position?));
+            if answer.is_some_and(|answer| replies.blocking_send(answer).is_err()) {
+                break;
+            }
+            continue;
+        }
         let Some(request) = requests.borrow_and_update().clone() else {
             active = None;
             if replies.blocking_send(Reply::Retired).is_err() {
@@ -128,10 +181,14 @@ fn run(
             .is_none_or(|active| !Arc::ptr_eq(&active.content, &request.content))
         {
             active = Some(Active {
+                epoch: request.epoch,
                 content: request.content.clone(),
                 prepared: request.content.prepare(),
             });
             painted = None;
+        }
+        if let Some(active) = &mut active {
+            active.epoch = request.epoch;
         }
         if let Action::Link {
             point: (x, y),
@@ -261,7 +318,11 @@ mod tests {
 
     #[tokio::test]
     async fn switching_mime_sources_retires_images_and_hidden_source_data() {
-        let (sender, mut receiver) = start(&tokio::runtime::Handle::current()).expect("worker");
+        let Worker {
+            requests: sender,
+            replies: mut receiver,
+            ..
+        } = start(&tokio::runtime::Handle::current()).expect("worker");
         let a = source(true);
         sender.send_replace(Some(request(1, a)));
         let Reply::Painted {
@@ -317,7 +378,8 @@ mod tests {
             sender.send_replace(Some(work));
         }
         let runtime = tokio::runtime::Handle::current();
-        let thread = std::thread::spawn(move || run(&runtime, input, &output));
+        let thread =
+            std::thread::spawn(move || run(&runtime, input, watch::channel(None).1, &output));
         let Reply::Painted {
             serial: 100,
             view,
@@ -350,7 +412,11 @@ mod tests {
         let selected = Arc::new(Content::Mail(Arc::new(
             mailstronaut_core::mime::project(raw).expect("synthetic linked mail"),
         )));
-        let (sender, mut receiver) = start(&tokio::runtime::Handle::current()).expect("worker");
+        let Worker {
+            requests: sender,
+            replies: mut receiver,
+            ..
+        } = start(&tokio::runtime::Handle::current()).expect("worker");
         let mut work = request(1, selected);
         sender.send_replace(Some(work.clone()));
         assert!(matches!(
@@ -395,7 +461,11 @@ mod tests {
                 mailstronaut_core::mime::project(raw.as_bytes()).expect("synthetic source"),
             )))
         }
-        let (sender, mut receiver) = start(&tokio::runtime::Handle::current()).expect("worker");
+        let Worker {
+            requests: sender,
+            replies: mut receiver,
+            ..
+        } = start(&tokio::runtime::Handle::current()).expect("worker");
         let a = linked("a");
         sender.send_replace(Some(request(1, a.clone())));
         let Reply::Painted {
@@ -441,5 +511,30 @@ mod tests {
         }
         sender.send_replace(None);
         assert!(matches!(reply(&mut receiver).await, Reply::Retired));
+    }
+
+    #[tokio::test]
+    async fn the_pointer_is_over_a_link_only_in_the_message_on_screen() {
+        let raw = b"Content-Type: text/html\r\n\r\n<style>body{margin:0}a,p{display:block;margin:0;width:60px;height:30px}</style><a href='https://example.test/'>Open</a><p>Text</p>";
+        let content = Arc::new(Content::Mail(Arc::new(
+            mailstronaut_core::mime::project(raw).expect("synthetic linked mail"),
+        )));
+        let mut worker = start(&tokio::runtime::Handle::current()).expect("worker");
+        worker.requests.send_replace(Some(request(4, content)));
+        assert!(matches!(
+            reply(&mut worker.replies).await,
+            Reply::Painted { result: Ok(_), .. }
+        ));
+        for (point, expected) in [((10., 10.), true), ((10., 45.), false), ((20., 10.), true)] {
+            worker.pointer.send_replace(Some((4, point)));
+            let Reply::OverLink { epoch: 4, over } = reply(&mut worker.replies).await else {
+                panic!("pointer answer");
+            };
+            assert_eq!(over, expected, "{point:?}");
+        }
+        // Nothing is said about a message that has been left.
+        worker.pointer.send_replace(Some((3, (10., 10.))));
+        worker.requests.send_replace(None);
+        assert!(matches!(reply(&mut worker.replies).await, Reply::Retired));
     }
 }

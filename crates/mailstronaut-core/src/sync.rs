@@ -212,6 +212,16 @@ pub fn folder_roles(
                                 .any(|value| value.eq_ignore_ascii_case(attribute))
                         })
                         .or_else(|| selectable().find(leaf))
+                        // Gmail has no archive: mail outside the inbox is only in "All Mail".
+                        .or_else(|| {
+                            selectable().find(|folder| {
+                                role == FolderRole::Archive
+                                    && folder
+                                        .attributes
+                                        .iter()
+                                        .any(|value| value.eq_ignore_ascii_case("\\all"))
+                            })
+                        })
                         .map(|folder| folder.wire_name.clone())
                 })
                 .map(|name| (name, role))
@@ -810,6 +820,21 @@ mod tests {
         assert_eq!(
             folder_roles(&folders, &declared),
             [("Custom outgoing".to_owned(), FolderRole::Sent)]
+        );
+    }
+
+    #[test]
+    fn archiving_uses_all_mail_only_where_there_is_no_archive() {
+        let mut folders = vec![folder("INBOX", &[]), folder("[Gmail]/All Mail", &["\\All"])];
+        let archive = |folders: &[_]| folder_roles(folders, &Folders::default());
+        assert_eq!(
+            archive(&folders),
+            [("[Gmail]/All Mail".to_owned(), FolderRole::Archive)]
+        );
+        folders.push(folder("Archive", &[]));
+        assert_eq!(
+            archive(&folders),
+            [("Archive".to_owned(), FolderRole::Archive)]
         );
     }
 

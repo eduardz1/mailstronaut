@@ -75,6 +75,8 @@ impl Workspace {
                 if self.sync.paused.contains(&account) {
                     progress.cancel.cancel();
                 } else if self.sync.running.contains(&account) {
+                    // Mail is arriving, so what stopped the last attempt is over.
+                    self.sync.errors.remove(&account);
                     self.sync.history.insert(account, progress);
                 }
             }

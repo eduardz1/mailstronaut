@@ -1,8 +1,10 @@
 //! Local persistence primitives for Mailstronaut.
 
 pub mod attachments;
+pub mod mailto;
 pub mod mime;
 pub mod outline;
+pub mod people;
 pub mod store;
 
 /// Bounded asynchronous access to one dedicated database owner.

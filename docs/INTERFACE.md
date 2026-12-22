@@ -106,6 +106,7 @@ requirements, not a claim that all those controls exist today.
 | Subproblem | Component/API | Boundary |
 | --- | --- | --- |
 | Identity, recipients, subject, body/signature | `Form`/`Field`, identity `Select`, `Input`, `Textarea` | Lettre validates addresses/builds MIME; no custom text editor or source-code Editor/LSP/gutters. |
+| Recipient suggestions | `Input::list` with a `ListDelegate` | People from the mail on this computer, most recently and most often written to first. Enter or Tab takes one, never replacing a whole address; the field stays free text. |
 | Cc/Bcc and optional recipient chips | `Collapsible`; plain `Input` first; existing `InlineToken`/`InputToken` and `replace_with_token`/`replace_range_with_token` when needed | Reuse atomic token editing. `Combobox::multiple(true)` is a finite-choice picker, not arbitrary-email entry or a reason to add contacts. |
 | Received/composer attachments | [`Attachment`, `AttachmentGroup`, `AttachmentMedia/Content/Title/Description/Actions`](https://gpui-kit.com/component/attachment/) | Real owned bytes/status, portal actions and safe local previews; see resource policy below. |
 | Send/reply/forward/read/star/archive/trash/move | `Toolbar`/`ToolbarGroup`, `Button`, [`DropdownButton`](https://gpui-kit.com/component/dropdown-button/), [`PopupMenu`/`ContextMenuExt`](https://gpui-kit.com/component/menu/), searchable destination `Combobox` | Reuse shared sizing/roving focus and menu behavior; UID-safe backend actions remain unchanged. |

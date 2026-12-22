@@ -389,10 +389,14 @@ Optional CONDSTORE/QRESYNC requires separate extension proof before adoption.
   client's identity or fabricate credentials.
 - [ ] Verify Google public desktop-client ownership, consent/scopes, OAuth IMAP/SMTP,
   revoked/expired tokens and actual login/sync/controlled send with authorization.
-- [ ] Verify iCloud account/app-specific password flows and provider endpoints.
+  [Login, sync, sending, archiving and token refresh work with the user's own client](evidence/P05-live-accounts.md);
+  revoked and expired consent remain open.
+- [x] Verify iCloud account/app-specific password flows and provider endpoints.
+  [Live sign-in, sync, send, reply and changes](evidence/P05-live-accounts.md).
 - [ ] Support manual IMAP/SMTP/TLS/CA/auth configuration for INRIA, Politecnico di
   Torino and Université de Pau et des Pays de l'Adour; verify each actual supported
   route, differing login names, aliases and authentication restrictions.
+  [INRIA and UPPA pass live](evidence/P05-live-accounts.md); PoliTO remains open.
   Put optional SMTP/folder/CA controls in `Collapsible`; use `InputGroup` with a
   Browse/Import `InputGroupButton` for standard portal file selection. Use ordinary
   Sign in/Unlock/Reauthenticate/Cancel buttons with `Spinner`/`Alert`, not a new wizard.
@@ -572,6 +576,9 @@ Use the [composer/action component mapping](INTERFACE.md#p07-composition-and-act
   if recipient chips are needed, reuse `InlineToken`/`InputToken` and existing
   replacement APIs rather than custom token editing or a contacts subsystem.
   [Editor, identity, Cc/Bcc, reply/forward, validation and signature](evidence/P07-native-compose.md).
+- [x] Suggest recipients from the mail on this computer with Kit's `Input::list`, and open
+  `mailto:` links from other programs and from messages as drafts that are never sent by
+  themselves. [Native and live checks](evidence/P05-live-accounts.md).
 - [ ] Reuse `Attachment`, `AttachmentGroup`, `AttachmentMedia`, `AttachmentContent`,
   `AttachmentTitle`, `AttachmentDescription` and `AttachmentActions` in composer and
   reader. Show filename/type/size and real pending/processing/failed/ready states;
@@ -616,8 +623,8 @@ Use the [composer/action component mapping](INTERFACE.md#p07-composition-and-act
 - [ ] Verify native composition/attachments/actions on Wayland and Flatpak, plus
   authorized controlled send/reply flows on all required providers.
   [Native Wayland attachment removal, identity switch, forward and discard pass on synthetic
-  fixtures](evidence/P07-native-compose.md); the Flatpak portal and live-provider parts remain
-  open.
+  fixtures](evidence/P07-native-compose.md), and [sending and replying pass on iCloud, INRIA, UPPA
+  and Gmail](evidence/P05-live-accounts.md); PoliTO and the Flatpak portal remain open.
 
 HTML composition, remote draft sync, signing and permanent purge remain deferred.
 

@@ -118,6 +118,7 @@ in
         kind = "oauth2";
         provider = "google";
         clientId = "YOUR-REGISTERED-DESKTOP-CLIENT-ID";
+        clientSecret = "YOUR-CLIENT-SECRET"; # Google only, from the same downloaded file
         secretRef = "personal-google-oauth";
       };
       # google preset supplies imap.gmail.com:993/TLS and
@@ -461,6 +462,41 @@ Sources: [Google XOAUTH2](https://developers.google.com/workspace/gmail/imap/xoa
 [Microsoft IMAP/SMTP OAuth](https://learn.microsoft.com/en-us/exchange/client-developer/legacy-protocols/how-to-authenticate-an-imap-pop-smtp-application-by-using-oauth/),
 [UPPA Partage FAQ](https://formation.univ-pau.fr/fr/vie-etudiante/outils-numeriques-adresse-mail-etudiante/messagerie-partage.html).
 These are configuration evidence, not live login proof.
+
+### Registering a Google client
+
+Google only lets registered applications read Gmail over IMAP. Once, in the
+[Google Auth Platform](https://console.cloud.google.com/auth/overview):
+
+1. **Branding:** name the application. Publishing also asks for a home page and a privacy
+   policy; this repository and its [PRIVACY.md](../PRIVACY.md) describe Mailstronaut. Leave the
+   logo empty, since a logo starts a verification.
+2. **Audience:** External, then **Publish app**. While it stays in Testing, add yourself as a
+   test user; Google then ends the sign-in after seven days.
+3. **Data Access:** add the scope `https://mail.google.com/`.
+4. **Clients:** create a **Desktop app** client and download its JSON file.
+
+Then use **Choose registration file…** on the Add account page, or copy `client_id` and
+`client_secret` into `auth.clientId` and `auth.clientSecret`. Google's token endpoint refuses a
+desktop client without its secret even with PKCE, although an installed application cannot keep
+one: treat it as registration metadata. It ends up readable in the Nix store. It gives nobody access
+to mail without your sign-in, but keep it out of public repositories, where someone could pose as
+your registration. The sign-in itself stays in the keyring.
+
+## Mail links
+
+The desktop entry offers Mailstronaut for `mailto:` links. To make it the default in Home Manager:
+
+```nix
+xdg.mimeApps = {
+  enable = true;
+  defaultApplications."x-scheme-handler/mailto" = "io.github.eduardz1.Mailstronaut.desktop";
+};
+```
+
+A link opens a draft in the running window, or starts the application. It can fill in recipients,
+subject and text, and nothing else: attachments and other headers in a link are ignored, and
+nothing is sent until you press Send.
 
 ## Credential lifecycle
 
