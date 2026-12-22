@@ -114,3 +114,5 @@ Current and historical evidence is indexed in [docs/evidence](docs/evidence/READ
 
 Project-authored code is GPL-3.0-only; dependencies and bundled assets retain
 their respective licenses. See [LICENSE](LICENSE).
+
+What the application stores and connects to: [PRIVACY.md](PRIVACY.md).
