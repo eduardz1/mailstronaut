@@ -130,6 +130,11 @@ that Blitz does not implement. The explicit provider and sanitizer policy is
 specified in RENDERING.md.
 
 
+`mimalloc` is the application's allocator. The tokenizer's word list is hundreds of thousands of small
+allocations inside `tokenizers`, and glibc keeps their memory after the model is released: 465 MB idle
+against 200 MB. `tokenizers` takes no allocator of ours, so the standard library's per-collection
+`Allocator` cannot reach them.
+
 Related mail and the attention classifier share Candle's BERT layers and the Hugging Face tokenizer.
 `safetensors` finds the word table inside the model file, so that rows are read where they lie, and
 `rayon` limits inference to two threads. Candle's own thread pool spins while it waits, which more than

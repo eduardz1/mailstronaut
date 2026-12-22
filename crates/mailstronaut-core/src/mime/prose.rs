@@ -22,10 +22,11 @@ static STYLES: LazyLock<Regex> = LazyLock::new(|| {
 static ELSEWHERE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"(?i)\b(?:view|read|open|see|voir|lire|afficher|consulte[rz]|visualizza|apri|leggi|vedi)\b.*",
-        r"\b(?:browser|navigateur|web\s+version|version\s+(?:web|en\s+ligne)|versione\s+(?:web|online))\b",
+        r"\b(?:browser|navigateur|web\s+(?:version|page)|version\s+(?:web|en\s+ligne)|versione\s+(?:web|online))\b",
         r"|\bview\s+(?:it\s+|this\s+)?(?:e-?mail\s+)?online\b",
         r"|\b(?:trouble|problems?)\s+(?:viewing|reading|displaying)\b",
         r"|\bprobl[èe]me\s+d.affichage|\bs.affiche\s+(?:pas|mal)\b",
+        r"|^\s*(?:web\s+version|version\s+(?:web|en\s+ligne)|versione\s+(?:web|online))\W*$",
         r"|\b(?:visualizzi|visualizzare)\s+(?:correttamente|bene|male)\b",
     ))
     .expect("static pattern")
@@ -42,7 +43,13 @@ pub fn prose(text: &str, limit: usize) -> String {
     } else {
         text.into()
     };
-    let text = FURNITURE.replace_all(&text, " ");
+    // Some mail is one long line, in which only the links tell its parts from each other.
+    let text = FURNITURE.replace_all(
+        &text,
+        |found: &regex::Captures<'_>| {
+            if found[0].contains("://") { "\n" } else { " " }
+        },
+    );
     for line in text.lines() {
         if words.len() < 200 && line.len() < 160 && ELSEWHERE.is_match(line) {
             continue;
@@ -91,6 +98,14 @@ mod tests {
             (
                 "* {box-sizing: border-box;}body {margin: 0;}\nCiao \u{200c}\u{34f} Ada &nbsp; ------\n*Importante*",
                 "Ciao Ada Importante",
+            ),
+            (
+                "&nbsp;Problème d'affichage ? Cliquez ici(https://example.test/a?b=c)&zwnj;Vos nouvelles de décembre, et tout ce qui change en janvier pour vous et votre famille. (https://example.test/d)Bonjour Ada",
+                "Vos nouvelles de décembre, et tout ce qui change en janvier pour vous et votre famille. Bonjour Ada",
+            ),
+            (
+                "To view this email as a web page, go to the link below.\nhttps://example.test/v\nWeb Version: https://example.test/w\nDoors open at nine.",
+                "Doors open at nine.",
             ),
             ("A - B, 3 > 2 \u{1f389}", "A - B, 3 2 \u{1f389}"),
             (
