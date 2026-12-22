@@ -11,7 +11,7 @@ use blitz_traits::{
 
 use super::{
     DenyResources, Error, Frame, InlineImage, Link, MAX_DEPTH, MAX_HTML_BYTES, MAX_LINKS,
-    MAX_NODES, MAX_PIXELS, MAX_SIDE, night::Night, resources, sanitize,
+    MAX_NODES, MAX_PIXELS, MAX_SIDE, fonts, night::Night, resources, sanitize,
 };
 use peniko::{
     Color, Fill,
@@ -102,6 +102,7 @@ impl Document {
             net_provider: Some(resources.clone()),
             navigation_provider: Some(Arc::new(DummyNavigationProvider)),
             shell_provider: Some(Arc::new(DummyShellProvider)),
+            font_ctx: Some(fonts::context()),
             ..DocumentConfig::default()
         };
         let mut document = BaseDocument::new(config);

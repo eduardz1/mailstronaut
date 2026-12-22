@@ -1,64 +1,67 @@
-//! Bounded local inference behind the native search field. Never runs on the UI thread.
-use mailstronaut_config::Search;
+//! Keeps an index of what cached mail is about, and finds related mail with it.
+//!
+//! The local model reads the newest mail first, slowly and out of the way. Search never waits
+//! for this: related mail is added below the messages that contain the words.
+
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, PoisonError},
+    time::{Duration, Instant},
+};
+
 use mailstronaut_core::{
+    mime::prose,
     store::{
         browse::{Scope, SearchFilter},
-        semantic::{Batch, Item, PROJECTION_REVISION},
+        semantic::{Item, PROJECTION_REVISION},
     },
     worker::Handle,
 };
-use mailstronaut_search::semantic::{ENCODER_POLICY, Embedding, Encoder, Index};
-use std::{
-    collections::BTreeMap,
-    path::PathBuf,
-    sync::{Arc, Mutex},
-    time::{Duration, Instant},
-};
+use mailstronaut_search::semantic::{ENCODER_POLICY, Embedding, Index, WINDOWS};
 use tokio::{
     runtime::Handle as RuntimeHandle,
     sync::{Notify, watch},
 };
 use tokio_util::sync::CancellationToken;
 
-const BATCH: u32 = 8;
-const HITS: usize = 20;
-// Development-only floor preserves the multilingual positive screens. It failed
-// the no-answer gate: present these only as explicitly requested related mail.
-const RELATED_FLOOR: f32 = 0.371;
+use crate::local_model::LocalModel;
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+const BATCH: u32 = 8;
+/// More than the model's windows hold together, in any language.
+const READ_BYTES: usize = 6 * 1024;
+const HITS: usize = 20;
+/// "Thanks!" is near every short query. Such mail has words to search for, but no subject matter.
+const FEWEST_WORDS: usize = 5;
+/// Cosine similarity below which mail has nothing to do with a query.
+const RELATED_FLOOR: f32 = 0.45;
+/// The graph is only saved now and then: the vectors themselves are always safe.
+const CHECKPOINT: Duration = Duration::from_mins(10);
+const BETWEEN_BATCHES: Duration = Duration::from_millis(20);
+/// Another window may just be closing the index.
+const TO_OPEN: Duration = Duration::from_secs(15);
+const AFTER_FAILURE: Duration = Duration::from_mins(5);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum State {
     Loading,
-    Ready {
-        queued: u64,
-        indexed: u64,
-        truncated: u64,
-        revision: u64,
-    },
-    Unavailable(&'static str),
+    Ready { queued: u64, indexed: u64 },
+    Unavailable,
 }
+
 impl State {
-    pub fn label(&self) -> String {
+    pub fn label(self) -> String {
         match self {
-            Self::Loading => "Preparing local meaning search…".into(),
-            Self::Unavailable(message) => (*message).into(),
-            Self::Ready {
-                queued,
-                indexed,
-                truncated,
-                ..
-            } => {
-                let label = if *queued == 0 {
-                    format!("Meaning search ready · {indexed} indexed")
-                } else {
-                    format!("Meaning index: {indexed} indexed · {queued} pending")
-                };
-                if *truncated > 0 {
-                    format!("{label} · {truncated} excerpt-only")
-                } else {
-                    label
-                }
+            Self::Loading => "Getting related search ready…".into(),
+            Self::Unavailable => {
+                "Related search is not available right now. Word search still works.".into()
             }
+            Self::Ready { queued: 0, indexed } => {
+                format!("Related search covers {indexed} messages.")
+            }
+            Self::Ready { queued, indexed } => format!(
+                "Related search covers {indexed} messages and is reading {queued} more in the background."
+            ),
         }
     }
 }
@@ -67,68 +70,56 @@ pub struct Hits {
     pub ids: Vec<i64>,
     pub sources: BTreeMap<i64, String>,
 }
+
 struct Owner {
-    encoder: Encoder,
     index: Index,
     query: Option<(String, Vec<f32>)>,
     checkpoint: Instant,
     dirty: bool,
-    revision: u64,
 }
+
 struct Shared {
+    model: Arc<LocalModel>,
     owner: Mutex<Option<Owner>>,
     status: watch::Sender<State>,
     wake: Notify,
     cancel: CancellationToken,
-    settings: Search,
-    accounts: Vec<String>,
-    max_input: usize,
 }
+
+/// The running indexer. Cloning shares it; cancelling its token stops it.
 #[derive(Clone)]
 pub struct Meaning(Arc<Shared>);
+
 impl Meaning {
     pub fn start(
         runtime: &RuntimeHandle,
         directory: PathBuf,
-        settings: Search,
-        accounts: Vec<String>,
+        model: Arc<LocalModel>,
         store: Handle,
         cancel: CancellationToken,
-        max_input: u32,
     ) -> (Self, watch::Receiver<State>) {
         let (status, changed) = watch::channel(State::Loading);
         let shared = Arc::new(Shared {
+            model,
             owner: Mutex::new(None),
             status,
             wake: Notify::new(),
             cancel,
-            settings,
-            accounts,
-            max_input: usize::try_from(max_input).unwrap_or(32768).min(32768),
         });
         runtime.spawn(run(shared.clone(), directory, store));
         (Self(shared), changed)
     }
-    pub fn configured(&self, settings: &Search, accounts: &[String], max_input: u32) -> bool {
-        self.0.max_input == usize::try_from(max_input).unwrap_or(32768).min(32768)
-            && self.0.settings == *settings
-            && self.0.accounts == accounts
-            && !matches!(*self.0.status.borrow(), State::Unavailable(_))
-            && !self.0.cancel.is_cancelled()
-    }
-    pub fn cancel(&self) -> CancellationToken {
-        self.0.cancel.clone()
-    }
-    pub fn stop(&self) {
-        self.0.cancel.cancel();
-    }
+
+    /// New mail may have been cached.
     pub fn wake(&self) {
         self.0.wake.notify_one();
     }
+
     pub fn state(&self) -> State {
-        self.0.status.borrow().clone()
+        *self.0.status.borrow()
     }
 
+    /// The closest mail in this scope, best first, or nothing if none is close.
     pub async fn hits(
         &self,
         query: String,
@@ -136,268 +127,207 @@ impl Meaning {
         accounts: Vec<String>,
         scope: Scope,
         filter: SearchFilter,
-    ) -> Result<Hits, &'static str> {
-        const CANCELLED: &str = "Meaning query cancelled.";
-        const UNAVAILABLE: &str = "Meaning search is unavailable; use word search.";
-        // Dropping a retired query future also retires work waiting for the model
-        // mutex. Already-running single-window inference remains bounded.
-        let pending = CancellationToken::new();
+    ) -> Option<Hits> {
+        // Dropping an outdated query also retires it while it waits for the index.
+        let pending = self.0.cancel.child_token();
         let _retire = pending.clone().drop_guard();
-        if self.0.cancel.is_cancelled() {
-            return Err(CANCELLED);
-        }
         let allowed = store
             .semantic_candidates(accounts, scope, filter)
             .await
-            .map_err(|_| "Meaning search cannot read its local scope.")?;
+            .ok()?;
         let shared = self.0.clone();
         tokio::task::spawn_blocking(move || {
-            if shared.cancel.is_cancelled() || pending.is_cancelled() {
-                return Err(CANCELLED);
+            let known = shared.owner().as_ref()?.query.clone();
+            let vector = match known {
+                Some((text, vector)) if text == query => vector,
+                _ if pending.is_cancelled() => return None,
+                _ => shared.model.encoder().ok()?.query(&query).ok()?,
+            };
+            if pending.is_cancelled() {
+                return None;
             }
-            let mut slot = shared.owner.lock().map_err(|_| UNAVAILABLE)?;
-            if shared.cancel.is_cancelled() || pending.is_cancelled() {
-                return Err(CANCELLED);
-            }
-            let owner = slot.as_mut().ok_or(UNAVAILABLE)?;
-            if owner.query.as_ref().is_none_or(|(text, _)| *text != query) {
-                let vector = owner.encoder.query(&query).map_err(
-                    |_| "Meaning query cannot be encoded; shorten it or use word search.",
-                )?;
-                owner.query = Some((query, vector));
-            }
-            if shared.cancel.is_cancelled() || pending.is_cancelled() {
-                return Err(CANCELLED);
-            }
-            let vector = &owner.query.as_ref().ok_or(UNAVAILABLE)?.1;
+            let mut slot = shared.owner();
+            let owner = slot.as_mut()?;
             let ids = owner
                 .index
-                .search_above(vector, &allowed, HITS, RELATED_FLOOR)
-                .map_err(|_| UNAVAILABLE)?;
+                .search_above(&vector, &allowed, HITS, RELATED_FLOOR)
+                .ok()?;
+            owner.query = Some((query, vector));
             drop(slot);
             let sources = ids
                 .iter()
                 .filter_map(|id| allowed.get(id).map(|source| (*id, source.clone())))
                 .collect();
-            if shared.cancel.is_cancelled() || pending.is_cancelled() {
-                Err(CANCELLED)
-            } else {
-                Ok(Hits { ids, sources })
-            }
+            Some(Hits { ids, sources })
         })
         .await
-        .map_err(|_| UNAVAILABLE)?
+        .ok()?
+    }
+}
+
+impl Shared {
+    /// A panic cannot leave a half-changed index behind: it refuses work after a failure.
+    fn owner(&self) -> std::sync::MutexGuard<'_, Option<Owner>> {
+        self.owner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Open the index, unless it is open. Another copy of the application may still have it.
+    fn open(&self, directory: &Path) -> Result<bool, ()> {
+        let mut slot = self.owner();
+        if slot.is_some() {
+            return Ok(false);
+        }
+        let policy = format!("{ENCODER_POLICY}:{PROJECTION_REVISION}:{WINDOWS}");
+        let index = Index::open(directory, &policy).map_err(|_| ())?;
+        let fresh = index.is_fresh();
+        *slot = Some(Owner {
+            index,
+            query: None,
+            checkpoint: Instant::now(),
+            dirty: false,
+        });
+        drop(slot);
+        Ok(fresh)
+    }
+
+    fn ingest(&self, item: Item) -> Result<(), ()> {
+        let Some(source) = item.source else {
+            return self.change(|owner| {
+                let known = owner.index.has_original(item.id).map_err(|_| ())?;
+                if known {
+                    owner.index.remove(item.id).map_err(|_| ())?;
+                }
+                Ok(known)
+            });
+        };
+        let text = prose(&format!("{}\n{}", source.subject, source.body), READ_BYTES);
+        let known = match &*self.owner() {
+            Some(owner) => owner.index.contains(item.id, &source.revision),
+            None => return Err(()),
+        };
+        if known.map_err(|_| ())? {
+            return Ok(());
+        }
+        // The index stays free for searches while the model reads.
+        let projection = if text.split_whitespace().take(FEWEST_WORDS).count() < FEWEST_WORDS {
+            None
+        } else {
+            let encoder = self.model.encoder().map_err(|_| ())?;
+            match encoder.document(&text, WINDOWS, || self.cancel.is_cancelled()) {
+                Ok(projection) => Some(projection),
+                Err(mailstronaut_search::semantic::ModelError::Input) => None,
+                Err(_) => return Err(()),
+            }
+        };
+        self.change(|owner| {
+            match projection {
+                Some(projection) => owner.index.put(Embedding {
+                    id: item.id,
+                    source: source.revision,
+                    vectors: projection.vectors,
+                    truncated: source.truncated || projection.truncated,
+                }),
+                None => owner.index.remove(item.id),
+            }
+            .map_err(|_| ())?;
+            Ok(true)
+        })
+    }
+
+    fn change(&self, change: impl FnOnce(&mut Owner) -> Result<bool, ()>) -> Result<(), ()> {
+        let mut slot = self.owner();
+        let owner = slot.as_mut().ok_or(())?;
+        let changed = change(owner);
+        if changed.is_err() {
+            // A failed index answers nothing, so that it is opened and restored again.
+            *slot = None;
+        } else if changed == Ok(true) {
+            owner.dirty = true;
+        }
+        drop(slot);
+        changed.map(|_| ())
+    }
+
+    /// Save the graph if it is time, and count what is indexed.
+    fn settle(&self, now: bool) -> Result<u64, ()> {
+        let mut slot = self.owner();
+        let owner = slot.as_mut().ok_or(())?;
+        if owner.dirty && (now || owner.checkpoint.elapsed() >= CHECKPOINT) {
+            owner.index.checkpoint().map_err(|_| ())?;
+            owner.checkpoint = Instant::now();
+            owner.dirty = false;
+        }
+        let (indexed, _) = owner.index.coverage().map_err(|_| ())?;
+        drop(slot);
+        Ok(indexed)
     }
 }
 
 async fn run(shared: Arc<Shared>, directory: PathBuf, store: Handle) {
-    run_inner(shared.clone(), directory, store).await;
-    // Release heavy tensors and the writer lock off the UI/async executor thread,
-    // including failed indexing and retained GUI status handles.
-    _ = tokio::task::spawn_blocking(move || {
-        let mut slot = shared
-            .owner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let retired = slot.take();
-        drop(slot);
-        if let Some(mut owner) = retired
-            && owner.dirty
+    let directory: Arc<Path> = directory.into();
+    loop {
+        let wait = match shared
+            .cancel
+            .run_until_cancelled(batch(&shared, &directory, &store))
+            .await
         {
-            _ = owner.index.checkpoint();
+            None => break,
+            Some(Ok(true)) => Some(BETWEEN_BATCHES),
+            Some(Ok(false)) => None,
+            Some(Err(())) => {
+                shared.status.send_replace(State::Unavailable);
+                let closed = shared.owner().is_none();
+                Some(if closed { TO_OPEN } else { AFTER_FAILURE })
+            }
+        };
+        tokio::select! {
+            () = shared.cancel.cancelled() => break,
+            () = shared.wake.notified() => {}
+            () = tokio::time::sleep(wait.unwrap_or_default()), if wait.is_some() => {}
         }
+    }
+    // Release the index and its lock, also when a view still holds on to this.
+    _ = tokio::task::spawn_blocking(move || {
+        _ = shared.settle(true);
+        shared.owner().take();
     })
     .await;
 }
 
-fn load_owner(shared: &Shared, directory: &std::path::Path) -> Result<Owner, &'static str> {
-    let path = shared
-        .settings
-        .model_directory
-        .as_ref()
-        .ok_or("Install the pinned local meaning-search model in Settings.")?;
-    let policy = format!(
-        "{ENCODER_POLICY}:{PROJECTION_REVISION}:input{}",
-        shared.max_input
-    );
-    let deadline = Instant::now() + Duration::from_secs(20);
-    let index = loop {
-        if shared.cancel.is_cancelled() {
-            return Err("Meaning search was cancelled.");
-        }
-        match Index::open(directory, &policy) {
-            Ok(index) => break index,
-            Err(mailstronaut_search::Error::Busy) if Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            Err(_) => {
-                return Err("Local meaning index is unavailable; lexical search remains usable.");
-            }
-        }
-    };
-    let encoder =
-        Encoder::load_cancellable(std::path::Path::new(path), || shared.cancel.is_cancelled())
-            .map_err(|_| "Local meaning-search model is unavailable or fails verification.")?;
-    Ok::<_, &'static str>(Owner {
-        encoder,
-        index,
-        query: None,
-        checkpoint: Instant::now(),
-        dirty: false,
-        revision: 0,
-    })
-}
-
-async fn run_inner(shared: Arc<Shared>, directory: PathBuf, store: Handle) {
-    let loading = shared.clone();
-    let opened = tokio::task::spawn_blocking(move || load_owner(&loading, &directory)).await;
-    let owner = match opened {
-        _ if shared.cancel.is_cancelled() => return,
-        Ok(Ok(owner)) => owner,
-        Ok(Err(message)) => {
-            shared.status.send_replace(State::Unavailable(message));
-            return;
-        }
-        _ => return,
-    };
-    match shared.owner.lock() {
-        Ok(mut slot) => *slot = Some(owner),
-        Err(_) => return,
-    }
-    if store.requeue_semantic().await.is_err() {
-        shared.status.send_replace(State::Unavailable(
-            "Meaning-index queue is unavailable; lexical search remains usable.",
-        ));
-        return;
-    }
-    loop {
-        if shared.cancel.is_cancelled() {
-            return;
-        }
-        let Ok(batch) = store.semantic_pending(BATCH).await else {
-            shared.status.send_replace(State::Unavailable(
-                "Meaning-index queue is unavailable; lexical search remains usable.",
-            ));
-            return;
-        };
-        let Batch {
-            items,
-            through,
-            queued,
-        } = batch;
-        let idle = through.is_none();
-        for item in items {
-            let indexing = shared.clone();
-            let indexed = tokio::task::spawn_blocking(move || ingest(&indexing, item)).await;
-            if !matches!(indexed, Ok(Ok(()))) {
-                shared.status.send_replace(State::Unavailable(
-                    "Local meaning indexing stopped; lexical search remains usable.",
-                ));
-                return;
-            }
-            if shared.cancel.is_cancelled() {
-                return;
-            }
-        }
-        if let Some(through) = through
-            && store.semantic_indexed(through).await.is_err()
-        {
-            shared.status.send_replace(State::Unavailable(
-                "Meaning-index queue is unavailable; lexical search remains usable.",
-            ));
-            return;
-        }
-        let reporting = shared.clone();
-        let status = tokio::task::spawn_blocking(move || {
-            let mut slot = reporting.owner.lock().ok()?;
-            let owner = slot.as_mut()?;
-            if owner.dirty && (idle || owner.checkpoint.elapsed() >= Duration::from_mins(1)) {
-                owner.index.checkpoint().ok()?;
-                owner.checkpoint = Instant::now();
-                owner.dirty = false;
-            }
-            let (indexed, truncated) = owner.index.coverage().ok()?;
-            let revision = owner.revision;
-            drop(slot);
-            Some(State::Ready {
-                queued: if idle {
-                    0
-                } else {
-                    queued.saturating_sub(u64::from(BATCH))
-                },
-                indexed,
-                truncated,
-                revision,
-            })
-        })
+/// Returns whether there may be more to read.
+async fn batch(shared: &Arc<Shared>, directory: &Arc<Path>, store: &Handle) -> Result<bool, ()> {
+    let (opening, path) = (shared.clone(), directory.clone());
+    let fresh = tokio::task::spawn_blocking(move || opening.open(&path))
         .await
-        .ok()
-        .flatten();
-        let Some(status) = status else {
-            shared.status.send_replace(State::Unavailable(
-                "Local meaning index is unavailable; lexical search remains usable.",
-            ));
-            return;
-        };
-        shared.status.send_replace(status);
-        tokio::select! {
-            () = shared.cancel.cancelled() => return,
-            () = shared.wake.notified() => {},
-            () = tokio::time::sleep(if idle { Duration::from_secs(30) } else { Duration::from_millis(20) }) => {},
-        }
+        .map_err(|_| ())??;
+    if fresh {
+        store.requeue_semantic().await.map_err(|_| ())?;
     }
-}
-
-fn ingest(shared: &Shared, item: Item) -> Result<(), ()> {
-    if shared.cancel.is_cancelled() {
-        return Err(());
+    let batch = store.semantic_pending(BATCH).await.map_err(|_| ())?;
+    let idle = batch.changes.is_empty();
+    let left = batch.queued.saturating_sub(batch.changes.len() as u64);
+    for item in batch.items {
+        let reading = shared.clone();
+        tokio::task::spawn_blocking(move || reading.ingest(item))
+            .await
+            .map_err(|_| ())??;
     }
-    let mut slot = shared.owner.lock().map_err(|_| ())?;
-    let owner = slot.as_mut().ok_or(())?;
-    let source = item
-        .source
-        .filter(|source| shared.accounts.contains(&source.account));
-    if let Some(source) = source {
-        if owner
-            .index
-            .contains(item.id, &source.revision)
-            .map_err(|_| ())?
-        {
-            return Ok(());
-        }
-        let mut text = format!("{}\n\n{}", source.subject, source.body);
-        let clipped = text.len() > shared.max_input;
-        text.truncate(text.floor_char_boundary(shared.max_input.min(text.len())));
-        if text.trim().is_empty() {
-            owner.index.remove(item.id).map_err(|_| ())?;
-        } else {
-            let projection = owner
-                .encoder
-                .document_cancellable(&text, || shared.cancel.is_cancelled())
-                .map_err(|_| ())?;
-            if shared.cancel.is_cancelled() {
-                return Err(());
-            }
-            owner
-                .index
-                .put(Embedding {
-                    id: item.id,
-                    source: source.revision,
-                    vectors: projection.vectors,
-                    truncated: source.truncated || clipped || projection.truncated,
-                })
-                .map_err(|_| ())?;
-        }
-    } else {
-        if !owner.index.has_original(item.id).map_err(|_| ())? {
-            return Ok(());
-        }
-        owner.index.remove(item.id).map_err(|_| ())?;
+    if !idle {
+        // Only what is safely stored is acknowledged, so an interruption repeats a batch.
+        store
+            .semantic_indexed(batch.changes)
+            .await
+            .map_err(|_| ())?;
     }
-    owner.dirty = true;
-    owner.revision = owner.revision.wrapping_add(1);
-    drop(slot);
-    Ok(())
+    let settling = shared.clone();
+    let indexed = tokio::task::spawn_blocking(move || settling.settle(idle))
+        .await
+        .map_err(|_| ())??;
+    shared.status.send_replace(State::Ready {
+        queued: left,
+        indexed,
+    });
+    Ok(!idle)
 }
 
 #[cfg(test)]
@@ -426,21 +356,17 @@ mod tests {
         store.cache_message(account.into(),Membership { folder: folder.id, uid_validity: namespace, uid: NonZeroU32::new(uid).expect("UID"), flags: Flags::default() },i64::from(uid),None,
             format!("From: École <ecole@example.test>\r\nSubject: Avis {uid}\r\nMessage-ID: <{account}-{uid}@example.test>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n{body}").into_bytes()).await.expect("cached")
     }
-    fn settings(path: &str) -> Search {
-        serde_json::from_value(serde_json::json!({"semantic":true,"modelDirectory":path}))
-            .expect("search preferences")
-    }
     async fn wait(
         changed: &mut watch::Receiver<State>,
         predicate: impl Fn(&State) -> bool + Send + Sync,
     ) -> State {
         tokio::time::timeout(Duration::from_secs(180), async {
             loop {
-                let state = changed.borrow().clone();
+                let state = *changed.borrow();
                 if predicate(&state) {
                     return state;
                 }
-                assert!(!matches!(state, State::Unavailable(_)), "{state:?}");
+                assert_ne!(state, State::Unavailable);
                 changed.changed().await.expect("status notification");
             }
         })
@@ -448,44 +374,40 @@ mod tests {
         .expect("bounded model operation")
     }
     #[tokio::test]
-    async fn unavailable_model_is_explicit_retryable_and_never_consumes_canonical_work() {
+    async fn an_unreadable_model_finds_nothing_and_leaves_its_work_queued() {
         let root = tempfile::tempdir().expect("private profile");
         let worker = Worker::open(root.path().join("mail")).await.expect("owner");
         let store = worker.handle();
         seed(&store, "a", 1, "A local cached original.").await;
-        let settings = settings(root.path().join("missing-model").to_str().expect("path"));
+        let runtime = RuntimeHandle::current();
+        let cancel = CancellationToken::new();
         let (engine, mut changed) = Meaning::start(
-            &RuntimeHandle::current(),
+            &runtime,
             root.path().join("meaning"),
-            settings.clone(),
-            vec!["a".into()],
+            LocalModel::at(root.path().join("missing-model"), &runtime),
             store.clone(),
-            CancellationToken::new(),
-            32768,
+            cancel.clone(),
         );
-        wait(&mut changed, |state| matches!(state, State::Unavailable(_))).await;
-        assert!(!engine.configured(&settings, &["a".into()], 32768));
-        assert_eq!(
-            store
-                .semantic_pending(1)
-                .await
-                .expect("queue untouched")
-                .queued,
-            1
-        );
-        assert!(
-            engine
-                .hits(
-                    "cached original".into(),
-                    store.clone(),
-                    vec!["a".into()],
-                    Scope::Inbox,
-                    SearchFilter::default()
-                )
-                .await
-                .is_err()
-        );
-        engine.stop();
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            changed.wait_for(|state| *state == State::Unavailable),
+        )
+        .await
+        .expect("bounded")
+        .expect("status");
+        let left = store.semantic_pending(1).await.expect("queue untouched");
+        assert_eq!(left.queued, 1);
+        let hits = engine
+            .hits(
+                "cached original".into(),
+                store.clone(),
+                vec!["a".into()],
+                Scope::Inbox,
+                SearchFilter::default(),
+            )
+            .await;
+        assert!(hits.is_none());
+        cancel.cancel();
         worker.shutdown().await.expect("shutdown");
     }
 
@@ -513,40 +435,26 @@ mod tests {
         let foreign = seed(&store, "b", 3, french).await;
         let accounts = vec!["a".into(), "b".into()];
         let unread = store.unread_counts(accounts.clone()).await.expect("unread");
+        let runtime = RuntimeHandle::current();
+        let cancel = CancellationToken::new();
         let (engine, mut changed) = Meaning::start(
-            &RuntimeHandle::current(),
+            &runtime,
             root.path().join("meaning"),
-            settings(&model),
-            accounts.clone(),
+            LocalModel::at(model.into(), &runtime),
             store.clone(),
-            CancellationToken::new(),
-            32768,
+            cancel.clone(),
         );
         wait(&mut changed, |state| {
             matches!(
                 state,
                 State::Ready {
                     queued: 0,
-                    indexed: 3,
-                    ..
+                    indexed: 3
                 }
             )
         })
         .await;
         let phrase = "reminder about doctoral school re-enrollment";
-        assert_eq!(
-            engine
-                .hits(
-                    "x".repeat(1025),
-                    store.clone(),
-                    accounts.clone(),
-                    Scope::Inbox,
-                    SearchFilter::default()
-                )
-                .await
-                .err(),
-            Some("Meaning query cannot be encoded; shorten it or use word search.")
-        );
         let found = engine
             .hits(
                 phrase.into(),
@@ -611,13 +519,12 @@ mod tests {
                 state,
                 State::Ready {
                     queued: 0,
-                    indexed: 1,
-                    ..
+                    indexed: 1
                 }
             )
         })
         .await;
-        engine.stop();
+        cancel.cancel();
         assert!(
             engine
                 .hits(
@@ -628,7 +535,7 @@ mod tests {
                     SearchFilter::default()
                 )
                 .await
-                .is_err()
+                .is_none()
         );
         worker.shutdown().await.expect("shutdown");
     }

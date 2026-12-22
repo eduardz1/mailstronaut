@@ -14,7 +14,7 @@ use std::{
 };
 
 use mailstronaut_config::{Account, Config};
-use mailstronaut_core::{sync::Progress, worker::Handle};
+use mailstronaut_core::worker::Handle;
 use mailstronaut_mail::imap::Wake;
 use tokio::{
     runtime::Runtime,
@@ -23,7 +23,7 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-use crate::account_actions::{Access, Cycle, SyncFailure};
+use crate::account_actions::{Access, Cycle, Report, SyncFailure};
 use gpui::{Context, EventEmitter};
 
 const FIRST_RETRY: Duration = Duration::from_secs(15);
@@ -35,7 +35,7 @@ const IDLE_RENEW: Duration = Duration::from_mins(9);
 const COALESCE: Duration = Duration::from_secs(1);
 /// While a folder still has history to fetch, its account comes back this often instead of
 /// at the polling interval, so the history moves steadily without waiting a whole poll.
-const BACKFILL_PAUSE: Duration = Duration::from_secs(5);
+const BACKFILL_PAUSE: Duration = Duration::from_secs(1);
 const NEW_MAIL_WITHIN_SECONDS: i64 = 3 * 24 * 3600;
 
 /// Progress of one folder's history pass: `completed` of `total` messages reviewed.
@@ -60,6 +60,8 @@ pub enum Update {
     Started(String),
     Finished(String, Result<Cycle, Failure>),
     Cancelled(String),
+    /// New mail was saved while the cycle continues.
+    Arrived,
     /// Fetch progress for one folder of an account, while its cycle runs.
     Progress(String, Fetch),
 }
@@ -394,20 +396,24 @@ struct Loop {
     updates: mpsc::Sender<Update>,
 }
 
-/// Report a folder's history to the window, together with a way to stop fetching it.
-fn report_progress(work: &Loop, cycle: &CancellationToken) -> impl Fn(&str, Progress) + Sync {
+/// Tell the window about saved mail, and about history together with a way to stop fetching it.
+fn reporter(work: &Loop, cycle: &CancellationToken) -> impl Fn(Report<'_>) + Sync {
     let (updates, account, cancel) = (work.updates.clone(), work.account.id.clone(), cycle.clone());
-    move |folder, progress| {
-        // A full channel drops this report; the next window reports again.
-        _ = updates.try_send(Update::Progress(
-            account.clone(),
-            Fetch {
-                folder: folder.to_owned(),
-                completed: progress.completed,
-                total: progress.total,
-                cancel: cancel.clone(),
-            },
-        ));
+    move |report| {
+        let update = match report {
+            Report::Arrived => Update::Arrived,
+            Report::History(folder, progress) => Update::Progress(
+                account.clone(),
+                Fetch {
+                    folder: folder.to_owned(),
+                    completed: progress.completed,
+                    total: progress.total,
+                    cancel: cancel.clone(),
+                },
+            ),
+        };
+        // A full channel drops this report; the end of the cycle covers it.
+        _ = updates.try_send(update);
     }
 }
 
@@ -433,7 +439,7 @@ async fn run(work: Loop, cancel: CancellationToken) {
                 .into_iter()
                 .collect();
         let cycle = cancel.child_token();
-        let emit = report_progress(&work, &cycle);
+        let emit = reporter(&work, &cycle);
         let result = work
             .access
             .sync_account(
@@ -598,8 +604,8 @@ mod tests {
         assert_eq!(next_wait(poll, false, true), Some(poll));
         // A poll shorter than the pause is never lengthened.
         assert_eq!(
-            next_wait(Duration::from_secs(2), true, true),
-            Some(Duration::from_secs(2))
+            next_wait(Duration::from_millis(200), true, true),
+            Some(Duration::from_millis(200))
         );
     }
 

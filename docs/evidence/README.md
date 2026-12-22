@@ -42,3 +42,7 @@ historical frontend evidence.
 The current interface, HTML and plain-text reading, dark mail and downloads in progress
 are recorded in [P06-daily-use.md](P06-daily-use.md). It supersedes the screenshots of
 earlier layouts, and the fixed coordinates in their scripts.
+
+The built-in local model, what it puts first and search by meaning are recorded in
+[P09-on-device-model.md](P09-on-device-model.md). It supersedes the model folder, the
+Related button and the opt-in described in earlier P06 and P09 records.

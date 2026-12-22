@@ -15,9 +15,9 @@ pub use lettre::Address;
 /// Maximum decoded editor body in the initial composer.
 pub const MAX_BODY_BYTES: usize = 256 * 1024;
 /// Maximum complete frozen MIME original, matching local message storage.
-pub const MAX_MESSAGE_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_MESSAGE_BYTES: usize = 32 * 1024 * 1024;
 /// Maximum decoded attachment bytes in one draft (leaves room for MIME encoding).
-pub const MAX_ATTACHMENT_BYTES: usize = 5 * 1024 * 1024;
+pub const MAX_ATTACHMENT_BYTES: usize = 20 * 1024 * 1024;
 /// Maximum attachments in one editable or frozen message.
 pub const MAX_ATTACHMENTS: usize = 16;
 

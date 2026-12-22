@@ -12,8 +12,8 @@ use rusqlite::params;
 use std::collections::BTreeMap;
 
 /// Change this when the readable source projection changes; combine with model policy.
-pub const PROJECTION_REVISION: &str = "readable-subject-body-32k-v1";
-const TEXT_BYTES: usize = 32 * 1024;
+pub const PROJECTION_REVISION: &str = "readable-subject-body-16k-v2";
+const TEXT_BYTES: usize = 16 * 1024;
 
 pub(super) const SCHEMA: &str = "
 CREATE TABLE semantic_pending (seq INTEGER PRIMARY KEY AUTOINCREMENT, message_id INTEGER NOT NULL UNIQUE);
@@ -26,8 +26,6 @@ END;
 /// Readable content for one bounded inference job, without opening/marking it Seen.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Source {
-    /// Owning account; the runtime must exclude disabled accounts.
-    pub account: String,
     /// Exact immutable original SHA-256, combined with projection/model policy.
     pub revision: String,
     /// Bounded decoded subject.
@@ -50,14 +48,14 @@ pub struct Item {
 pub struct Batch {
     /// Up to 32 queued changes.
     pub items: Vec<Item>,
-    /// Acknowledge through this sequence only after durable derived storage.
-    pub through: Option<i64>,
+    /// Acknowledge these changes only after durable derived storage.
+    pub changes: Vec<i64>,
     /// All queued changes, including this batch.
     pub queued: u64,
 }
 
 impl Store {
-    /// Read a small embedding batch without consuming lexical or semantic work.
+    /// Read a small embedding batch, newest mail first, without consuming any work.
     /// # Errors
     /// Rejects a size outside 1..=32 and reports storage failures.
     pub fn semantic_pending(&self, limit: u32) -> Result<Batch, Error> {
@@ -70,15 +68,18 @@ impl Store {
                     row.get(0)
                 })?;
         let mut query = self.connection.prepare_cached(
-            "SELECT p.seq,p.message_id,m.account_id,m.blob_hash,
-         substr(f.subject,1,32768),substr(f.body,1,32768),
-         length(CAST(f.subject AS BLOB))>32768 OR length(CAST(f.body AS BLOB))>32768
+            "SELECT p.seq,p.message_id,m.blob_hash,
+         substr(f.subject,1,16384),substr(f.body,1,16384),
+         length(f.subject)>16384 OR length(f.body)>16384
          OR COALESCE(json_extract(m.metadata,'$.status.body_truncated'),0)
          OR COALESCE(json_extract(m.metadata,'$.status.headers_truncated'),0)
-         FROM semantic_pending p LEFT JOIN messages m ON m.id=p.message_id
+         FROM (SELECT q.seq,q.message_id,o.received_at FROM semantic_pending q
+          LEFT JOIN messages o ON o.id=q.message_id
+          ORDER BY o.received_at DESC NULLS FIRST,q.seq DESC LIMIT ?1) p
+         LEFT JOIN messages m ON m.id=p.message_id
          LEFT JOIN message_search f ON f.rowid=p.message_id AND m.omitted IS NULL
          AND COALESCE(json_extract(m.metadata,'$.status.encrypted_unsupported'),0)=0
-         ORDER BY p.seq LIMIT ?1",
+         ORDER BY p.received_at DESC NULLS FIRST,p.seq DESC",
         )?;
         let mut rows = query.query([limit])?;
         let mut batch = Batch {
@@ -86,23 +87,22 @@ impl Store {
             ..Batch::default()
         };
         while let Some(row) = rows.next()? {
-            let subject: Option<String> = row.get(4)?;
+            let subject: Option<String> = row.get(3)?;
             let source = match subject {
                 Some(mut subject) => {
-                    let mut body: String = row.get(5)?;
+                    let mut body: String = row.get(4)?;
                     subject.truncate(subject.floor_char_boundary(TEXT_BYTES.min(subject.len())));
                     body.truncate(body.floor_char_boundary(TEXT_BYTES.min(body.len())));
                     Some(Source {
-                        account: row.get(2)?,
-                        revision: row.get(3)?,
+                        revision: row.get(2)?,
                         subject,
                         body,
-                        truncated: row.get(6)?,
+                        truncated: row.get(5)?,
                     })
                 }
                 None => None,
             };
-            batch.through = Some(row.get(0)?);
+            batch.changes.push(row.get(0)?);
             batch.items.push(Item {
                 id: row.get(1)?,
                 source,
@@ -111,15 +111,17 @@ impl Store {
         Ok(batch)
     }
 
-    /// Acknowledge only this consumer. A concurrent replacement has a later sequence.
+    /// Acknowledge only this consumer. A concurrent replacement has another sequence.
     /// # Errors
-    /// Rejects an invalid sequence and reports storage failures.
-    pub fn semantic_indexed(&mut self, through: i64) -> Result<(), Error> {
-        if through <= 0 {
+    /// Rejects oversized batches and reports storage failures.
+    pub fn semantic_indexed(&mut self, changes: &[i64]) -> Result<(), Error> {
+        if changes.len() > 32 {
             return Err(Error::InvalidInput);
         }
-        self.connection
-            .execute("DELETE FROM semantic_pending WHERE seq<=?1", [through])?;
+        self.connection.execute(
+            "DELETE FROM semantic_pending WHERE seq IN (SELECT value FROM json_each(?1))",
+            [serde_json::to_string(changes)?],
+        )?;
         Ok(())
     }
 
@@ -209,7 +211,6 @@ mod tests {
         assert_eq!(batch.queued, 1);
         assert_eq!(batch.items[0].id, id);
         let source = batch.items[0].source.as_ref().expect("readable");
-        assert_eq!(source.account, "a");
         assert_eq!(source.body, "Readable body.");
         assert_eq!(source.revision.len(), 64);
         let lexical = store.search_pending(1).expect("lexical");
@@ -219,7 +220,7 @@ mod tests {
         assert_eq!(store.semantic_pending(1).expect("independent"), batch);
         store.requeue_semantic().expect("model revision changed");
         store
-            .semantic_indexed(batch.through.expect("old semantic cursor"))
+            .semantic_indexed(&batch.changes)
             .expect("old acknowledgment");
         assert_eq!(
             store.semantic_pending(1).expect("replay retained").queued,
@@ -229,13 +230,9 @@ mod tests {
             store.search_pending(1).expect("lexical unchanged").queued,
             0
         );
-        let through = store
-            .semantic_pending(1)
-            .expect("batch")
-            .through
-            .expect("cursor");
+        let changes = store.semantic_pending(1).expect("batch").changes;
         store
-            .semantic_indexed(through)
+            .semantic_indexed(&changes)
             .expect("durable vector acknowledged");
         store.clear_cache("a").expect("remove unowned mail");
         assert_eq!(

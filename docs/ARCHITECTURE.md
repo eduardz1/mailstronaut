@@ -51,9 +51,9 @@ The root Cargo.toml owns metadata, dependencies, profiles and lint policy with
 | `mailstronaut-core` | Canonical identities, SQLite/blob ownership, MIME projections, threads, drafts/operations/reminders |
 | `mailstronaut-mail` | Standard TLS/IMAP/lettre SMTP/OAuth/credential adapters |
 | `mailstronaut-render` | Sanitized Blitz document, bounded message resources and CPU raster output, no window/network capabilities |
-| `mailstronaut-search` | Canonically fed Tantivy lexical/fuzzy index and revision-filtered, rebuildable USearch vector cache; explicit related-mail mode and off-thread inference owner |
-| `mailstronaut-models` | Hash-verified, explicitly installed CPU sentence encoder and bounded library-tokenized windows; no network/model downloads |
-| `mailstronaut-priority` | Bounded local priority/deadline rules, exact evidence spans and expiry decisions; model adoption remains a separate gate |
+| `mailstronaut-search` | Canonically fed Tantivy lexical/fuzzy index and revision-filtered, rebuildable USearch vector cache; related mail below word matches |
+| `mailstronaut-models` | The CPU sentence encoder that comes with the package, and the small attention classifier on top of it with its training data; no downloads |
+| `mailstronaut-priority` | Priority policy: rules, deadlines with exact evidence, expiry, and how far the classifier's opinion counts |
 
 Keep reusable backend behavior while replacing frontend-specific code directly;
 Git history preserves the old interface. Do not maintain two toolkits or a
@@ -172,35 +172,24 @@ about renewing doctoral registration even when it contains none of those query
 words. English/French/Italian paraphrase and cross-language retrieval are acceptance
 cases; fuzzy character matching alone cannot satisfy this requirement.
 
-Use one native search field, word search by default and an explicit Related mode, with
-useful matching snippets and unchanged account/folder/date/sender filter semantics.
+Use one native search field without modes: matching words first, then related mail under its own
+heading, with useful matching snippets and unchanged account/folder/date/sender filters.
 Conversation grouping must retain which original matched and open that original.
-Searching or loading result previews does not mark a message Seen. Show partial
-mail-cache/semantic-index coverage and an explicit unavailable-model state; local
-lexical/fuzzy search stays usable when semantic inference is disabled or absent.
-That degraded mode does not constitute completion of semantic search acceptance.
+Searching or loading result previews does not mark a message Seen. Word search never waits for the
+model and stays usable without it. [SEARCH.md](SEARCH.md#how-it-works-2026-12-22) describes the result.
 
-The optional runtime owner verifies the explicitly installed MiniLM, drains the
-independent canonical queue in eight-original batches and persists embeddings before
-acknowledging work. It never owns message actions. Canonical account/folder/date/
-sender/source revisions are checked before vector retrieval and again in the same
-SQL statement that projects the matching original. An account/model/analysis-cap
-change retires the owner; cancellation is checked between bounded model windows.
-
-Related mode uses the existing USearch cosine ordering with a development-derived
-0.371 floor and at most twenty originals. This is a shortlist of suggestions, not
-a probability of relevance. The frozen no-answer screen failed (4/12 false-positive
-queries), so do not silently substitute suggestions for empty word results or
-claim automatic no-answer acceptance. Quotes and fielded intent remain lexical.
-The native runtime reports indexing/excerpt coverage and unavailable installations;
-it neither downloads models nor requires the independent priority classifier.
+The runtime owner drains the independent canonical queue, newest mail first, and persists embeddings
+before acknowledging work. It never owns message actions. Canonical account/folder/date/sender/source
+revisions are checked before vector retrieval and again in the same SQL statement that projects the
+matching original. Cancellation is checked between bounded model windows. One model is shared by
+search and priority; it is loaded on demand and released when idle.
 
 Queries, readable email text, embeddings, indexing and retrieval remain on device.
 Choose a lightweight CPU multilingual encoder, an existing Rust inference/runtime
 path and maintained fuzzy/vector components after pinned-build and resource/quality
 proof. Search is independent of the priority classifier toggle or its classification
-head. Models are explicit, hashed installations; never upload a query/message or
-silently fetch weights. Semantic indexes are private, derived data keyed by account,
+head. The model is a hashed part of the package; never upload a query/message or
+fetch weights from the application. Semantic indexes are private, derived data keyed by account,
 original message and source/model revision. Incremental bounded indexing, invalidation,
 purge and rebuild must preserve user-owned drafts/reminders and exclude unavailable
 or encrypted text. Record held-out retrieval relevance and CPU/memory/index costs;
@@ -279,8 +268,8 @@ size errors, and off-network outbox recovery.
 
 The model supplies evidence, never authority over the mailbox. It cannot mark read,
 archive, delete, send, fetch a URL, or invoke tools. Analysis is local on CPU using
-Candle and a small multilingual NLI encoder; [CLASSIFIER.md](CLASSIFIER.md) defines
-the exact candidate, labels, bounded input, deadline parsing and validation gates.
+Candle, with the sentence encoder that search uses and a small classifier on top;
+[CLASSIFIER.md](CLASSIFIER.md) defines how it and the rules decide, deadline parsing and measurements.
 Show “Priority” as a separate highlighted grouping using GPUI Kit semantic theme surfaces,
 an icon and text; the supplied iOS image is a behavior reference, not an asset or
 layout to copy. Retain normal inbox access and a control to dismiss priority.

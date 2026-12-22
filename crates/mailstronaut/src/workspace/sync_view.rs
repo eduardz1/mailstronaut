@@ -22,6 +22,7 @@ use super::{View, Workspace};
 use crate::mail_sync::{Failure, Fetch, Update};
 
 const FIRST_MAIL_INTERVAL: Duration = Duration::from_secs(1);
+const ARRIVAL_INTERVAL: Duration = Duration::from_millis(700);
 /// Conversations which fill a list; the end of the cycle brings the rest.
 const FIRST_MAIL_ENOUGH: usize = 30;
 
@@ -38,6 +39,7 @@ pub(super) struct Status {
     pub(super) requested: bool,
     updated: String,
     first_mail: Task<()>,
+    arrivals: Option<Task<()>>,
 }
 
 impl Default for Status {
@@ -51,6 +53,7 @@ impl Default for Status {
             requested: false,
             updated: String::new(),
             first_mail: Task::ready(()),
+            arrivals: None,
         }
     }
 }
@@ -63,6 +66,10 @@ impl Workspace {
                 if self.browse.loaded == 0 {
                     self.show_first_mail(window, cx);
                 }
+            }
+            Update::Arrived => {
+                self.show_arrivals(window, cx);
+                return;
             }
             Update::Progress(account, progress) => {
                 if self.sync.paused.contains(&account) {
@@ -135,6 +142,31 @@ impl Workspace {
                 }
             }
         });
+    }
+
+    /// New mail appears as soon as it is saved, at most once per interval: one arrival is
+    /// often followed by more, and each look at the mailbox has a cost.
+    fn show_arrivals(&mut self, window: &Window, cx: &Context<Self>) {
+        if self.sync.arrivals.is_some() {
+            return;
+        }
+        self.sync.arrivals = Some(cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(ARRIVAL_INTERVAL).await;
+                let shown = this.update_in(cx, |this, window, cx| {
+                    // A look in progress must finish: starting over could go on forever.
+                    if this.list.read(cx).delegate().loading {
+                        return false;
+                    }
+                    this.sync.arrivals = None;
+                    this.refresh_rows(window, cx);
+                    true
+                });
+                if !matches!(shown, Ok(false)) {
+                    return;
+                }
+            }
+        }));
     }
 
     pub(super) fn sync_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {

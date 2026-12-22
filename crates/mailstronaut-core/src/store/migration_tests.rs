@@ -339,3 +339,32 @@ fn reminder_upgrade_binds_one_legacy_record_and_preserves_ambiguous_or_missing_t
     assert_eq!(records[0].generation, 1);
     assert_eq!(scalar(&old, "SELECT count(*) FROM drafts"), 1);
 }
+
+#[test]
+fn upgrading_schema_seventeen_takes_links_out_of_stored_previews() {
+    let root = tempfile::tempdir().expect("profile");
+    drop(Store::open(root.path()).expect("store"));
+    let database = Connection::open(root.path().join("mail.sqlite3")).expect("database");
+    database
+        .execute_batch(
+            "INSERT INTO accounts(id) VALUES('a');
+             INSERT INTO messages(id,account_id,subject,preview,blob_hash,received_at,sender)
+              VALUES (1,'a','','https://example.test/ Hello','x',0,''),(2,'a','','','y',0,'');
+             INSERT INTO message_search(rowid,subject,addresses,body)
+              VALUES (1,'','','https://example.test/ Hello Ada'),(2,'','','Encrypted');
+             PRAGMA user_version=17;",
+        )
+        .expect("schema seventeen");
+    drop(database);
+    let upgraded = Store::open(root.path()).expect("upgrade");
+    let mut query = upgraded
+        .connection
+        .prepare("SELECT preview FROM messages ORDER BY id")
+        .expect("query");
+    let previews: Vec<String> = query
+        .query_map([], |row| row.get(0))
+        .expect("rows")
+        .collect::<Result<_, _>>()
+        .expect("previews");
+    assert_eq!(previews, ["Hello Ada", ""]);
+}

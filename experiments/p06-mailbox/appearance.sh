@@ -11,21 +11,8 @@ capture appearance-dark-settings
 wtype -M ctrl -M shift d -m shift -m ctrl -s 400
 capture appearance-light-settings
 click 310 126
-wtype 'local models' -s 400
+wtype 'attention' -s 400
 capture appearance-local-models
-if [[ ${MAILSTRONAUT_PREFERENCES_GUI:-0} == 1 ]]; then
-  model="$root/synthetic-model"
-  mkdir -p "$model"
-  click 1130 418; wtype "$model" -s 150
-  click 1130 500; wtype 'synthetic-revision' -s 150
-  capture appearance-model-staged
-  click 275 783
-  sleep .7
-  "$binary" config export --path "$config" > "$root/model-saved.nix"
-  grep -Fq "modelDirectory = \"$model\";" "$root/model-saved.nix"
-  grep -Fq 'modelRevision = "synthetic-revision";' "$root/model-saved.nix"
-  capture appearance-model-saved
-fi
 check_seen
 wtype -M ctrl n -m ctrl -s 400
 capture appearance-compose

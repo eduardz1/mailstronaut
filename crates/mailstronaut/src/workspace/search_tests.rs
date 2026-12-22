@@ -65,7 +65,6 @@ async fn prefix(
     conversation_prefix(
         store,
         Some(index),
-        None,
         vec!["a".into()],
         Scope::Inbox,
         "budget".into(),

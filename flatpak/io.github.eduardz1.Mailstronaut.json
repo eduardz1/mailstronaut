@@ -11,7 +11,9 @@
   "finish-args": [
     "--socket=wayland",
     "--share=network",
-    "--device=dri"
+    "--device=dri",
+    "--env=CANDLE_NUM_THREADS=1",
+    "--env=MAILSTRONAUT_MODEL_DIR=/app/share/mailstronaut/model"
   ],
   "build-options": {
     "append-path": "/usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm22/bin",
@@ -62,6 +64,55 @@
           "path": "../flatpak/build-app.sh",
           "dest": "app",
           "dest-filename": "build-app.sh"
+        },
+        {
+          "type": "file",
+          "url": "https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2/resolve/e8f8c211226b894fcb81acc59f3b34ba3efd5f42/1_Pooling/config.json",
+          "sha256": "4be450dde3b0273bb9787637cfbd28fe04a7ba6ab9d36ac48e92b11e350ffc23",
+          "dest": "model/1_Pooling",
+          "dest-filename": "config.json"
+        },
+        {
+          "type": "file",
+          "url": "https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2/resolve/e8f8c211226b894fcb81acc59f3b34ba3efd5f42/config.json",
+          "sha256": "6300193cb75e01cf80c96decef7187dfb33094d97cc1490b7ead6ff134476e4e",
+          "dest": "model",
+          "dest-filename": "config.json"
+        },
+        {
+          "type": "file",
+          "url": "https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2/resolve/e8f8c211226b894fcb81acc59f3b34ba3efd5f42/model.safetensors",
+          "sha256": "eaa086f0ffee582aeb45b36e34cdd1fe2d6de2bef61f8a559a1bbc9bd955917b",
+          "dest": "model",
+          "dest-filename": "model.safetensors"
+        },
+        {
+          "type": "file",
+          "url": "https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2/resolve/e8f8c211226b894fcb81acc59f3b34ba3efd5f42/sentence_bert_config.json",
+          "sha256": "70f4448f31320443fe3557cacea5abf2dcc4915dda8c80646bec9f3bb0aa5a1f",
+          "dest": "model",
+          "dest-filename": "sentence_bert_config.json"
+        },
+        {
+          "type": "file",
+          "url": "https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2/resolve/e8f8c211226b894fcb81acc59f3b34ba3efd5f42/special_tokens_map.json",
+          "sha256": "378eb3bf733eb16e65792d7e3fda5b8a4631387ca04d2015199c4d4f22ae554d",
+          "dest": "model",
+          "dest-filename": "special_tokens_map.json"
+        },
+        {
+          "type": "file",
+          "url": "https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2/resolve/e8f8c211226b894fcb81acc59f3b34ba3efd5f42/tokenizer.json",
+          "sha256": "2c3387be76557bd40970cec13153b3bbf80407865484b209e655e5e4729076b8",
+          "dest": "model",
+          "dest-filename": "tokenizer.json"
+        },
+        {
+          "type": "file",
+          "url": "https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2/resolve/e8f8c211226b894fcb81acc59f3b34ba3efd5f42/tokenizer_config.json",
+          "sha256": "5036ea374ffedd706e3bef33e2e0d6953cb868ef8a490e76e32ba0faa37a6b9b",
+          "dest": "model",
+          "dest-filename": "tokenizer_config.json"
         }
       ]
     }

@@ -3,12 +3,13 @@
 use std::{path::PathBuf, sync::Arc};
 
 use gpui::component::{
-    Disableable as _,
+    ActiveTheme as _, Disableable as _,
     alert::Alert,
     button::{Button, ButtonVariants as _},
     clipboard::Clipboard,
     combobox::{Combobox, ComboboxEvent, ComboboxState},
     description_list::DescriptionList,
+    label::Label,
     searchable_list::SearchableVec,
     setting::{NumberFieldOptions, SelectIndex, SettingField, SettingGroup, SettingItem},
     time_field::{HourCycle, TimeField, TimeFieldEvent, TimeFieldState},
@@ -16,8 +17,7 @@ use gpui::component::{
 };
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, IntoElement as _, ParentElement as _,
-    PathPromptOptions, SharedString, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, px,
+    SharedString, Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 use mailstronaut_config::{Account, Appearance, Config, native, persistence, source::Ownership};
 use serde_json::{Value, json};
@@ -25,15 +25,6 @@ use tokio::runtime::Runtime;
 use tokio_util::sync::CancellationToken;
 
 const SYSTEM_ZONE: &str = "System time zone";
-const MODEL_SEARCH: [&str; 6] = [
-    "priority",
-    "local models",
-    "model revision",
-    "model directory",
-    "classifier",
-    "ML",
-];
-
 pub enum Event {
     Changed,
     Saved(u64),
@@ -63,11 +54,7 @@ struct Values {
     zone: String,
     morning: String,
     evening: String,
-    meaning: bool,
-    meaning_directory: String,
     priority: bool,
-    model_directory: String,
-    model_revision: String,
 }
 
 impl Values {
@@ -88,11 +75,7 @@ impl Values {
             zone: config.time_zone.clone().unwrap_or_default(),
             morning: config.reminders.morning.clone(),
             evening: config.reminders.evening.clone(),
-            meaning: config.search.semantic,
-            meaning_directory: config.search.model_directory.clone().unwrap_or_default(),
             priority: config.priority.enabled,
-            model_directory: config.priority.model_directory.clone().unwrap_or_default(),
-            model_revision: config.priority.model_revision.clone().unwrap_or_default(),
         }
     }
 
@@ -166,29 +149,8 @@ impl Values {
                 json!({"reminders": {"evening": self.evening.trim()}}),
             );
         }
-        if self.meaning != baseline.meaning || self.meaning_directory != baseline.meaning_directory
-        {
-            let directory = self.meaning_directory.trim();
-            native::merge(
-                &mut patch,
-                json!({"search": {"semantic": self.meaning, "modelDirectory": if directory.is_empty() { None } else { Some(directory) }}}),
-            );
-        }
         if self.priority != baseline.priority {
             native::merge(&mut patch, json!({"priority": {"enabled": self.priority}}));
-        }
-        if self.model_directory != baseline.model_directory
-            || self.model_revision != baseline.model_revision
-        {
-            let directory = self.model_directory.trim();
-            let revision = self.model_revision.trim();
-            native::merge(
-                &mut patch,
-                json!({"priority": {
-                    "modelDirectory": if directory.is_empty() { None } else { Some(directory) },
-                    "modelRevision": if revision.is_empty() { None } else { Some(revision) }
-                }}),
-            );
         }
         Ok(patch)
     }
@@ -201,7 +163,6 @@ enum Operation {
     Saving,
     AddingAccount,
     Initializing,
-    ChoosingSearchModel,
 }
 
 enum Destination {
@@ -523,7 +484,7 @@ impl Preferences {
         {
             Ownership::Managed.label()
         } else if self.snapshot.ownership == Ownership::AppOwned {
-            "Editable native Nix file · Home Manager declarations reapply on activation"
+            "These settings are saved to this Nix file. Home Manager declarations apply again on activation."
         } else {
             self.snapshot.ownership.label()
         }
@@ -669,118 +630,48 @@ impl Preferences {
             )
     }
 
-    pub fn search(
+    /// Everything here runs on this computer, so there is only something to turn off.
+    pub fn priority(
         view: &Entity<Self>,
         cx: &App,
-        state: Option<crate::mail_semantic::State>,
+        related: Option<crate::mail_semantic::State>,
     ) -> SettingGroup {
-        let disabled = !view.read(cx).editable() || view.read(cx).busy();
-        let (enabled, set_enabled) = Self::bind(view, |v| v.meaning, |v, value| v.meaning = value);
-        let (directory, set_directory) = Self::bind::<SharedString>(
-            view,
-            |v| v.meaning_directory.clone().into(),
-            |v, value| v.meaning_directory = value.to_string(),
-        );
-        let chooser = view.clone();
-        SettingGroup::new().title("Search")
-            .item(SettingItem::new("Search by meaning", SettingField::switch(enabled,set_enabled))
-                .description("Enable the Related search button for cross-language suggestions. Results may include unrelated mail. Runs on this device; quotes keep searches literal.")
-                .keywords(["semantic", "meaning", "search", "model"]).disabled(disabled))
-            .item(SettingItem::new("Search model directory", SettingField::input(directory,set_directory))
-                .description("Explicitly install the pinned semantic-model Nix package and use its directory. No automatic downloads; independent of priority mail.")
-                .keywords(["semantic", "meaning", "search", "model"]).disabled(disabled))
-            .item(SettingItem::new("Installed search model", SettingField::render(move |options, _, _| {
-                let chooser = chooser.clone();
-                Button::new("choose-search-model").label("Choose folder…").disabled(options.is_disabled())
-                    .on_click(move |_, window, cx| chooser.update(cx, |this, cx| this.choose_search_model(window, cx)))
-            })).keywords(["semantic", "meaning", "search", "model"]).disabled(disabled))
-            .item(SettingItem::render(move |_,_,_| {
-                match &state {
-                    Some(state) if matches!(state, crate::mail_semantic::State::Unavailable(_)) => Alert::warning("meaning-model-state",state.label()),
-                    Some(state) => Alert::info("meaning-model-state",state.label()),
-                    None => Alert::info("meaning-model-state","Meaning search is disabled. Save preferences to apply changes."),
-                }
-            }).keywords(["meaning", "semantic", "search", "model"]))
-    }
-
-    fn choose_search_model(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if !self.editable() || self.busy() {
-            return;
-        }
-        self.operation = Operation::ChoosingSearchModel;
-        let generation = self.generation;
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Choose the installed search model folder".into()),
-        });
-        cx.emit(Event::Changed);
-        cx.spawn_in(window, async move |this, cx| {
-            let chosen = paths.await;
-            _ = this.update_in(cx, |this, _, cx| {
-                if this.generation != generation || this.operation != Operation::ChoosingSearchModel
-                {
-                    return;
-                }
-                this.operation = Operation::Idle;
-                match chosen {
-                    Ok(Ok(None)) => {}
-                    Ok(Ok(Some(paths))) => {
-                        let path = match paths.as_slice() {
-                            [path] if path.is_absolute() => path.to_str(),
-                            _ => None,
-                        };
-                        if let Some(path) = path {
-                            if let Some(draft) = &mut this.draft {
-                                path.clone_into(&mut draft.meaning_directory);
-                                this.error = None;
-                            }
-                        } else {
-                            this.error =
-                                Some("Choose one folder with an absolute UTF-8 path.".into());
-                        }
-                    }
-                    _ => {
-                        this.error = Some(
-                            "Unable to choose a model folder. The current setting was preserved."
-                                .into(),
-                        );
-                    }
-                }
-                cx.emit(Event::Changed);
-            });
-        })
-        .detach();
-    }
-
-    pub fn priority(view: &Entity<Self>, cx: &App) -> SettingGroup {
+        const KEYWORDS: [&str; 7] = [
+            "priority",
+            "attention",
+            "deadline",
+            "model",
+            "related",
+            "search",
+            "private",
+        ];
         let disabled = !view.read(cx).editable() || view.read(cx).busy();
         let (enabled, set_enabled) =
             Self::bind(view, |v| v.priority, |v, value| v.priority = value);
-        let (directory, set_directory) = Self::bind::<SharedString>(
-            view,
-            |v| v.model_directory.clone().into(),
-            |v, value| v.model_directory = value.to_string(),
+        let related = related.map_or_else(
+            || "This installation has no language model, so simpler rules decide what needs attention and search finds only the words you type.".to_owned(),
+            crate::mail_semantic::State::label,
         );
-        let (revision, set_revision) = Self::bind::<SharedString>(
-            view,
-            |v| v.model_revision.clone().into(),
-            |v, value| v.model_revision = value.to_string(),
-        );
-        SettingGroup::new().title("Priority and local models")
-            .item(SettingItem::render(|_, _, _| Alert::info("local-model-status",
-                "Priority currently uses local rules. Model inference is not implemented yet; model declarations below are reserved and do not load or download a model."))
-                .keywords(MODEL_SEARCH))
-            .item(SettingItem::new("Priority mail", SettingField::switch(enabled, set_enabled))
-                .description("Use local rules to highlight unread, time-sensitive mail.")
-                .keywords(MODEL_SEARCH).disabled(disabled))
-            .item(SettingItem::new("Local model directory", SettingField::input(directory, set_directory))
-                .description("Optional absolute path. Set together with a pinned revision; no automatic downloads.")
-                .keywords(MODEL_SEARCH).disabled(disabled))
-            .item(SettingItem::new("Model revision", SettingField::input(revision, set_revision))
-                .description("The exact model revision for your native Nix declaration. Not executed by this build.")
-                .keywords(MODEL_SEARCH).disabled(disabled))
+        SettingGroup::new()
+            .title("On this device")
+            .description("Mailstronaut reads your mail on this computer only. Nothing is sent anywhere.")
+            .item(
+                SettingItem::new(
+                    "Show what needs attention",
+                    SettingField::switch(enabled, set_enabled),
+                )
+                .description("Unread mail that asks you for something or has a deadline comes first, until you read it or it expires.")
+                .keywords(KEYWORDS)
+                .disabled(disabled),
+            )
+            .item(
+                SettingItem::render(move |_, _, cx| {
+                    Label::new(related.clone())
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                })
+                .keywords(KEYWORDS),
+            )
     }
 
     pub fn times(view: &Entity<Self>, cx: &App) -> SettingGroup {
@@ -1022,33 +913,6 @@ mod tests {
             baseline.patch(&changed).expect("disable"),
             json!({"background": {"enabled": false}})
         );
-    }
-
-    #[test]
-    fn model_preferences_patch_only_changed_fields_and_clear_pair() {
-        let config: Config =
-            serde_json::from_value(json!({"schemaVersion": 1, "accounts": []})).expect("config");
-        let baseline = Values::from_config(&config);
-        let mut draft = baseline.clone();
-        draft.priority = false;
-        draft.model_directory = " /models/local-classifier ".into();
-        draft.model_revision = " pinned-revision ".into();
-        assert_eq!(
-            draft.patch(&baseline).expect("patch"),
-            json!({"priority": {
-                "enabled": false, "modelDirectory": "/models/local-classifier", "modelRevision": "pinned-revision"
-            }})
-        );
-        let mut cleared = draft.clone();
-        cleared.model_directory.clear();
-        cleared.model_revision.clear();
-        assert_eq!(
-            cleared.patch(&draft).expect("clear"),
-            json!({"priority": {
-                "modelDirectory": null, "modelRevision": null
-            }})
-        );
-        assert_eq!(draft.patch(&draft).expect("unchanged"), json!({}));
     }
 
     #[test]

@@ -1,4 +1,28 @@
-# Strong search: library research and adoption gate
+# Search
+
+## How it works (2026-12-22)
+
+There is one search field and no mode to choose. Messages that contain the words come first: Tantivy
+finds them, also with typing mistakes. Below them, under **Related**, comes mail that is about the same
+thing in other words or another language. Quotes, `from:` and `subject:` ask for exactly that, and get
+nothing else.
+
+- The model comes with the package (`MAILSTRONAUT_MODEL_DIR`), so there is nothing to install, choose
+  or configure. The application never downloads it. Without it, search finds only words.
+- It reads the newest mail first, in the background, on two low-priority threads: at most three
+  overlapping windows of 128 tokens for each message, without links, style sheets and invisible padding.
+- It is loaded when there is something to read and released after a minute without work. Its word table,
+  four fifths of the model, is read from the file where needed instead of being kept in memory.
+- Vectors are kept in a private SQLite cache with a USearch graph, keyed by the hash of each original.
+  Scope and filters are applied before the result limit, and an outdated vector is never a match.
+- A similarity floor decides what counts as related. It is a judgement about usefulness, not a
+  probability: the frozen no-answer screen below failed at a lower floor. That is why related mail
+  is always labelled, always below real matches, and never mixed with them.
+
+Everything below is the research that led here, as it was written at the time. Where it speaks of an
+explicit Related mode, `search.semantic` or `search.modelDirectory`, this section replaces it.
+
+## Library research and adoption gate
 
 Initial research date: 2026-10-30. Tantivy lexical/fuzzy search is now integrated;
 the model comparisons below preserve the research history. Explicit native Related
@@ -95,6 +119,9 @@ is needed. This prevents newer matches in other folders starving a selected scop
 The store rechecks membership at projection time. Ranked prefix refresh follows
 original identity across exact/prefix tiers rather than comparing dates across
 ranks. [Scope and refresh evidence](evidence/P06-search-scope.md).
+
+Typo fallback loosens only words that no mail in the scope contains. Loosening every word
+answered a correctly spelled query with mail that merely resembles it.
 
 ## Original recommendation, before the measurements above
 

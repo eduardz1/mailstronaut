@@ -5,9 +5,10 @@
 //! text that could be read back, and nothing here touches a network.
 //!
 //! Results come in tiers, newest first within each: whole words, then word beginnings.
-//! Only when neither finds anything are typos corrected, because a correctly spelled word
-//! should not bring back everything that merely looks like it. Relevance scoring is not
-//! used, because recency predicts what a person wants in mail better than term frequency.
+//! Only when neither finds anything are typos corrected, and only in words that no mail
+//! contains, because a correctly spelled word should not bring back everything that merely
+//! looks like it. Relevance scoring is not used, because recency predicts what a person
+//! wants in mail better than term frequency.
 
 pub mod excerpt;
 pub mod semantic;
@@ -291,7 +292,8 @@ impl Index {
 
     /// Message IDs matching a query in these accounts, best tier first and newest first
     /// within it. Quotes make an exact phrase, and `from:` and `subject:` restrict a part.
-    /// Word beginnings are searched too, and typos are corrected only if nothing else matched.
+    /// Word beginnings are searched too. If nothing matches, words that no mail contains are
+    /// taken for typos.
     ///
     /// # Errors
     /// Rejects oversized queries and control characters, and reports storage failures.
@@ -333,36 +335,14 @@ impl Index {
         }
         let searcher = self.reader.searcher();
         let mut hits = Vec::new();
-        for tier in [Tier::Whole, Tier::Beginning, Tier::Typo] {
-            // An all-exact query has only one reading, so one pass answers it.
-            if tier != Tier::Whole && parts.iter().all(|part| part.exact) {
-                break;
-            }
-            if tier == Tier::Typo && !hits.is_empty() {
-                break;
-            }
-            let mut clauses: Vec<(Occur, Box<dyn Query>)> =
-                vec![(Occur::Must, Box::new(self.query(&parts, accounts, tier)))];
-            if filter.received_from.is_some() || filter.received_before.is_some() {
-                let lower = filter.received_from.map_or(Bound::Unbounded, |value| {
-                    Bound::Included(Term::from_field_i64(self.fields.received_at, value))
-                });
-                let upper = filter.received_before.map_or(Bound::Unbounded, |value| {
-                    Bound::Excluded(Term::from_field_i64(self.fields.received_at, value))
-                });
-                clauses.push((Occur::Must, Box::new(RangeQuery::new(lower, upper))));
-            }
-            if !filter.sender.is_empty() {
-                let pattern = format!(".*{}.*", regex::escape(&filter.sender.to_ascii_lowercase()));
-                clauses.push((
-                    Occur::Must,
-                    Box::new(
-                        RegexQuery::from_pattern(&pattern, self.fields.sender_literal)
-                            .map_err(|_| Error::InvalidQuery)?,
-                    ),
-                ));
-            }
-            let query = BooleanQuery::new(clauses);
+        // An all-exact query has only one reading, so one pass answers it.
+        let tiers: &[Tier] = if parts.iter().all(|part| part.exact) {
+            &[Tier::Whole]
+        } else {
+            &[Tier::Whole, Tier::Beginning]
+        };
+        for tier in tiers {
+            let query = self.filtered(&parts, |_| *tier, accounts, filter)?;
             for id in Self::newest(&searcher, &query, limit, filter.originals.as_ref())? {
                 if hits.len() < limit && !hits.contains(&id) {
                     hits.push(id);
@@ -372,7 +352,64 @@ impl Index {
                 break;
             }
         }
-        Ok(hits)
+        if !hits.is_empty() || parts.is_empty() {
+            return Ok(hits);
+        }
+        // Only a word that no mail here contains can be a typo. Loosening the others as well
+        // would answer "bicycle tyre" with whatever mentions a cycle and a type.
+        let mut misspelled = Vec::with_capacity(parts.len());
+        for part in &parts {
+            let alone = std::slice::from_ref(part);
+            let query = self.filtered(alone, |_| Tier::Beginning, accounts, filter)?;
+            misspelled.push(
+                !part.exact
+                    && Self::newest(&searcher, &query, 1, filter.originals.as_ref())?.is_empty(),
+            );
+        }
+        if !misspelled.contains(&true) {
+            return Ok(hits);
+        }
+        let tier = |index: usize| {
+            if misspelled[index] {
+                Tier::Typo
+            } else {
+                Tier::Beginning
+            }
+        };
+        let query = self.filtered(&parts, tier, accounts, filter)?;
+        Self::newest(&searcher, &query, limit, filter.originals.as_ref())
+    }
+
+    /// All parts, each read in its own tier, within the accounts and the filter.
+    fn filtered(
+        &self,
+        parts: &[Part],
+        tier: impl Fn(usize) -> Tier,
+        accounts: &[String],
+        filter: &Filter,
+    ) -> Result<BooleanQuery, Error> {
+        let mut clauses: Vec<(Occur, Box<dyn Query>)> =
+            vec![(Occur::Must, Box::new(self.query(parts, accounts, tier)))];
+        if filter.received_from.is_some() || filter.received_before.is_some() {
+            let lower = filter.received_from.map_or(Bound::Unbounded, |value| {
+                Bound::Included(Term::from_field_i64(self.fields.received_at, value))
+            });
+            let upper = filter.received_before.map_or(Bound::Unbounded, |value| {
+                Bound::Excluded(Term::from_field_i64(self.fields.received_at, value))
+            });
+            clauses.push((Occur::Must, Box::new(RangeQuery::new(lower, upper))));
+        }
+        if !filter.sender.is_empty() {
+            let pattern = format!(".*{}.*", regex::escape(&filter.sender.to_ascii_lowercase()));
+            clauses.push((
+                Occur::Must,
+                Box::new(
+                    RegexQuery::from_pattern(&pattern, self.fields.sender_literal)
+                        .map_err(|_| Error::InvalidQuery)?,
+                ),
+            ));
+        }
+        Ok(BooleanQuery::new(clauses))
     }
 
     fn newest(
@@ -467,7 +504,12 @@ impl Index {
         }
     }
 
-    fn query(&self, parts: &[Part], accounts: &[String], tier: Tier) -> BooleanQuery {
+    fn query(
+        &self,
+        parts: &[Part],
+        accounts: &[String],
+        tier: impl Fn(usize) -> Tier,
+    ) -> BooleanQuery {
         let accounts = accounts
             .iter()
             .map(|account| {
@@ -479,11 +521,11 @@ impl Index {
             .collect();
         let mut clauses: Vec<(Occur, Box<dyn Query>)> =
             vec![(Occur::Must, Box::new(BooleanQuery::new(accounts)))];
-        clauses.extend(parts.iter().map(|part| {
+        clauses.extend(parts.iter().enumerate().map(|(index, part)| {
             let matches = part
                 .fields
                 .iter()
-                .map(|field| (Occur::Should, Self::clause(*field, part, tier)))
+                .map(|field| (Occur::Should, Self::clause(*field, part, tier(index))))
                 .collect();
             let query: Box<dyn Query> = Box::new(BooleanQuery::new(matches));
             (Occur::Must, query)

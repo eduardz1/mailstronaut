@@ -18,6 +18,7 @@ blitz-paint.workspace = true
 blitz-traits.workspace = true
 anyrender.workspace = true
 anyrender_vello_cpu.workspace = true
+parley.workspace = true
 peniko.workspace = true
 image.workspace = true
 uuid.workspace = true

@@ -16,6 +16,7 @@ mod instance;
 #[cfg(test)]
 mod lifecycle_tests;
 mod link_portal;
+mod local_model;
 mod mail_notify;
 mod mail_priority;
 mod mail_search;

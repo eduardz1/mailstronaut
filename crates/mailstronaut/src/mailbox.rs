@@ -1,6 +1,7 @@
 //! Standard GPUI Kit list; selection never authorizes reading a message.
 
 use std::{
+    cmp::Ordering,
     collections::{HashMap, HashSet},
     rc::Rc,
 };
@@ -254,6 +255,8 @@ pub struct Rows {
     pub items: Vec<Row>,
     /// The priority group, shown above the mailbox only when it has something in it.
     pub priority: Priority,
+    /// Mail that is about the search without containing its words, below what does.
+    pub related: Vec<Row>,
     /// Whether the user asked for every conversation that needs attention.
     pub show_all_priority: bool,
     pub loading: bool,
@@ -285,6 +288,7 @@ impl Rows {
         self.items
             .iter()
             .chain(&self.priority.rows)
+            .chain(&self.related)
             .find(|row| row.account == target.account && row.id == target.id)
     }
     /// Append metadata without duplicating canonical conversations or ungrouped originals.
@@ -349,18 +353,32 @@ impl Rows {
         }
     }
 
+    /// Show mail related to the search, except what is already listed.
+    pub fn relate(&mut self, mut rows: Vec<Row>) {
+        rows.retain(|row| !self.items.iter().any(|other| other.same_group(row)));
+        self.related = rows;
+    }
+
+    /// Related mail waits until every message with the words is listed, so it never moves.
+    const fn shows_related(&self) -> bool {
+        !self.related.is_empty() && !self.more
+    }
+
     fn positions(&self) -> impl Iterator<Item = (&Row, Pixels)> {
-        let header = if self.priority.rows.is_empty() {
+        let header = if self.priority.rows.is_empty() && !self.shows_related() {
             px(0.)
         } else {
             SECTION_HEIGHT
         };
-        let mailbox = self
-            .priority
-            .rows
-            .iter()
-            .fold(header, |y, _| y + ROW_HEIGHT)
-            + header;
+        let mailbox = if self.priority.rows.is_empty() {
+            header
+        } else {
+            self.priority
+                .rows
+                .iter()
+                .fold(header, |y, _| y + ROW_HEIGHT)
+                + header
+        };
         let positions = || {
             move |y: &mut Pixels, row| {
                 let here = *y;
@@ -401,19 +419,28 @@ impl Rows {
     }
 
     pub fn row(&self, index: IndexPath) -> Option<&Row> {
-        if index.section == self.mailbox_section() {
-            self.items.get(index.row)
-        } else {
-            self.priority.rows.get(index.row)
+        self.section(index.section).get(index.row)
+    }
+
+    fn section(&self, section: usize) -> &[Row] {
+        match section.cmp(&self.mailbox_section()) {
+            Ordering::Less => &self.priority.rows,
+            Ordering::Equal => &self.items,
+            Ordering::Greater => &self.related,
         }
     }
 
     fn position(&self, row: Row, aliases: &HashMap<i64, i64>) -> Option<IndexPath> {
         let row = row.resolve_merge(aliases);
         let find = |rows: &[Row]| rows.iter().position(|other| other.same_group(&row));
-        find(&self.priority.rows).map(IndexPath::new).or_else(|| {
-            find(&self.items).map(|found| IndexPath::new(found).section(self.mailbox_section()))
-        })
+        let mailbox = self.mailbox_section();
+        [
+            (0, &self.priority.rows),
+            (mailbox, &self.items),
+            (mailbox + 1, &self.related),
+        ]
+        .into_iter()
+        .find_map(|(section, rows)| Some(IndexPath::new(find(rows)?).section(section)))
     }
 }
 
@@ -452,7 +479,9 @@ pub fn replace_with_priority(
         .selected_index()
         .and_then(|index| list.delegate().row(index).cloned());
     rows.retain(|row| !priority.rows.iter().any(|other| other.same_group(row)));
+    let related = std::mem::take(&mut list.delegate_mut().related);
     list.delegate_mut().items = rows;
+    list.delegate_mut().relate(related);
     list.delegate_mut().priority = priority;
     list.delegate_mut().loading = false;
     list.delegate_mut().more = false;
@@ -470,15 +499,11 @@ impl ListDelegate for Rows {
     type Item = ListItem;
 
     fn sections_count(&self, _: &App) -> usize {
-        self.mailbox_section() + 1
+        self.mailbox_section() + 1 + usize::from(self.shows_related())
     }
 
     fn items_count(&self, section: usize, _: &App) -> usize {
-        if section == self.mailbox_section() {
-            self.items.len()
-        } else {
-            self.priority.rows.len()
-        }
+        self.section(section).len()
     }
 
     fn render_section_header(
@@ -487,10 +512,17 @@ impl ListDelegate for Rows {
         _: &mut Window,
         cx: &mut Context<ListState<Self>>,
     ) -> Option<impl IntoElement> {
-        if self.priority.rows.is_empty() {
-            return None;
-        }
-        let (title, show_all) = if section == self.mailbox_section() {
+        let mailbox = self.mailbox_section();
+        let (title, show_all) = if section > mailbox {
+            ("Related", None)
+        } else if self.priority.rows.is_empty() {
+            // The list gives every section the first one's header height, so either all of
+            // them have a header or none does.
+            if !self.shows_related() {
+                return None;
+            }
+            ("Matches", None)
+        } else if section == mailbox {
             ("Everything else", None)
         } else {
             let show_all = self
@@ -534,7 +566,7 @@ impl ListDelegate for Rows {
         let row = self.row(index)?;
         let today = mailbox_today(&self.time_zone);
         let due = row.due.as_deref().map(|due| due_label(due, today));
-        let priority = index.section != self.mailbox_section();
+        let priority = index.section < self.mailbox_section();
         let received = short_date(row.received_at, &self.time_zone, today);
         let account = self.account_names.get(&row.account).cloned();
         let dismiss = priority
@@ -827,6 +859,24 @@ mod tests {
             [1, 3],
             "an expired one leaves even while open"
         );
+    }
+
+    #[test]
+    fn related_mail_comes_last_and_never_repeats_what_is_listed() {
+        let mut rows = Rows {
+            items: vec![row("a", 1, Some(10)), row("a", 2, None)],
+            more: true,
+            ..Rows::default()
+        };
+        rows.relate(vec![row("a", 3, Some(10)), row("a", 4, None)]);
+        assert_eq!(rows.related.len(), 1);
+        assert!(!rows.shows_related(), "more matches are still to come");
+        rows.more = false;
+        assert!(rows.shows_related());
+        let found = rows.position(row("a", 4, None), &HashMap::new());
+        let expected = gpui::component::IndexPath::new(0).section(1);
+        assert_eq!(found, Some(expected));
+        assert_eq!(rows.row(expected).map(|row| row.id), Some(4));
     }
 
     #[test]

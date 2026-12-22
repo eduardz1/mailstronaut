@@ -3,6 +3,8 @@
 //! The store owns final eligibility, not whatever produced a result: reading, dismissing
 //! and expiry are decided here, so that a late result can never bring a message back.
 
+use std::collections::HashSet;
+
 use chrono::{Days, LocalResult, NaiveDate, NaiveTime, TimeZone as _};
 use chrono_tz::Tz;
 use rusqlite::{OptionalExtension as _, params};
@@ -120,8 +122,12 @@ pub struct AnalysisInput {
     pub subject: String,
     /// Readable text, or `None` if there is none, as with encrypted mail.
     pub body: Option<String>,
+    /// The sender's address.
+    pub from: Option<String>,
     /// Primary recipients' addresses.
     pub to: Vec<String>,
+    /// Whether the headers say that a list or a program sent it.
+    pub automated: bool,
     /// The Date header.
     pub authored: Option<i64>,
     /// When the server received it.
@@ -225,12 +231,12 @@ impl Store {
             return Err(Error::InvalidInput);
         }
         let mut query = self.connection.prepare_cached(&format!(
-            "SELECT m.id,m.account_id,m.subject,t.body,m.metadata,m.received_at FROM messages m
+            "SELECT m.id,m.account_id,m.subject,t.body,m.metadata,m.received_at,m.blob_hash FROM messages m
              LEFT JOIN analysis a ON a.message_id=m.id
              LEFT JOIN message_search t ON t.rowid=m.id
              WHERE m.account_id IN (SELECT value FROM json_each(?1)) AND m.read_cleared=0 AND m.received_at>=?2
              AND (a.message_id IS NULL OR a.policy<?3) AND {IN_INBOX}
-             ORDER BY m.id LIMIT ?4"
+             ORDER BY m.received_at DESC,m.id DESC LIMIT ?4"
         ))?;
         let rows = query.query_map(
             params![serde_json::to_string(accounts)?, since, policy, limit],
@@ -242,11 +248,12 @@ impl Store {
                     row.get::<_, Option<String>>(3)?,
                     row.get::<_, Option<String>>(4)?,
                     row.get::<_, i64>(5)?,
+                    row.get::<_, String>(6)?,
                 ))
             },
         )?;
         rows.map(|row| {
-            let (id, account, subject, body, metadata, received_at) = row?;
+            let (id, account, subject, body, metadata, received_at, hash) = row?;
             let metadata = metadata
                 .as_deref()
                 .map(serde_json::from_str::<super::mailbox::Metadata>)
@@ -260,6 +267,12 @@ impl Store {
                 account,
                 subject,
                 body: body.filter(|text| !unreadable && !text.trim().is_empty()),
+                automated: super::blob_start(&self.blobs, &hash)
+                    .is_ok_and(|start| crate::mime::automated(&start)),
+                from: headers
+                    .as_ref()
+                    .and_then(|headers| headers.from.first())
+                    .and_then(|mailbox| mailbox.address.clone()),
                 to: headers.as_ref().map_or_else(Vec::new, |headers| {
                     headers
                         .to
@@ -272,6 +285,30 @@ impl Store {
             })
         })
         .collect()
+    }
+
+    /// Everyone the reader has written to, in lower case: the recipients of the newest sent
+    /// mail in these accounts.
+    /// # Errors
+    /// Rejects too many accounts and reports storage failures.
+    pub fn correspondents(&self, accounts: &[String]) -> Result<HashSet<String>, Error> {
+        if accounts.len() > 256 {
+            return Err(Error::InvalidInput);
+        }
+        let mut query = self.connection.prepare_cached(
+            "SELECT lower(json_extract(person.value,'$.address')) FROM (
+               SELECT DISTINCT m.id,m.metadata FROM folders f
+               JOIN effective_memberships s ON s.folder_id=f.id AND s.account_id=f.account_id AND s.uidvalidity=f.uidvalidity
+               JOIN messages m ON m.id=s.message_id
+               WHERE f.role='sent' AND f.account_id IN (SELECT value FROM json_each(?1))
+               ORDER BY m.received_at DESC LIMIT 20000
+             ) sent, json_each(sent.metadata,'$.headers.to') person
+             WHERE json_extract(person.value,'$.address') IS NOT NULL",
+        )?;
+        query
+            .query_map([serde_json::to_string(accounts)?], |row| row.get(0))?
+            .collect::<Result<_, _>>()
+            .map_err(Error::from)
     }
 
     /// Store results. A dismissal survives any later result for the same message, and a
@@ -516,7 +553,7 @@ mod tests {
         let mut f = fixture();
         let inbox = f.inbox;
         let ids = [
-            cache(&mut f, inbox, 1, false, 100),
+            cache(&mut f, inbox, 1, false, 200),
             cache(&mut f, inbox, 2, false, 100),
         ];
         let results = ids.map(|id| AnalysisResult {

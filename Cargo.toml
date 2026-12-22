@@ -27,6 +27,7 @@ anyrender = "=0.16.0"
 peniko = "=0.6.1"
 anyrender_vello_cpu = { version = "=0.20.0", features = ["multithreading"] }
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
+parley = { version = "=0.14.0", default-features = false, features = ["std"] }
 ammonia = "=4.2.6"
 async-channel = "=2.5.0"
 http = "1"
@@ -62,6 +63,8 @@ mailstronaut-mail = { path = "crates/mailstronaut-mail" }
 mailstronaut-priority = { path = "crates/mailstronaut-priority" }
 mailstronaut-search = { path = "crates/mailstronaut-search" }
 mailstronaut-models = { path = "crates/mailstronaut-models" }
+rayon = "1.12"
+safetensors = "0.8"
 candle-core = { version = "=0.11.1", default-features = false }
 candle-nn = { version = "=0.11.1", default-features = false }
 candle-transformers = { version = "=0.11.1", default-features = false }

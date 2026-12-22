@@ -1,4 +1,38 @@
-# Local priority analysis and deadlines
+# Finding what needs attention
+
+## How it works (2026-12-22)
+
+Two things that are each cheap and wrong in different ways decide together, on this computer:
+
+1. **A small classifier on top of the sentence encoder that search uses.** It reads the beginning of
+   what the sender wrote, without quoted mail, and says how likely it is a task, a problem, a notice
+   or a promotion. It is 6 kB of weights, trained on 291 invented messages in English, French and
+   Italian. The data, the trainer and how to rebuild it are in
+   [`crates/mailstronaut-models/training`](../crates/mailstronaut-models/training/README.md).
+2. **Rules that a person can check.** Mail that a list or a program sent, as its headers say, has to be
+   far more convincing. It counts in favour of a message that you have written to its sender before, and
+   that it asks for something by a day which is still ahead. "No action needed" settles it, and so does
+   a deadline that had already passed.
+
+A message leaves the group when it is read, dismissed or past its deadline. Without a deadline it stays
+seven days if a person wrote it and three if not, up to `priority.maxTtlHours`. Only unread inbox mail
+of the last 30 days is looked at, newest first.
+
+On the frozen corpora in `experiments/p09-priority` (messages that neither the classifier nor its rules
+were trained on; the weights of the rules were adjusted after seeing the first result):
+
+| Held-out set | Rules alone | Rules and classifier |
+| --- | --- | --- |
+| 72 ordinary messages | precision 0.95, recall 1.00 | precision 1.00, recall 0.98 |
+| 18 harder ones, without the usual words | precision 0.50, recall 0.11 | precision 0.69, recall 1.00 |
+
+All of these are invented too. What still goes wrong is a request that somebody else has to answer.
+`crates/mailstronaut-models/tests/attention.rs` repeats the measurement.
+
+Everything below is the earlier research, as it was written at the time. The NLI model that it
+describes was rejected, and there are no model settings any more.
+
+## Local priority analysis and deadlines
 
 P09 implements this design. Everything in this document is a target or researched
 candidate until a benchmark artifact proves it. Classification never uses an API,

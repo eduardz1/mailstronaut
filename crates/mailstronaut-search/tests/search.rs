@@ -213,6 +213,25 @@ fn typos_are_forgiven_according_to_word_length() {
 }
 
 #[test]
+fn only_words_that_no_mail_contains_are_taken_for_typos() {
+    let (_root, index) = fixture();
+    index
+        .apply(vec![
+            Change::Put(document(200, "work", 20, "Bicycle", "A flat tyre")),
+            Change::Put(document(
+                201,
+                "work",
+                21,
+                "Market",
+                "The cycle of one asset type",
+            )),
+        ])
+        .expect("index");
+    assert_eq!(search(&index, "bicycle type"), Vec::<i64>::new());
+    assert_eq!(search(&index, "bicycle tyer"), [200]);
+}
+
+#[test]
 fn whole_words_come_before_beginnings_and_each_tier_is_newest_first() {
     let (_root, index) = fixture();
     // 5 is newest, but "budgetary" only begins with the word searched for.

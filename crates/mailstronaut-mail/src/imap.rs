@@ -17,7 +17,7 @@ use tokio_rustls::TlsConnector;
 use tokio_util::sync::CancellationToken;
 
 mod read;
-pub use read::{Folder, MAX_ORIGINAL, MessageData, Metadata};
+pub use read::{Folder, MAX_BATCH, MAX_ORIGINAL, MessageData, Metadata};
 
 mod flags;
 pub use flags::FlagChange;
@@ -35,7 +35,7 @@ pub use outline::{MAX_PART_OCTETS, Outline, RemotePart};
 
 /// Total received bytes for one connection, including protocol framing. A worker
 /// reconnects/reconciles when this budget is exhausted rather than reading forever.
-pub const MAX_SESSION_BYTES: u64 = 512 * 1024 * 1024;
+pub const MAX_SESSION_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 /// Wall-time budget for connection/authentication and each finite operation.
 pub const OPERATION_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -425,8 +425,15 @@ async fn limited<T>(
     cancellation: &CancellationToken,
     operation: impl Future<Output = Result<T, Error>>,
 ) -> Result<T, Error> {
+    within(OPERATION_TIMEOUT, cancellation, operation).await
+}
+async fn within<T>(
+    limit: Duration,
+    cancellation: &CancellationToken,
+    operation: impl Future<Output = Result<T, Error>>,
+) -> Result<T, Error> {
     cancellation
-        .run_until_cancelled(tokio::time::timeout(OPERATION_TIMEOUT, operation))
+        .run_until_cancelled(tokio::time::timeout(limit, operation))
         .await
         .ok_or(Error::Cancelled)?
         .map_err(|_| Error::TimedOut)?

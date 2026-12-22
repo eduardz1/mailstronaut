@@ -396,11 +396,9 @@ async fn uid_search_and_peek_preserve_wire_names_gaps_and_unread_flags() {
         .expect("metadata");
     assert!(!metadata[0].seen);
     assert!(metadata[1].seen && metadata[1].starred);
-    let body = connection
-        .peek(&metadata[0], &cancellation)
-        .await
-        .expect("PEEK")
-        .expect("present");
+    let (mut arrived, result) = connection.originals(&metadata[..1], &cancellation).await;
+    result.expect("PEEK");
+    let body = arrived.pop().expect("present");
     assert_eq!(body.original, ORIGINAL);
     assert_eq!(
         body.metadata.uid.get(),
@@ -409,9 +407,9 @@ async fn uid_search_and_peek_preserve_wire_names_gaps_and_unread_flags() {
     );
     assert!(!body.metadata.seen);
     let mut oversized = metadata[0].clone();
-    oversized.size = 8 * 1024 * 1024 + 1;
+    oversized.size = mailstronaut_mail::imap::MAX_ORIGINAL + 1;
     assert!(matches!(
-        connection.peek(&oversized, &cancellation).await,
+        connection.originals(&[oversized], &cancellation).await.1,
         Err(Error::ResponseLimit)
     ));
     assert_eq!(
@@ -505,6 +503,8 @@ async fn sync_pages_commit_once_and_remain_readable_after_network_and_worker_res
         earliest: 0,
         max_original: 2 * 1024 * 1024,
         unreadable: Vec::new(),
+        suspect: None,
+        arrived: &|| {},
     };
     sync::discover(
         &store,
@@ -541,7 +541,7 @@ async fn sync_pages_commit_once_and_remain_readable_after_network_and_worker_res
     assert_eq!((first.downloaded, first.refreshed), (1, 1));
     assert_eq!(
         first.next_before.map(|position| position.before.get()),
-        Some(876)
+        Some(804)
     );
     let again = sync::page(&store, &mut connection, &request, &cancel)
         .await
@@ -604,6 +604,8 @@ async fn paging_cursors_from_old_uid_or_account_context_restart_at_the_newest_ma
         earliest: 0,
         max_original: 2 * 1024 * 1024,
         unreadable: Vec::new(),
+        suspect: None,
+        arrived: &|| {},
     };
     let first = sync::page(&worker.handle(), &mut connection, &request, &cancel)
         .await
@@ -655,7 +657,7 @@ async fn paging_cursors_from_old_uid_or_account_context_restart_at_the_newest_ma
     assert_eq!(
         commands
             .iter()
-            .filter(|command| command.contains("UID SEARCH UID 876:1003"))
+            .filter(|command| command.contains("UID SEARCH UID 804:1003"))
             .count(),
         3,
         "stale UID cursor must not constrain the new namespace"

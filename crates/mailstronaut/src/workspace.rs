@@ -2,6 +2,7 @@
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
+    fmt::Write as _,
     path::PathBuf,
     rc::Rc,
     sync::Arc,
@@ -10,14 +11,14 @@ use std::{
 
 use gpui::assets::IconName as AssetIcon;
 use gpui::component::{
-    ActiveTheme as _, Disableable as _, IconName, IndexPath, Selectable as _, Sizable as _, Theme,
-    ThemeMode, WindowExt as _,
+    ActiveTheme as _, Disableable as _, IconName, IndexPath, Sizable as _, Theme, ThemeMode,
+    WindowExt as _,
     alert::Alert,
     attachment::AttachmentActions,
-    badge::Badge,
     button::{Button, ButtonVariants as _},
     empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle},
     input::{Input, InputEvent, InputState, TextareaState},
+    label::Label,
     list::{List, ListEvent, ListState},
     notification::{Notification, NotificationDelivery},
     popover::Popover,
@@ -26,7 +27,7 @@ use gpui::component::{
     sidebar::{Sidebar, SidebarGroup, SidebarItem as _, SidebarMenu, SidebarMenuItem},
 };
 use gpui::{
-    AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     KeyBinding, ParentElement as _, Render, Styled as _, Subscription, Task, Window, div,
     prelude::FluentBuilder as _, px,
 };
@@ -157,12 +158,6 @@ enum ReaderMode {
     Html,
 }
 
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum SearchMode {
-    Words,
-    Related,
-}
-
 pub struct Workspace {
     focus: FocusHandle,
     link_focus: FocusHandle,
@@ -236,7 +231,6 @@ pub struct Workspace {
     /// Fuzzy search once the store is open; literal search answers until then.
     fuzzy: Option<crate::mail_search::MailSearch>,
     meaning: Option<crate::mail_semantic::Meaning>,
-    search_mode: SearchMode,
     search_pause: Task<()>,
     /// Only while `priority.enabled` is set in the configuration.
     priority: Option<crate::mail_priority::PriorityEngine>,
@@ -273,6 +267,13 @@ fn related_intent(query: &str) -> bool {
             word.starts_with("from:") || word.starts_with("subject:")
         })
 }
+/// An error as a person would write it: these come from several libraries' worth of habits.
+fn sentence(error: &str) -> String {
+    let mut letters = error.trim().trim_end_matches('.').chars();
+    let first = letters.next().into_iter().flat_map(char::to_uppercase);
+    first.chain(letters).chain(['.']).collect()
+}
+
 /// Identifies the progress notification, so that the result replaces it.
 struct AttachmentDownload;
 /// Folders, unread counts, a new page, priority rows and aliases for retired row identities.
@@ -343,51 +344,15 @@ async fn priority_rows(
 
 /// A page of conversations: through the search index when there is a query and it can
 /// answer, and otherwise through the store's own literal search.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "One scoped page shares optional lexical/semantic readers, filters and its cursor."
-)]
 async fn conversation_rows(
     store: &Handle,
     fuzzy: Option<&crate::mail_search::MailSearch>,
-    meaning: Option<&crate::mail_semantic::Meaning>,
     accounts: Vec<String>,
     scope: Scope,
     query: String,
     after: Option<Cursor>,
     filter: SearchFilter,
 ) -> Result<(Vec<mailstronaut_core::store::conversations::Summary>, bool), String> {
-    // Explicit related-mail mode. Quotes and field constraints retain word intent.
-    if related_intent(&query)
-        && let Some(meaning) = meaning
-    {
-        let found = meaning
-            .hits(
-                query.clone(),
-                store.clone(),
-                accounts.clone(),
-                scope.clone(),
-                filter.clone(),
-            )
-            .await
-            .map_err(str::to_owned)?;
-        return store
-            .revisioned_conversation_page(
-                FilteredPage {
-                    accounts,
-                    scope,
-                    query,
-                    hits: Some(found.ids),
-                    filter,
-                    after,
-                    limit: 100,
-                },
-                found.sources,
-            )
-            .await
-            .map(|rows| (rows, true))
-            .map_err(|error| error.to_string());
-    }
     let hits = match fuzzy {
         Some(search) if !query.trim().is_empty() => {
             // The number of hits is bounded, so other accounts must not use them up.
@@ -445,6 +410,40 @@ async fn conversation_rows(
     Ok((rows, ranked))
 }
 
+/// Conversations about what the query says, in whatever words or language, best first.
+async fn related_rows(
+    store: &Handle,
+    meaning: &crate::mail_semantic::Meaning,
+    accounts: Vec<String>,
+    scope: Scope,
+    query: String,
+    filter: SearchFilter,
+) -> Option<Vec<Row>> {
+    let found = meaning
+        .hits(
+            query.clone(),
+            store.clone(),
+            accounts.clone(),
+            scope.clone(),
+            filter.clone(),
+        )
+        .await?;
+    let page = FilteredPage {
+        accounts,
+        scope,
+        query,
+        hits: Some(found.ids),
+        filter,
+        after: None,
+        limit: STORE_PAGE,
+    };
+    let rows = store
+        .revisioned_conversation_page(page, found.sources)
+        .await
+        .ok()?;
+    Some(rows.into_iter().map(Row::from).collect())
+}
+
 /// Resolve only groups that vanished from the loaded prefix. Any displayed row can
 /// become the selection or scroll anchor while the background refresh is running.
 async fn merged_row_aliases(
@@ -483,7 +482,6 @@ async fn merged_row_aliases(
 async fn conversation_prefix(
     handle: &Handle,
     fuzzy: Option<&crate::mail_search::MailSearch>,
-    meaning: Option<&crate::mail_semantic::Meaning>,
     accounts: Vec<String>,
     scope: Scope,
     query: String,
@@ -500,7 +498,7 @@ async fn conversation_prefix(
         let (batch, ranked) = tokio::select! {
             biased;
             () = cancel.cancelled() => return Err("Local query cancelled.".into()),
-            result = conversation_rows(handle, fuzzy, meaning, accounts.clone(), scope.clone(), query.clone(), after, filter.clone()) => result?,
+            result = conversation_rows(handle, fuzzy, accounts.clone(), scope.clone(), query.clone(), after, filter.clone()) => result?,
         };
         if batch.iter().any(|row| {
             rows.iter().any(
@@ -519,9 +517,8 @@ async fn conversation_prefix(
         rows.extend(batch);
         let reached = boundary.is_none_or(|old| {
             if ranked {
-                // Word-match tiers and related-mail scores are not chronological.
-                // Seek the actual original; a vanished boundary is bounded by the
-                // existing lexical cap (semantic suggestions have a lower cap).
+                // Word-match tiers are not chronological. Seek the actual original; a
+                // vanished boundary is bounded by the existing lexical cap.
                 rows.iter().any(|row| row.latest.id == old.message_id)
                     || rows.len() >= crate::mail_search::MAX_HITS
             } else {
@@ -795,7 +792,6 @@ impl Workspace {
             _sync_events: sync_events,
             fuzzy: None,
             meaning: None,
-            search_mode: SearchMode::Words,
             search_pause: Task::ready(()),
             priority: None,
             priority_expiry: Task::ready(()),
@@ -870,7 +866,15 @@ impl Workspace {
         self.loading_config = true;
         self.preferences
             .update(cx, crate::preferences::Preferences::loading);
-        self.status = "Loading native Nix configuration…".into();
+        // An empty mailbox and a mailbox that has yet to be opened must not look alike.
+        let opening = self.owner.is_none();
+        if opening {
+            self.status = "Opening your mail…".into();
+        }
+        self.list.update(cx, |list, cx| {
+            list.delegate_mut().loading |= opening;
+            cx.notify();
+        });
         let path = self.config_path.clone();
         let owner = self.owner.clone();
         let shared_store = self.shared_store.clone();
@@ -901,6 +905,8 @@ impl Workspace {
             let result = job.await;
             _ = this.update_in(cx, |this, window, cx| {
                 this.loading_config = false;
+                this.list
+                    .update(cx, |list, _| list.delegate_mut().loading = false);
                 let error = match result {
                     Ok(Ok((owner, config, ownership))) => {
                         this.startup_error = None;
@@ -1212,6 +1218,7 @@ impl Workspace {
             &self.runtime,
             store,
             config,
+            self.local_model(),
             self.account_lifetime.child_token(),
         );
         self.priority = Some(engine);
@@ -1231,83 +1238,45 @@ impl Workspace {
         .detach();
     }
 
-    fn start_meaning(&mut self, config: &Config, window: &Window, cx: &Context<Self>) {
-        let accounts: Vec<_> = config
-            .accounts
-            .iter()
-            .map(|account| account.id.clone())
-            .collect();
-        if config.search.semantic
-            && self.meaning.as_ref().is_some_and(|engine| {
-                engine.configured(&config.search, &accounts, config.sync.max_body_bytes)
-            })
-        {
+    /// One index of what mail is about serves every account and configuration.
+    fn start_meaning(&mut self, window: &Window, cx: &Context<Self>) {
+        if self.meaning.is_some() {
             return;
         }
-        if let Some(old) = self.meaning.take() {
-            old.stop();
-        }
-        if !config.search.semantic || accounts.is_empty() {
-            self.search_mode = SearchMode::Words;
-            return;
-        }
-        let (Some(store), Some(directories)) = (self.handle(), directories::BaseDirs::new()) else {
+        let (Some(store), Some(directories), Some(model)) = (
+            self.handle(),
+            directories::BaseDirs::new(),
+            self.local_model(),
+        ) else {
             return;
         };
         let (engine, mut changed) = crate::mail_semantic::Meaning::start(
             self.runtime.handle(),
             directories.data_local_dir().join("mailstronaut/meaning"),
-            config.search.clone(),
-            accounts,
+            model,
             store,
             self.lifetime.child_token(),
-            config.sync.max_body_bytes,
         );
-        let cancelled = engine.cancel();
         self.meaning = Some(engine);
         cx.spawn_in(window, async move |this, cx| {
-            let mut previous_revision = None;
-            loop {
-                tokio::select! {
-                    biased;
-                    () = cancelled.cancelled() => return,
-                    result = changed.changed() => { if result.is_err() { return; } }
-                }
-                if cancelled.is_cancelled() {
+            // Only Settings shows this, and a number that races upwards helps nobody.
+            while changed.changed().await.is_ok() {
+                let shown = this.update(cx, |this, cx| {
+                    if this.view != View::Inbox {
+                        cx.notify();
+                    }
+                });
+                if shown.is_err() {
                     return;
                 }
-                let state = changed.borrow().clone();
-                let revision = match state {
-                    crate::mail_semantic::State::Ready { revision, .. } => Some(revision),
-                    _ => None,
-                };
-                let changed_index = revision != previous_revision;
-                previous_revision = revision;
-                if this
-                    .update_in(cx, |this, window, cx| {
-                        let retired = this.search_mode == SearchMode::Related
-                            && matches!(state, crate::mail_semantic::State::Unavailable(_));
-                        if retired {
-                            this.search_mode = SearchMode::Words;
-                        }
-                        if retired
-                            || (changed_index
-                                && this.search_mode == SearchMode::Related
-                                && related_intent(&this.query))
-                        {
-                            this.refresh_rows(window, cx);
-                        } else {
-                            this.status = this.page_status(this.browse.loaded);
-                            cx.notify();
-                        }
-                    })
-                    .is_err()
-                {
-                    return;
-                }
+                cx.background_executor().timer(Duration::from_secs(2)).await;
             }
         })
         .detach();
+    }
+
+    fn local_model(&self) -> Option<Arc<crate::local_model::LocalModel>> {
+        crate::local_model::LocalModel::installed(self.runtime.handle())
     }
 
     fn start_search(&mut self, window: &Window, cx: &Context<Self>) {
@@ -1339,7 +1308,7 @@ impl Workspace {
                 let ready = *progress.borrow_and_update() == Some(0);
                 if this
                     .update_in(cx, |this, window, cx| {
-                        let partial = !ready && this.search_mode == SearchMode::Words;
+                        let partial = !ready;
                         this.list.update(cx, |list, cx| {
                             if list.delegate().indexing_words != partial {
                                 list.delegate_mut().indexing_words = partial;
@@ -1348,7 +1317,6 @@ impl Workspace {
                         });
                         if ready
                             && this.view == View::Inbox
-                            && this.search_mode == SearchMode::Words
                             && (!this.query.trim().is_empty() || !this.filter.is_empty())
                         {
                             this.refresh_rows(window, cx);
@@ -1365,12 +1333,13 @@ impl Workspace {
         .detach();
     }
 
-    fn page_status(&self, count: usize) -> String {
+    fn page_status(&self, count: usize, cx: &App) -> String {
         let more = if self.browse.more { "+" } else { "" };
-        if self.search_mode == SearchMode::Related && related_intent(&self.query) {
-            format!("{count}{more} related conversations")
-        } else if self.query.trim().is_empty() && self.filter.is_empty() {
+        let related = self.list.read(cx).delegate().related.len();
+        if self.query.trim().is_empty() && self.filter.is_empty() {
             String::new()
+        } else if count == 0 && related > 0 {
+            format!("No mail with these words, {related} related")
         } else {
             let matches = if count == 1 { "match" } else { "matches" };
             format!("{count}{more} {matches}")
@@ -1415,9 +1384,7 @@ impl Workspace {
                 .keep_open(open, &mut group, &rows);
         }
         self.watch_priority_expiry(&group.rows, window, cx);
-        let excerpt = (self.search_mode == SearchMode::Words)
-            .then(|| BodyExcerpt::for_words(&self.query))
-            .flatten();
+        let excerpt = BodyExcerpt::for_words(&self.query);
         let workspace = cx.entity().downgrade();
         let revision = self.declaration.revision();
         let scope = self.scope.clone();
@@ -1439,7 +1406,7 @@ impl Workspace {
         self.status = if self.accounts.is_empty() {
             "Add an account in Settings or your native Nix configuration.".into()
         } else {
-            self.page_status(count)
+            self.page_status(count, cx)
         };
     }
 
@@ -1464,10 +1431,6 @@ impl Workspace {
         let scope = self.scope.clone();
         let boundary = self.browse.after;
         let fuzzy = self.fuzzy.clone();
-        let meaning = self
-            .meaning
-            .clone()
-            .filter(|_| self.search_mode == SearchMode::Related);
         let show_priority = self.shows_priority();
         let show_all = self.list.read(cx).delegate().show_all_priority;
         let displayed = self.list.read(cx).delegate();
@@ -1492,8 +1455,7 @@ impl Workspace {
             let rows = list.delegate_mut();
             rows.loading = true;
             rows.searching = !query.is_empty() || !filter.is_empty();
-            rows.indexing_words = self.search_mode == SearchMode::Words
-                && self.fuzzy.as_ref().is_some_and(|index| index.queued() > 0);
+            rows.indexing_words = self.fuzzy.as_ref().is_some_and(|index| index.queued() > 0);
             rows.has_accounts = !accounts.is_empty();
             rows.fetching = !self.sync.running.is_empty();
             rows.account_names = names;
@@ -1550,7 +1512,6 @@ impl Workspace {
             let rows = conversation_prefix(
                 &handle,
                 fuzzy.as_ref(),
-                meaning.as_ref(),
                 accounts.clone(),
                 scope,
                 query,
@@ -1574,7 +1535,10 @@ impl Workspace {
                     cx.notify();
                 });
                 match result {
-                    Ok(Ok(page)) => this.show_page(page, window, cx),
+                    Ok(Ok(page)) => {
+                        this.show_page(page, window, cx);
+                        this.find_related(window, cx);
+                    }
                     Ok(Err(error)) => this.status = error,
                     Err(_) => this.status = "Local query interrupted.".into(),
                 }
@@ -1583,6 +1547,45 @@ impl Workspace {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Add mail that is about the search below the mail that contains its words.
+    fn find_related(&self, window: &Window, cx: &mut Context<Self>) {
+        let (Some(handle), Some(meaning)) = (
+            self.handle(),
+            self.meaning.clone().filter(|_| related_intent(&self.query)),
+        ) else {
+            self.list
+                .update(cx, |list, _| list.delegate_mut().related.clear());
+            return;
+        };
+        let generation = self.query_generation;
+        let cancel = self.query_cancel.clone();
+        let (accounts, scope, query, filter) = (
+            self.accounts.clone(),
+            self.scope.clone(),
+            self.query.clone(),
+            self.filter.clone(),
+        );
+        let job = self
+            .runtime
+            .spawn(cancel.run_until_cancelled_owned(async move {
+                related_rows(&handle, &meaning, accounts, scope, query, filter).await
+            }));
+        cx.spawn_in(window, async move |this, cx| {
+            let rows = job.await.ok().flatten().flatten().unwrap_or_default();
+            _ = this.update(cx, |this, cx| {
+                if generation == this.query_generation {
+                    this.list.update(cx, |list, cx| {
+                        list.delegate_mut().relate(rows);
+                        cx.notify();
+                    });
+                    this.status = this.page_status(this.browse.loaded, cx);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     fn open(&mut self, row: Row, window: &mut Window, cx: &mut Context<Self>) {
@@ -1611,7 +1614,6 @@ impl Workspace {
             // A synthetic plain-text alternative; real messages use the MIME projection.
             let mut text = "A little more space for your mail.\n\nThis synthetic email has a native, read-only text alternative.\nTables, inline CSS and Unicode: Bonjour · Ciao · 世界.\n".to_owned();
             for line in 1..=120 {
-                use std::fmt::Write as _;
                 _ = writeln!(
                     text,
                     "\nSynthetic reader line {line:03} · Bonjour · Ciao · 世界."
@@ -2136,7 +2138,7 @@ impl Workspace {
 
     /// Restart per-account workers for the active configuration.
     fn restart_sync(&mut self, config: &Arc<Config>, window: &Window, cx: &mut Context<Self>) {
-        self.start_meaning(config, window, cx);
+        self.start_meaning(window, cx);
         self.start_priority(config, window, cx);
         self.sync = sync_view::Status::default();
         let handle = self.handle();
@@ -2166,16 +2168,10 @@ impl Workspace {
                 .active()
                 .and_then(|config| config.accounts.iter().find(|item| &item.id == account))
                 .map_or_else(|| account.clone(), |item| self.account_label(item));
-            let mut message = error.retry_after.map_or_else(
-                || error.message.clone(),
-                |delay| {
-                    format!(
-                        "{}. Retrying after a {}s delay.",
-                        error.message.trim_end_matches('.'),
-                        delay.as_secs()
-                    )
-                },
-            );
+            let mut message = sentence(&error.message);
+            if let Some(delay) = error.retry_after {
+                _ = write!(message, " Trying again in {} s.", delay.as_secs());
+            }
             if self.sync.errors.len() > 1 {
                 message.push_str(" More accounts need attention.");
             }
@@ -2198,8 +2194,11 @@ impl Workspace {
                         })),
                 )
                 .child(
+                    // An icon leaves the message enough width for whole sentences.
                     Button::new(format!("retry-sync-{account}"))
-                        .label("Retry")
+                        .icon(AssetIcon::RefreshCw)
+                        .ghost()
+                        .tooltip("Retry")
                         .accessibility_label(format!("Retry sync for {name}"))
                         .disabled(self.sync.running.contains(account))
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -2492,6 +2491,7 @@ impl Workspace {
     fn clear_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.retire_open(window, cx);
         self.list.update(cx, |list, cx| {
+            list.delegate_mut().related.clear();
             crate::mailbox::replace(list, Vec::new(), window, cx);
             list.scroll_to_item(IndexPath::new(0), gpui::ScrollStrategy::Top, window, cx);
         });
@@ -2515,14 +2515,10 @@ impl Workspace {
         );
         let cancel = self.query_cancel.clone();
         let filter = self.filter.clone();
-        let meaning = self
-            .meaning
-            .clone()
-            .filter(|_| self.search_mode == SearchMode::Related);
         let job = self.runtime.spawn(async move {
             tokio::select! {
                 () = cancel.cancelled() => Err("Local query cancelled.".to_owned()),
-                result = conversation_rows(&handle, fuzzy.as_ref(), meaning.as_ref(), accounts, scope, query, after, filter) =>
+                result = conversation_rows(&handle, fuzzy.as_ref(), accounts, scope, query, after, filter) =>
                     result,
             }
         });
@@ -2550,7 +2546,7 @@ impl Workspace {
                             delegate.more = this.browse.more;
                             cx.notify();
                         });
-                        this.status = this.page_status(this.browse.loaded);
+                        this.status = this.page_status(this.browse.loaded, cx);
                     }
                     error => {
                         this.list.update(cx, |list, cx| {
@@ -2582,32 +2578,53 @@ impl Workspace {
         let config = self.declaration.active();
         let ownership = self.preferences.read(cx).ownership_label();
         let source_details = self.preferences.clone();
-        let general = SettingPage::new("General")
-            .description("Preferences use your native Nix source. Managed and user-authored expressions stay read-only here.")
-            .resettable(false)
-            .group(
-                SettingGroup::new()
-                    .title("Native Nix")
-                    .description(ownership)
-                    .item(SettingItem::render(move |_, _, cx| crate::preferences::Preferences::source_details(&source_details, cx))
-                        .keywords(["source", "path", "Nix", "configuration", "Home Manager"]))
-                    .item(SettingItem::render(move |options, _, _| {
-                        let workspace = workspace.clone();
-                        Button::new("reload-config")
-                            .label(if loading { "Loading…" } else { "Reload configuration" })
-                            .disabled(options.is_disabled() || reload_disabled)
-                            .on_click(move |_, window, cx| {
-                                _ = workspace.update(cx, |this, cx| this.load_configuration(window, cx));
-                            })
-                    }).keywords(["reload", "configuration", "Nix", "Home Manager"]))
-                    .item(SettingItem::render(move |options, _, _| {
-                        let workspace = export_workspace.clone();
-                        Button::new("export-nix").label("Export to Nix").tooltip("Ctrl+Shift+E").disabled(options.is_disabled() || export_disabled)
-                            .on_click(move |_, window, cx| {
-                                _ = workspace.update(cx, |this, cx| this.export_configuration(window, cx));
-                            })
-                    }).keywords(["export", "Nix", "Home Manager", "snapshot"])),
+        let configuration = SettingGroup::new()
+            .title("Configuration file")
+            .description(ownership)
+            .item(
+                SettingItem::render(move |_, _, cx| {
+                    crate::preferences::Preferences::source_details(&source_details, cx)
+                })
+                .keywords([
+                    "source",
+                    "path",
+                    "Nix",
+                    "configuration",
+                    "Home Manager",
+                ]),
+            )
+            .item(
+                SettingItem::render(move |options, _, _| {
+                    let workspace = workspace.clone();
+                    Button::new("reload-config")
+                        .label(if loading {
+                            "Loading…"
+                        } else {
+                            "Reload configuration"
+                        })
+                        .disabled(options.is_disabled() || reload_disabled)
+                        .on_click(move |_, window, cx| {
+                            _ = workspace
+                                .update(cx, |this, cx| this.load_configuration(window, cx));
+                        })
+                })
+                .keywords(["reload", "configuration", "Nix", "Home Manager"]),
+            )
+            .item(
+                SettingItem::render(move |options, _, _| {
+                    let workspace = export_workspace.clone();
+                    Button::new("export-nix")
+                        .label("Export to Nix")
+                        .tooltip("Ctrl+Shift+E")
+                        .disabled(options.is_disabled() || export_disabled)
+                        .on_click(move |_, window, cx| {
+                            _ = workspace
+                                .update(cx, |this, cx| this.export_configuration(window, cx));
+                        })
+                })
+                .keywords(["export", "Nix", "Home Manager", "snapshot"]),
             );
+        let general = SettingPage::new("General").resettable(false);
         let general = if config.is_some() {
             general
                 .group(crate::preferences::Preferences::appearance(
@@ -2619,16 +2636,12 @@ impl Workspace {
                     &self.preferences,
                     cx,
                 ))
-                .group(crate::preferences::Preferences::search(
+                .group(crate::preferences::Preferences::priority(
                     &self.preferences,
                     cx,
                     self.meaning
                         .as_ref()
                         .map(crate::mail_semantic::Meaning::state),
-                ))
-                .group(crate::preferences::Preferences::priority(
-                    &self.preferences,
-                    cx,
                 ))
                 .group(crate::preferences::Preferences::times(
                     &self.preferences,
@@ -2640,27 +2653,33 @@ impl Workspace {
                 cx,
             ))
         };
-        let general = general.group(SettingGroup::new().title("Account status").item({
-            let status = self.declaration.error().map_or_else(
-                || {
-                    if self.account_views.is_empty() {
-                        "No accounts are active. Add an account here or in your Nix declaration."
-                            .to_owned()
-                    } else {
-                        "Choose an account in Settings to sign in or sync mail.".to_owned()
-                    }
-                },
-                |error| {
-                    if config.is_some() {
-                        format!("{error}. The last valid configuration remains active.")
-                    } else {
-                        format!("{error}. No accounts have been started.")
-                    }
-                },
-            );
-            SettingItem::render(move |_, _, _| div().text_sm().child(status.clone()))
-                .keywords(["accounts", "status", "errors", "reload"])
-        }));
+        // Only a problem is worth a group of its own.
+        let status = self.declaration.error().map_or_else(
+            || {
+                self.account_views.is_empty().then(|| {
+                    "No accounts are active. Add an account here or in your Nix declaration."
+                        .to_owned()
+                })
+            },
+            |error| {
+                Some(if config.is_some() {
+                    format!("{error}. The last valid configuration remains active.")
+                } else {
+                    format!("{error}. No accounts have been started.")
+                })
+            },
+        );
+        let general = if let Some(status) = status {
+            general.group(
+                SettingGroup::new().title("Account status").item(
+                    SettingItem::render(move |_, _, _| div().text_sm().child(status.clone()))
+                        .keywords(["accounts", "status", "errors", "reload"]),
+                ),
+            )
+        } else {
+            general
+        };
+        let general = general.group(configuration);
         let editor = self.preferences.read(cx);
         let settings = Settings::new(("mail-settings", self.declaration.revision()))
             .default_selected_index(editor.page_after_reload())
@@ -2720,17 +2739,17 @@ impl Workspace {
         }
     }
 
-    fn count_badge(count: usize) -> impl IntoElement {
-        // Badge intentionally overhangs its child. Reserve that space inside
-        // the sidebar suffix so 99+ is never clipped at the menu's right edge.
-        div().when(count > 0, |view| {
-            view.w_9()
-                .h_5()
-                .flex_shrink_0()
-                .pr_3()
-                .pt_1()
-                .child(Badge::new().count(count).child(div().w_6().h_3()))
-        })
+    /// A quiet number: thousands of unread messages are a fact, not an alarm.
+    fn count_label(count: usize, cx: &App) -> impl IntoElement + use<> {
+        let text = match count {
+            0 => String::new(),
+            1..10_000 => count.to_string(),
+            _ => format!("{}k", count / 1000),
+        };
+        Label::new(text)
+            .flex_shrink_0()
+            .text_xs()
+            .text_color(cx.theme().muted_foreground)
     }
 
     fn mail_routes(&self, attention: usize, cx: &Context<Self>) -> SidebarMenu {
@@ -2746,21 +2765,21 @@ impl Workspace {
                 SidebarMenuItem::new("Inbox")
                     .icon(IconName::Inbox)
                     .active(self.view == View::Inbox && self.scope == Scope::Inbox)
-                    .suffix(move |_, _| Self::count_badge(unread))
+                    .suffix(move |_, cx| Self::count_label(unread, cx))
                     .on_click(cx.listener(|this, _, window, cx| this.show_inbox(window, cx))),
             )
             .child(
                 SidebarMenuItem::new("Drafts & outbox")
                     .icon(AssetIcon::FilePen)
                     .active(self.view == View::Compose)
-                    .suffix(move |_, _| Self::count_badge(attention))
+                    .suffix(move |_, cx| Self::count_label(attention, cx))
                     .on_click(cx.listener(|this, _, window, cx| this.show_compose(window, cx))),
             )
             .child(
                 SidebarMenuItem::new("Reminders")
                     .icon(AssetIcon::AlarmClock)
                     .active(self.view == View::Reminders)
-                    .suffix(move |_, _| Self::count_badge(overdue))
+                    .suffix(move |_, cx| Self::count_label(overdue, cx))
                     .on_click(cx.listener(|this, _, window, cx| this.show_reminders(window, cx))),
             )
     }
@@ -2824,7 +2843,9 @@ impl Workspace {
                                                 let unread = self.unread_badge(folder);
                                                 SidebarMenuItem::new(folder.label())
                                                     .icon(folder_icon(folder))
-                                                    .suffix(move |_, _| Self::count_badge(unread))
+                                                    .suffix(move |_, cx| {
+                                                        Self::count_label(unread, cx)
+                                                    })
                                                     .accessibility_label(format!(
                                                         "{} · {} · {unread} unread",
                                                         account.display_name,
@@ -2920,25 +2941,16 @@ impl Workspace {
             .border_color(border)
             .child({
                 let filters = self.filters.clone();
-                div().flex_1().flex()
+                div()
+                    .flex_1()
+                    .flex()
                     .items_center()
                     .gap_2()
-                    .child(Input::new(&self.search).cleanable(true).prefix(gpui::component::Icon::new(IconName::Search).small()))
-                    .when(self.meaning.is_some(), |view| view.child(
-                        Button::new("related-mail")
-                            .icon(AssetIcon::Sparkles)
-                            .label("Related")
-                            .selected(self.search_mode == SearchMode::Related && related_intent(&self.query))
-                            .disabled(!related_intent(&self.query) || !self.meaning.as_ref().is_some_and(|engine| matches!(engine.state(), crate::mail_semantic::State::Ready { .. })))
-                            .accessibility_label("Find related mail by meaning")
-                            .tooltip("Related mail across languages. Suggestions may include unrelated mail; quotes and field filters stay literal.")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.search_mode = if this.search_mode == SearchMode::Related { SearchMode::Words } else { SearchMode::Related };
-                                this.browse = crate::mailbox::Browse::default();
-                                this.clear_page(window, cx);
-                                this.refresh_rows(window, cx);
-                            })),
-                    ))
+                    .child(
+                        Input::new(&self.search)
+                            .cleanable(true)
+                            .prefix(gpui::component::Icon::new(IconName::Search).small()),
+                    )
                     .child(
                         Popover::new("mail-search-filters")
                             .trigger(
@@ -2992,15 +3004,6 @@ impl Workspace {
             .flex_col()
             .child(self.sync_alert(cx))
             .child(self.permanent_move_alert(cx))
-            .when(
-                self.search_mode == SearchMode::Related && related_intent(&self.query),
-                |view| {
-                    view.child(Alert::info(
-                        "related-mail-notice",
-                        "Related mail · Suggestions by meaning, not exact word matches.",
-                    ))
-                },
-            )
             .child(
                 div()
                     .flex_1()
@@ -3518,7 +3521,6 @@ mod browse_tests {
         let first = conversation_prefix(
             &store,
             None,
-            None,
             accounts.clone(),
             Scope::Inbox,
             String::new(),
@@ -3552,7 +3554,6 @@ mod browse_tests {
         let refreshed = conversation_prefix(
             &store,
             None,
-            None,
             accounts.clone(),
             Scope::Inbox,
             String::new(),
@@ -3574,7 +3575,6 @@ mod browse_tests {
         assert!(
             conversation_prefix(
                 &store,
-                None,
                 None,
                 accounts,
                 Scope::Inbox,

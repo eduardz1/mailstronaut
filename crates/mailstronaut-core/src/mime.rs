@@ -1,6 +1,9 @@
 //! Bounded, untrusted MIME projections. HTML requires sanitization before rendering.
 
 mod page;
+mod prose;
+
+pub use prose::prose;
 
 use core::ops::Range;
 
@@ -15,7 +18,7 @@ pub fn content_digest(bytes: &[u8]) -> [u8; 32] {
 }
 
 /// Maximum accepted original message size.
-pub const MAX_INPUT_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_INPUT_BYTES: usize = 32 * 1024 * 1024;
 /// Maximum parsed parts, including nested messages.
 pub const MAX_PARTS: usize = 256;
 /// Maximum retained attachment descriptors.
@@ -23,11 +26,14 @@ pub const MAX_ATTACHMENTS: usize = 64;
 /// Maximum decoded bytes retained for each body alternative.
 pub const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
 /// Maximum decoded bytes in one image shown inside an HTML body.
-pub const MAX_INLINE_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_INLINE_BYTES: usize = 16 * 1024 * 1024;
 /// Maximum retained bytes in an individual decoded header field.
 pub const MAX_HEADER_BYTES: usize = 4096;
 /// Maximum retained addresses or ancestry identifiers in one header list.
 pub const MAX_HEADER_VALUES: usize = 256;
+
+/// Maximum length of an extracted preview.
+pub const PREVIEW_BYTES: usize = 320;
 
 /// Unsupported inline encryption marker, never a request to decrypt content.
 const INLINE_PGP_HEADER: &str = "-----BEGIN PGP MESSAGE-----";
@@ -118,7 +124,7 @@ pub struct Preview {
     pub body_revision: [u8; 32],
     /// Provenance of the preview text.
     pub source: PreviewSource,
-    /// Whitespace-normalized, at most 320 Unicode characters.
+    /// The first words of the message, at most [`PREVIEW_BYTES`] of them.
     pub text: String,
 }
 
@@ -512,6 +518,28 @@ fn bodies<'a>(
     result
 }
 
+/// Whether the headers at the start of an original say that a list or a program sent it.
+#[must_use]
+pub fn automated(raw: &[u8]) -> bool {
+    let Some(message) = MessageParser::new().parse_headers(raw) else {
+        return false;
+    };
+    let headers = message.headers();
+    let value = |name| {
+        headers.get(name).map(|header| {
+            String::from_utf8_lossy(header.raw_value())
+                .trim()
+                .to_ascii_lowercase()
+        })
+    };
+    ["List-Unsubscribe", "List-Id", "Feedback-ID"]
+        .into_iter()
+        .any(|name| headers.contains(name))
+        || value("Precedence")
+            .is_some_and(|value| ["bulk", "list", "junk"].contains(&value.as_str()))
+        || value("Auto-Submitted").is_some_and(|value| value != "no")
+}
+
 /// Parse a bounded RFC 5322 message without fetching resources or executing HTML.
 ///
 /// # Errors
@@ -572,13 +600,7 @@ pub fn project(raw: &[u8]) -> Result<Projection, Error> {
             .or_else(|| html.as_deref().map(mail_parser::html_to_text));
         let preview = source.map(|content| Preview {
             source: PreviewSource::Extracted,
-            text: content
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-                .chars()
-                .take(320)
-                .collect(),
+            text: prose(&content, PREVIEW_BYTES),
             body_revision: revision,
         });
         (text, html, preview)

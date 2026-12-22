@@ -44,9 +44,9 @@ pub struct Config {
     /// Synchronization limits.
     #[serde(default)]
     pub sync: Sync,
-    /// Optional local meaning-search configuration.
-    #[serde(default)]
-    pub search: Search,
+    /// Search needs no configuration any more. Files written before then stay valid.
+    #[serde(default, rename = "search", skip_serializing)]
+    _search: Option<serde::de::IgnoredAny>,
     /// Local priority configuration.
     #[serde(default)]
     pub priority: Priority,
@@ -148,17 +148,6 @@ impl Default for Sync {
         }
     }
 }
-/// Optional, explicitly provisioned local meaning search.
-#[derive(Clone, Debug, Default, Deserialize, Serialize, Eq, PartialEq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
-#[non_exhaustive]
-pub struct Search {
-    /// Enable the pinned multilingual CPU encoder, independently of priority rules.
-    pub semantic: bool,
-    /// Directory containing the supported hash-verified model files. Never downloaded.
-    pub model_directory: Option<String>,
-}
-
 /// Local priority analysis settings.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
@@ -166,15 +155,7 @@ pub struct Search {
 pub struct Priority {
     /// Whether analysis is enabled.
     pub enabled: bool,
-    /// Local model directory, if supplied.
-    pub model_directory: Option<String>,
-    /// Identity of the local model.
-    pub model_revision: Option<String>,
-    /// Enabled languages.
-    pub languages: Vec<String>,
-    /// Default lifetime in hours.
-    pub default_ttl_hours: u32,
-    /// Maximum lifetime in hours.
+    /// How long mail without a deadline may stay in the priority group, in hours.
     pub max_ttl_hours: u32,
 }
 impl Default for Priority {
@@ -182,10 +163,6 @@ impl Default for Priority {
     fn default() -> Self {
         Self {
             enabled: true,
-            model_directory: None,
-            model_revision: None,
-            languages: vec!["en".into(), "fr".into(), "it".into()],
-            default_ttl_hours: 72,
             max_ttl_hours: 168,
         }
     }
@@ -516,54 +493,9 @@ impl Config {
             "outside supported range",
         );
         check(
-            !self.search.semantic || self.search.model_directory.is_some(),
-            "search.modelDirectory",
-            "install a local model before enabling meaning search",
-        );
-        if let Some(path) = &self.search.model_directory {
-            check(
-                valid_path(path),
-                "search.modelDirectory",
-                "absolute path required",
-            );
-        }
-        check(
             (1..=8760).contains(&self.priority.max_ttl_hours),
             "priority.maxTtlHours",
             "outside supported range",
-        );
-        check(
-            self.priority.default_ttl_hours > 0
-                && self.priority.default_ttl_hours <= self.priority.max_ttl_hours,
-            "priority.defaultTtlHours",
-            "outside supported range",
-        );
-        check(
-            self.priority.model_directory.is_some() == self.priority.model_revision.is_some(),
-            "priority",
-            "model directory and revision must be supplied together",
-        );
-        if let Some(path) = self.priority.model_directory.as_ref() {
-            check(
-                valid_path(path),
-                "priority.modelDirectory",
-                "absolute path required",
-            );
-        }
-        if let Some(revision) = self.priority.model_revision.as_ref() {
-            check(
-                valid_text(revision),
-                "priority.modelRevision",
-                "revision required",
-            );
-        }
-        check(
-            self.priority
-                .languages
-                .iter()
-                .all(|value| valid_text(value)),
-            "priority.languages",
-            "invalid language",
         );
         if let Some(zone) = self.time_zone.as_ref() {
             check(
@@ -904,20 +836,13 @@ mod tests {
     }
 
     #[test]
-    fn meaning_search_is_explicit_local_and_independent_of_priority() {
-        let defaults = evaluate_unisolated("{ schemaVersion = 1; }").expect("defaults");
-        assert!(!defaults.search.semantic);
-        assert_eq!(defaults.search.model_directory, None);
-        let local = evaluate_unisolated(r#"{ schemaVersion = 1; search = { semantic = true; modelDirectory = "/not-installed-yet/model"; }; }"#).expect("pure configuration does not inspect or fetch models");
-        assert!(local.search.semantic);
-        assert!(local.priority.enabled);
-        for invalid in [
-            "{ schemaVersion = 1; search.semantic = true; }",
-            r#"{ schemaVersion = 1; search.modelDirectory = "relative-model"; }"#,
-            r#"{ schemaVersion = 1; search.remoteUrl = "https://example.test"; }"#,
-        ] {
-            assert!(evaluate_unisolated(invalid).is_err());
-        }
+    fn a_retired_search_section_is_ignored() {
+        let config = evaluate_unisolated(
+            r#"{ schemaVersion = 1; search = { semantic = false; modelDirectory = "/old"; }; }"#,
+        )
+        .expect("an existing file stays valid");
+        let written = serde_json::to_value(config).expect("configuration");
+        assert_eq!(written.get("search"), None);
     }
 
     #[test]

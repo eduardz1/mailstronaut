@@ -1,6 +1,9 @@
 //! Owned, bounded projections of library-parsed IMAP responses.
 
-use core::num::{NonZeroU32, NonZeroU64};
+use core::{
+    num::{NonZeroU32, NonZeroU64},
+    time::Duration,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 use async_imap::types::{Fetch, Flag, NameAttribute};
@@ -8,12 +11,14 @@ use chrono::NaiveDate;
 use futures_util::TryStreamExt as _;
 use tokio_util::sync::CancellationToken;
 
-use super::{Connection, Error, limited, protocol_error};
+use super::{Connection, Error, limited, protocol_error, within};
 
 /// Maximum original accepted by the MIME/store boundary, in bytes.
-pub const MAX_ORIGINAL: u32 = 8 * 1024 * 1024;
+pub const MAX_ORIGINAL: u32 = 32 * 1024 * 1024;
 /// Maximum metadata records in a single FETCH operation.
-const MAX_BATCH: usize = 50;
+pub const MAX_BATCH: usize = 250;
+/// Slowest useful transfer, in bytes per second. Waiting is extended by it for large mail.
+const SLOWEST_TRANSFER: u32 = 64 * 1024;
 
 /// Exact server mailbox identity. Keep the wire name opaque; `display_name` is for
 /// showing it and must never change the name sent back to SELECT.
@@ -128,7 +133,7 @@ impl Connection {
         Ok(found)
     }
 
-    /// Fetch at most 50 messages' flags, size, INTERNALDATE and optional Gmail ID.
+    /// Fetch at most [`MAX_BATCH`] messages' flags, size, INTERNALDATE and optional Gmail ID.
     /// Missing UIDs are allowed: a message can be expunged after SEARCH. One whose own
     /// metadata is unusable is left out rather than failing its whole batch.
     ///
@@ -164,7 +169,7 @@ impl Connection {
             let mut responses = 0;
             while let Some(fetch) = stream.try_next().await.map_err(protocol_error)? {
                 responses += 1;
-                if responses > 200 || fetch.body().is_some() {
+                if responses > 1000 || fetch.body().is_some() {
                     return Err(Error::ResponseLimit);
                 }
                 let Some(uid) = fetch
@@ -191,64 +196,99 @@ impl Connection {
         Ok(result)
     }
 
-    /// Fetch exactly one preflighted original using BODY.PEEK[], never BODY[].
-    /// Returns None if it was expunged. The literal's own length decides what the original
-    /// is, whatever size the server advertised. Attachments are not separately downloaded.
+    /// Fetch preflighted originals using BODY.PEEK[], never BODY[], in one round trip. An
+    /// expunged message is simply missing from the result. The literal's own length decides
+    /// what an original is, whatever size the server advertised.
     ///
-    /// # Errors
-    /// Rejects oversized mail before sending a FETCH; response errors retire
-    /// the session. The upstream parser's allocation ceiling remains a separate
-    /// resource-hardening gate (see P04 evidence).
-    pub async fn peek(
+    /// What arrived before a failure is returned along with it, so that one message the server
+    /// cannot deliver costs none of the others. Only the wait for each message is limited, so a
+    /// slow connection is not mistaken for a dead one.
+    pub async fn originals(
         &mut self,
-        expected: &Metadata,
+        expected: &[Metadata],
         cancel: &CancellationToken,
-    ) -> Result<Option<MessageData>, Error> {
-        if expected.size > MAX_ORIGINAL {
+    ) -> (Vec<MessageData>, Result<(), Error>) {
+        let mut arrived = Vec::new();
+        let result = self.read_originals(expected, &mut arrived, cancel).await;
+        (arrived, result)
+    }
+
+    async fn read_originals(
+        &mut self,
+        expected: &[Metadata],
+        arrived: &mut Vec<MessageData>,
+        cancel: &CancellationToken,
+    ) -> Result<(), Error> {
+        let wanted: BTreeMap<_, _> = expected.iter().map(|entry| (entry.uid, entry)).collect();
+        if wanted.is_empty() || wanted.len() != expected.len() || wanted.len() > MAX_BATCH {
+            return Err(Error::Configuration);
+        }
+        let largest = expected.iter().map(|entry| entry.size).max().unwrap_or(0);
+        if largest > MAX_ORIGINAL {
             return Err(Error::ResponseLimit);
         }
+        let patience =
+            super::OPERATION_TIMEOUT + Duration::from_secs(u64::from(largest / SLOWEST_TRANSFER));
         let gmail = self.supports("X-GM-EXT-1");
         let query = if gmail {
             "(UID FLAGS RFC822.SIZE INTERNALDATE X-GM-MSGID BODY.PEEK[])"
         } else {
             "(UID FLAGS RFC822.SIZE INTERNALDATE BODY.PEEK[])"
         };
+        let sequence = wanted
+            .keys()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
         let mut session = self.session.take().ok_or(Error::Disconnected)?;
-        let result = limited(cancel, async {
-            let mut stream = session
-                .uid_fetch(expected.uid.to_string(), query)
+        let mut stream = limited(cancel, async {
+            session
+                .uid_fetch(sequence, query)
                 .await
-                .map_err(protocol_error)?;
-            let mut result = None;
-            let mut responses = 0;
-            while let Some(fetch) = stream.try_next().await.map_err(protocol_error)? {
-                responses += 1;
-                if responses > 200 {
+                .map_err(protocol_error)
+        })
+        .await?;
+        let mut unrelated = 0;
+        while let Some(fetch) = within(patience, cancel, async {
+            stream.try_next().await.map_err(protocol_error)
+        })
+        .await?
+        {
+            let Some(entry) = fetch
+                .uid
+                .and_then(NonZeroU32::new)
+                .and_then(|uid| wanted.get(&uid))
+            else {
+                unrelated += 1;
+                if unrelated > 1000 {
                     return Err(Error::ResponseLimit);
                 }
-                let Some(body) = fetch.body() else { continue };
-                if fetch.uid != Some(expected.uid.get()) || body.is_empty() {
-                    continue;
-                }
-                let observed = metadata(&fetch, gmail)?;
-                let size = u32::try_from(body.len())
-                    .ok()
-                    .filter(|size| *size <= MAX_ORIGINAL)
-                    .ok_or(Error::ResponseLimit)?;
-                if observed.gmail_id != expected.gmail_id {
-                    return Err(Error::Protocol);
-                }
-                let observed = Metadata { size, ..observed };
-                result = Some(MessageData {
-                    metadata: observed,
+                continue;
+            };
+            let Some(body) = fetch.body().filter(|body| !body.is_empty()) else {
+                continue;
+            };
+            let observed = metadata(&fetch, gmail)?;
+            let size = u32::try_from(body.len())
+                .ok()
+                .filter(|size| *size <= MAX_ORIGINAL)
+                .ok_or(Error::ResponseLimit)?;
+            if observed.gmail_id != entry.gmail_id {
+                return Err(Error::Protocol);
+            }
+            if arrived
+                .iter()
+                .all(|message| message.metadata.uid != entry.uid)
+            {
+                arrived.push(MessageData {
+                    metadata: Metadata { size, ..observed },
                     original: body.to_vec(),
                 });
             }
-            Ok(result)
-        })
-        .await?;
+        }
+        drop(stream);
         self.session = Some(session);
-        Ok(result)
+        Ok(())
     }
 }
 

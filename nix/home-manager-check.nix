@@ -3,7 +3,7 @@
 { self, pkgs }:
 let
   inherit (pkgs) lib;
-  package = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+  package = self.packages.${pkgs.stdenv.hostPlatform.system}.mailstronaut-without-model;
   hmLib = lib.extend (
     _: _: {
       hm.dag.entryBetween = before: after: data: { inherit before after data; };

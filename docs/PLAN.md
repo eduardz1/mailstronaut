@@ -499,14 +499,14 @@ Use the [mailbox/search component mapping](INTERFACE.md#p06-mailbox-threads-and-
   lexical acknowledgments must not discard inference work. Verify bounded readable
   source hashes, late replay/deletion, upgrade seeding and metadata/UID isolation
   without setting Seen. [Backend evidence](evidence/P06-semantic-ingestion.md).
-- [ ] Complete multilingual relevance/no-answer acceptance. The explicit native
-  Related mode retrieves multilingual suggestions with honest labels and preserves
-  word search as the default; its frozen no-answer screen fails (4/12 false-positive
+- [ ] Complete multilingual relevance/no-answer acceptance. [Related mail is listed on its
+  own below the mail with the words](evidence/P09-on-device-model.md), without a mode or
+  button; its frozen no-answer screen fails (4/12 false-positive
   queries), so do not mark the overall quality gate complete. Keep the original and
   held-out corpora unchanged; evaluate any existing local reranker on independently
   frozen data, within combined resource budgets. **"reminder about doctoral school
   re-enrollment" finds the French doctoral registration notice without matching
-  query words** remains a required native case.
+  query words** passes in the native walkthrough.
 - [x] Verify the native Related button, Settings enable/path save, missing-model word
   fallback, matched-original opening and passive Seen behavior in private Wayland.
   Use standard Kit `Button`, `Alert`, status and `SettingField` controls from the
@@ -719,11 +719,11 @@ Use the [priority/model component mapping](INTERFACE.md#p09-priority-deadlines-a
   user-dismissed/read-cleared state that late analysis cannot override.
   [Rules, store and native acceptance](evidence/P09-priority-rules.md).
 - [ ] Run bounded local analysis for newly received readable inbox mail independently
-  of opening; explicit opt-in backlog, CPU/memory budgets and unload/cancellation.
-  [The rules run this way](evidence/P09-priority-rules.md); no application model
-  worker exists yet. Research loading costs are measured separately; idle/unload,
-  backlog consent and combined budgets remain open. Unread mail up to 30 days old
-  is analyzed without asking only by the cheap rules.
+  of opening; CPU/memory budgets and unload/cancellation. [Rules and the built-in model
+  now judge unread mail up to 30 days old together](evidence/P09-on-device-model.md),
+  newest first, on two low-priority threads, and the model is released when idle. No
+  consent is asked, because nothing leaves the computer and one switch turns it off.
+  Memory after release remains to be measured.
 - [ ] Select a pinned/hashed/licensed lightweight EN/FR/IT model after reference
   logits, held-out quality, confidence and resource measurements. Abstain on
   unreadable/encrypted/unsupported/ambiguous input; treat model text as untrusted.
@@ -738,6 +738,10 @@ Use the [priority/model component mapping](INTERFACE.md#p09-priority-deadlines-a
   **failed** held-out quality/benefit: five extra false positives, lower macro F1,
   and 12/14 accepted-deadline precision per language. Do not integrate this
   rejected candidate. [Full quality decision](evidence/P09-model-quality.md).
+  Its replacement is a small classifier over the encoder that search already uses,
+  trained from data in this repository and [rebuilt identically by
+  Nix](evidence/P09-on-device-model.md). With the rules it reaches precision 1.00 and
+  recall 0.98 on the 72 held-out messages. Requests to somebody else remain open.
 - [ ] Extract actionable date evidence using existing date parsing and exact spans;
   distinguish deadlines from quoted dates, meetings, negation and marketing.
   [The bounded rule implementation passes its original cases](evidence/P09-priority-rules.md),
@@ -776,9 +780,9 @@ Use the [priority/model component mapping](INTERFACE.md#p09-priority-deadlines-a
   Settings switch/input fields, with native Nix Save/Discard/export ownership.
   Clearly distinguish local rules from unfinished model inference.
   [Native Save and synthetic appearance evidence](evidence/P06-ui-feedback.md).
-- [ ] Use Settings `SettingField::switch`, model metadata `DescriptionList`, an
-  explicit Import `Button`/portal and `Alert` for absent/unsupported local models.
-  Show `Progress` only for measured work; add no model marketplace or dashboards.
+- [x] Settings show one switch and one line on how much mail has been read, or that the
+  installation has no model. The package brings the model, so there is no import, path or
+  metadata to manage. [Evidence](evidence/P09-on-device-model.md).
 - [x] Test INTERNALDATE vs Date, delayed delivery, DST, multiple dates, quote tails,
   unsupported languages, stale read races, malicious prompts and missing models.
   [Evidence](evidence/P09-priority-rules.md). No model exists yet, so these establish

@@ -4,7 +4,7 @@ use std::{
     collections::HashMap,
     num::NonZeroU32,
     sync::{Arc, PoisonError},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use mailstronaut_config::{Account, Auth, Config, Provider};
@@ -32,9 +32,10 @@ const CYCLE_PAGES: u32 = 8;
 /// The newest windows every cycle examines per folder, even when nothing new is found: they
 /// carry arrivals and flag changes.
 const RECENT_WINDOWS: u32 = 2;
-/// History windows per folder and cycle. A folder with more history continues in the next
-/// cycle from its durable cursor, so one large folder cannot hold up the others.
-const BACKFILL_WINDOWS: u32 = 16;
+/// How long one cycle spends on history. New mail is only looked for between cycles, so this
+/// is also how long an arrival can wait during a first download. The rest of the history
+/// continues in the next cycle from its durable cursor.
+const HISTORY_BUDGET: Duration = Duration::from_secs(15);
 /// A dropped connection is retried on a new connection this many times in one folder's
 /// cycle, before the cycle itself fails and waits.
 const DROP_RETRIES: u32 = 4;
@@ -58,6 +59,16 @@ pub enum Sent {
     NotQueued(String),
     Queued(Result<Outcome, String>),
 }
+
+/// What a running cycle has to say.
+pub enum Report<'a> {
+    /// New mail was saved and can be shown.
+    Arrived,
+    /// One window of this folder's history brought older mail.
+    History(&'a str, sync::Progress),
+}
+
+type Reporter<'a> = &'a (dyn Fn(Report<'_>) + Sync);
 
 /// What one automatic pass over an account did.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -366,6 +377,8 @@ impl Access {
             earliest,
             max_original: imap::MAX_ORIGINAL,
             unreadable: Vec::new(),
+            suspect: None,
+            arrived: &|| {},
         };
         sync::page(store, &mut connection, &request, cancel)
             .await
@@ -445,6 +458,8 @@ impl Access {
             earliest: 0,
             max_original: imap::MAX_ORIGINAL,
             unreadable: Vec::new(),
+            suspect: None,
+            arrived: &|| {},
         };
         let mut older = Older {
             downloaded: 0,
@@ -541,14 +556,14 @@ impl Access {
 
     /// Discover folders, send queued flag changes, then fetch recent mail and continue
     /// each folder's history: the inbox, the standard role folders and any folder the user
-    /// just opened. `progress` hears each history window as it commits.
+    /// just opened. `report` hears about mail as it is saved.
     pub async fn sync_account(
         &self,
         store: &Handle,
         config: &Config,
         account: &Account,
         extra: &[String],
-        progress: &(dyn Fn(&str, sync::Progress) + Sync),
+        report: Reporter<'_>,
         cancel: &CancellationToken,
     ) -> Result<Cycle, SyncFailure> {
         let opened = self.background(cancel).await.map_err(SyncFailure::Stop)?;
@@ -623,7 +638,7 @@ impl Access {
             config,
             &context,
             (&roles, extra),
-            progress,
+            report,
             &mut cycle,
         )
         .await?;
@@ -643,7 +658,7 @@ impl Access {
         config: &Config,
         context: &str,
         (roles, extra): (&[(String, FolderRole)], &[String]),
-        progress: &(dyn Fn(&str, sync::Progress) + Sync),
+        report: Reporter<'_>,
         cycle: &mut Cycle,
     ) -> Result<(), SyncFailure> {
         let account = work.account;
@@ -664,16 +679,25 @@ impl Access {
         let folders: Vec<(&str, bool)> = core::iter::once((inbox, true))
             .chain(others.map(|name| (name, false)))
             .collect();
+        let arrived = || report(Report::Arrived);
+        let mut history_until = Instant::now();
         for history in [false, true] {
+            if history {
+                history_until = Instant::now() + HISTORY_BUDGET;
+            }
             for &(folder, is_inbox) in &folders {
                 let key = (account.id.clone(), folder.to_owned());
                 let mut request = folder_request(&account.id, context, folder, is_inbox, earliest);
                 request.unreadable = self.unreadable(&key);
+                if !history {
+                    request.arrived = &arrived;
+                }
                 let mut pass = FolderPass {
                     request,
                     cap_days: config.sync.initial_days,
                     now,
-                    progress,
+                    until: history_until,
+                    report,
                 };
                 let result = if history {
                     work.backfill_folder(connection, &mut pass, cycle).await
@@ -875,7 +899,6 @@ struct Work<'a> {
 #[derive(Default)]
 struct Recovery {
     drops: u32,
-    suspect: Option<NonZeroU32>,
 }
 
 impl Recovery {
@@ -893,11 +916,11 @@ impl Recovery {
         if let sync::Error::Message(uid, _) = error
             && request.unreadable.len() < MAX_UNREADABLE
         {
-            if self.suspect == Some(uid) {
+            if request.suspect == Some(uid) {
                 request.unreadable.push(uid);
-                self.suspect = None;
+                request.suspect = None;
             } else {
-                self.suspect = Some(uid);
+                request.suspect = Some(uid);
             }
             return true;
         }
@@ -950,7 +973,7 @@ impl Work<'_> {
         Ok(connection)
     }
 
-    /// Advance one folder's history pass by up to `BACKFILL_WINDOWS` windows. A window that
+    /// Advance one folder's history pass until this cycle's time for it is over. A window that
     /// downloaded nothing does not end the pass: cached mail and UID gaps are normal, and
     /// the durable cursor carries the pass into the next cycle when this one runs out.
     async fn backfill_folder(
@@ -960,8 +983,7 @@ impl Work<'_> {
         cycle: &mut Cycle,
     ) -> Result<imap::Connection, sync::Error> {
         let mut recovery = Recovery::default();
-        let mut windows = 0;
-        while windows < BACKFILL_WINDOWS {
+        while Instant::now() < pass.until {
             let step = match sync::backfill_step(
                 self.store,
                 &mut connection,
@@ -979,12 +1001,11 @@ impl Work<'_> {
                 }
                 Err(error) => return Err(error),
             };
-            windows += 1;
             cycle.downloaded += step.downloaded;
             // Only history that is really arriving is worth showing. Walking over cached
             // mail to compare flags is routine, and a bar for it would never seem to end.
             if step.downloaded > 0 {
-                (pass.progress)(pass.request.folder, step.progress);
+                (pass.report)(Report::History(pass.request.folder, step.progress));
             }
             if step.finished {
                 return Ok(connection);
@@ -1000,7 +1021,9 @@ struct FolderPass<'a> {
     request: sync::Request<'a>,
     cap_days: Option<u32>,
     now: i64,
-    progress: &'a (dyn Fn(&str, sync::Progress) + Sync),
+    /// When this cycle stops walking through history.
+    until: Instant,
+    report: Reporter<'a>,
 }
 
 const fn folder_request<'a>(
@@ -1019,6 +1042,8 @@ const fn folder_request<'a>(
         earliest,
         max_original: imap::MAX_ORIGINAL,
         unreadable: Vec::new(),
+        suspect: None,
+        arrived: &|| {},
     }
 }
 
@@ -1243,7 +1268,7 @@ mod tests {
         let handle = store.handle();
         let outcome = tokio::time::timeout(
             Duration::from_secs(3),
-            cached.sync_account(&handle, &config, account, &[], &|_, _| {}, &cancel),
+            cached.sync_account(&handle, &config, account, &[], &|_| {}, &cancel),
         )
         .await
         .expect("cached automatic access must not prompt");

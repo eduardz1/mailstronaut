@@ -1,5 +1,5 @@
 //! Explicit real-weight acceptance; routine tests never fetch a model.
-use mailstronaut_models::{DIMENSIONS, Encoder, Error, MAX_WINDOWS};
+use mailstronaut_models::{DIMENSIONS, Encoder, Error};
 use serde::{Deserialize, Serialize};
 use std::{fs, path::PathBuf};
 
@@ -38,7 +38,7 @@ fn real_encoder_exports_frozen_reference_cases_and_reports_window_coverage() {
             .documents
             .iter()
             .map(|row| {
-                let projection = encoder.document(&row.text).expect("document");
+                let projection = encoder.document(&row.text, 3, || false).expect("document");
                 assert!(!projection.truncated);
                 assert_eq!(projection.vectors.len(), 1);
                 projection.vectors[0]
@@ -66,7 +66,7 @@ fn real_encoder_exports_frozen_reference_cases_and_reports_window_coverage() {
         .expect("export");
     }
     assert!(matches!(
-        encoder.document_cancellable("A retired document", || true),
+        encoder.document("A retired document", 1, || true),
         Err(Error::Cancelled)
     ));
     assert!(matches!(encoder.query(""), Err(Error::Input)));
@@ -76,9 +76,13 @@ fn real_encoder_exports_frozen_reference_cases_and_reports_window_coverage() {
         Err(Error::Input)
     ));
     let projection = encoder
-        .document(&"Avis important. Réinscription au doctorat. ".repeat(1500))
+        .document(
+            &"Avis important. Réinscription au doctorat. ".repeat(1500),
+            3,
+            || false,
+        )
         .expect("long Unicode document");
-    assert_eq!(projection.vectors.len(), MAX_WINDOWS);
+    assert_eq!(projection.vectors.len(), 3);
     assert!(projection.truncated);
     assert!(
         projection
@@ -87,7 +91,11 @@ fn real_encoder_exports_frozen_reference_cases_and_reports_window_coverage() {
             .all(|vector| vector.len() == DIMENSIONS)
     );
     let projection = encoder
-        .document(&"Ordinary bounded multilingual message. ".repeat(30))
+        .document(
+            &"Ordinary bounded multilingual message. ".repeat(30),
+            3,
+            || false,
+        )
         .expect("overlap");
     assert!(projection.vectors.len() > 1);
     assert!(!projection.truncated);

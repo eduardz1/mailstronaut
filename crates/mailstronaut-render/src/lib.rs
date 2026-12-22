@@ -1,5 +1,6 @@
 //! Bounded, passive Blitz HTML layout and CPU rasterization, without window or I/O authority.
 
+mod fonts;
 mod links;
 mod night;
 #[cfg(test)]
@@ -114,7 +115,7 @@ fn sanitize(input: &str, images: Arc<resources::Images>) -> Result<String, Error
         .rm_clean_content_tags(&["style"])
         .add_clean_content_tags(&[
             "script", "iframe", "object", "embed", "form", "button", "textarea", "select",
-            "template", "video", "audio", "canvas", "svg", "math",
+            "template", "video", "audio", "canvas", "svg", "math", "title",
         ])
         .add_generic_attributes(&[
             "style",
@@ -232,7 +233,7 @@ mod tests {
 
     #[test]
     fn sanitization_removes_active_content_and_retains_table_styles() {
-        let html=sanitize("<script>PRIVATE_SCRIPT</script><iframe src='file:///private'></iframe><form><input value='PRIVATE_INPUT'></form><table style='color: red'><tr><td colspan='2' onclick='PRIVATE_EVENT'>Safe body</td></tr></table>", Arc::default()).expect("bounded sanitizer");
+        let html=sanitize("<title>PRIVATE_TITLE</title><script>PRIVATE_SCRIPT</script><iframe src='file:///private'></iframe><form><input value='PRIVATE_INPUT'></form><table style='color: red'><tr><td colspan='2' onclick='PRIVATE_EVENT'>Safe body</td></tr></table>", Arc::default()).expect("bounded sanitizer");
         assert!(!html.contains("PRIVATE_"));
         assert!(html.contains("<table style=\"color: red\""));
         assert!(html.contains("colspan=\"2\""));

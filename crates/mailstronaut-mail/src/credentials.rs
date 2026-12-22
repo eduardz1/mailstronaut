@@ -112,7 +112,7 @@ impl fmt::Display for Error {
             Self::Invalid => "invalid credential identity, encoding or size",
             Self::Locked => "keyring locked; unlock it in the foreground",
             Self::TimedOut => "keyring operation timed out",
-            Self::Unavailable => "encrypted credential storage unavailable or access refused",
+            Self::Unavailable => "the desktop password store is locked or not available",
         })
     }
 }

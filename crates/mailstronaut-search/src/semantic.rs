@@ -20,9 +20,13 @@ use usearch::{Index as Graph, IndexOptions, MetricKind, ScalarKind};
 
 use super::Error;
 
-use mailstronaut_models::{DIMENSIONS, MAX_WINDOWS as WINDOWS};
-/// The verified encoder used by this semantic backend.
-pub use mailstronaut_models::{Encoder, POLICY as ENCODER_POLICY};
+use mailstronaut_models::DIMENSIONS;
+/// The local model this index holds embeddings of.
+pub use mailstronaut_models::{
+    ATTENTION_REVISION, Encoder, Error as ModelError, Judgement, POLICY as ENCODER_POLICY,
+};
+/// The most windows of one message that are kept: what it is about is said near its start.
+pub const WINDOWS: usize = 3;
 const MAX_GRAPH_BYTES: u64 = 1024 * 1024 * 1024;
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS state (
@@ -55,7 +59,7 @@ pub struct Embedding {
     pub id: i64,
     /// Hash of the exact source projection used for inference.
     pub source: String,
-    /// One through eight normalized 384-dimensional windows, in source order.
+    /// One through [`WINDOWS`] normalized 384-dimensional windows, in source order.
     pub vectors: Vec<Vec<f32>>,
     /// More readable source text existed beyond the encoder's bounds.
     pub truncated: bool,
@@ -70,6 +74,7 @@ pub struct Index {
     sources: BTreeMap<i64, String>,
     directory: PathBuf,
     healthy: bool,
+    fresh: bool,
 }
 
 impl Index {
@@ -110,13 +115,19 @@ impl Index {
         }
         let mut connection = Connection::open(path).map_err(storage)?;
         connection.execute_batch(SCHEMA).map_err(storage)?;
-        let previous: Option<String> = connection
-            .query_row("SELECT policy FROM state WHERE singleton=1", [], |row| {
-                row.get(0)
-            })
+        let previous: Option<(String, i64)> = connection
+            .query_row(
+                "SELECT policy,generation FROM state WHERE singleton=1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
             .optional()
             .map_err(storage)?;
-        if previous.as_deref() != Some(policy) {
+        // Nothing has ever been stored, so an interrupted start is still a start.
+        let fresh = previous
+            .as_ref()
+            .is_none_or(|(kept, generation)| kept != policy || *generation == 0);
+        if fresh {
             let tx = connection.transaction().map_err(storage)?;
             tx.execute("DELETE FROM vectors", []).map_err(storage)?;
             tx.execute(
@@ -134,9 +145,16 @@ impl Index {
             sources: BTreeMap::new(),
             directory: directory.to_path_buf(),
             healthy: true,
+            fresh,
         };
         index.restore()?;
         Ok(index)
+    }
+
+    /// Whether this index has just been created, so that all mail has yet to be put in it.
+    #[must_use]
+    pub const fn is_fresh(&self) -> bool {
+        self.fresh
     }
 
     fn restore(&mut self) -> Result<(), Error> {

@@ -3,13 +3,16 @@
 //! No downloads, networking, GPU, dynamic code or model-selected file paths. The
 //! caller owns one encoder on a blocking worker; never load it on the UI thread.
 
-use std::{fmt, fs, io::Read as _, path::Path};
+mod attention;
+pub use attention::{ATTENTION_REVISION, Judgement};
+
+use std::{collections::HashMap, fmt, fs, os::unix::fs::FileExt as _, path::Path};
 
 use candle_core::{DType, Device, Tensor};
-use candle_nn::VarBuilder;
-use candle_transformers::models::bert::{BertModel, Config};
+use candle_nn::{LayerNorm, Module as _, VarBuilder, layer_norm};
+use candle_transformers::models::bert::{BertEncoder, Config};
+use safetensors::tensor::{Dtype, Metadata};
 use serde::Deserialize;
-use sha2::{Digest as _, Sha256};
 use tokenizers::{EncodeOptions, Tokenizer};
 
 /// The only sentence model accepted by this version.
@@ -17,19 +20,18 @@ pub const MODEL_REVISION: &str = "e8f8c211226b894fcb81acc59f3b34ba3efd5f42";
 /// Hash-pinned installation metadata, also consumed by Nix packaging.
 pub const MODEL_MANIFEST: &str = include_str!("../models/minilm.json");
 /// Versioned model plus projection policy; changing windows invalidates old vectors.
-pub const POLICY: &str = "minilm-e8f8c211-mean-l2-128-stride32-first8-v2";
+pub const POLICY: &str = "minilm-e8f8c211-mean-l2-128-stride32-v3";
 /// Number of normalized coordinates in an embedding.
 pub const DIMENSIONS: usize = 384;
-/// Maximum document windows. Coverage is explicit when text exceeds this bound.
-pub const MAX_WINDOWS: usize = 8;
-const DOCUMENT_BYTES: usize = 32 * 1024;
+/// No window of the longest words reaches further than this into the text.
+const WINDOW_BYTES: usize = 4 * 1024;
 const QUERY_BYTES: usize = 1024;
 /// Tokens per window, including the model's opening and closing markers.
 const WINDOW_TOKENS: usize = 128;
 /// Tokens repeated between neighbouring windows.
 const WINDOW_OVERLAP: usize = 32;
 const WINDOW_CONTENT: usize = WINDOW_TOKENS - 2;
-const VERIFY_CHUNK_BYTES: usize = 1024 * 1024;
+const MAX_WEIGHTS_HEADER: u64 = 4 * 1024 * 1024;
 
 /// A redacted inference or installation failure. Contains no input or file paths.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -60,115 +62,156 @@ impl std::error::Error for Error {}
 struct Artifact {
     name: String,
     size_bytes: u64,
-    sha256: String,
 }
 #[derive(Deserialize)]
 struct Manifest {
     files: Vec<Artifact>,
 }
 
-fn verified(
-    root: &Path,
-    artifact: &Artifact,
-    cancelled: &impl Fn() -> bool,
-) -> Result<Vec<u8>, Error> {
-    if cancelled() {
-        return Err(Error::Cancelled);
-    }
-    // Artifact paths come only from the embedded manifest, never configuration/mail.
-    let path = root.join(&artifact.name);
-    // Nix model packages may link immutable artifacts. Follow the link only to a
-    // regular target; the complete target bytes must still match the embedded hash.
-    if !fs::metadata(&path)
-        .map_err(|_| Error::Installation)?
-        .is_file()
-    {
-        return Err(Error::Installation);
-    }
-    let mut file = fs::File::open(path).map_err(|_| Error::Installation)?;
-    if file.metadata().map_err(|_| Error::Installation)?.len() != artifact.size_bytes {
-        return Err(Error::Installation);
-    }
-    let mut bytes = vec![0; usize::try_from(artifact.size_bytes).map_err(|_| Error::Installation)?];
-    let mut digest = Sha256::new();
-    for chunk in bytes.chunks_mut(VERIFY_CHUNK_BYTES) {
-        if cancelled() {
-            return Err(Error::Cancelled);
-        }
-        file.read_exact(chunk).map_err(|_| Error::Installation)?;
-        digest.update(chunk);
-    }
-    if file.read(&mut [0]).map_err(|_| Error::Installation)? != 0
-        || hex::encode(digest.finalize()) != artifact.sha256
-    {
-        return Err(Error::Installation);
-    }
-    Ok(bytes)
-}
-
 /// Owned bounded document embeddings, with honest analysis coverage.
 #[derive(Debug)]
 pub struct Projection {
-    /// At most eight overlapping sentence-model windows, in source order.
+    /// Overlapping sentence-model windows, in source order.
     pub vectors: Vec<Vec<f32>>,
     /// Some source text was omitted by the byte/window limits.
     pub truncated: bool,
 }
 
-/// Existing Candle BERT and Hugging Face tokenizer, CPU only.
+/// The word table is four fifths of this model, and one message needs a few hundred of its
+/// 250,000 rows. They are read where they lie in the file, which the system already caches.
+struct Words {
+    file: fs::File,
+    start: u64,
+    rows: u32,
+}
+
+impl Words {
+    fn rows(&self, ids: &[u32]) -> Result<Vec<f32>, Error> {
+        let mut values = Vec::with_capacity(ids.len() * DIMENSIONS);
+        let mut row = [0; DIMENSIONS * 4];
+        for id in ids {
+            if *id >= self.rows {
+                return Err(Error::Input);
+            }
+            let offset = self.start + u64::from(*id) * row.len() as u64;
+            self.file
+                .read_exact_at(&mut row, offset)
+                .map_err(|_| Error::Installation)?;
+            let (coordinates, _) = row.as_chunks::<4>();
+            values.extend(coordinates.iter().copied().map(f32::from_le_bytes));
+        }
+        Ok(values)
+    }
+}
+
+/// Everything else in the weights file, and where its word table is.
+fn weights(path: &Path) -> Result<(HashMap<String, Tensor>, Words), Error> {
+    const WORDS: &str = "embeddings.word_embeddings.weight";
+    let broken = |_| Error::Installation;
+    let file = fs::File::open(path).map_err(broken)?;
+    let mut length = [0; 8];
+    file.read_exact_at(&mut length, 0).map_err(broken)?;
+    let length = u64::from_le_bytes(length);
+    if length > MAX_WEIGHTS_HEADER {
+        return Err(Error::Installation);
+    }
+    let mut header = vec![0; usize::try_from(length).map_err(|_| Error::Installation)?];
+    file.read_exact_at(&mut header, 8).map_err(broken)?;
+    let metadata: Metadata = serde_json::from_slice(&header).map_err(|_| Error::Installation)?;
+    let mut tensors = HashMap::new();
+    let mut words = None;
+    for (name, info) in metadata.tensors() {
+        let start = length + 8 + info.data_offsets.0 as u64;
+        if name == WORDS {
+            if info.shape.get(1) != Some(&DIMENSIONS) || info.dtype != Dtype::F32 {
+                return Err(Error::Installation);
+            }
+            words = Some((
+                start,
+                u32::try_from(info.shape[0]).map_err(|_| Error::Installation)?,
+            ));
+        } else if info.dtype == Dtype::F32 {
+            let mut bytes = vec![0; info.data_offsets.1 - info.data_offsets.0];
+            file.read_exact_at(&mut bytes, start).map_err(broken)?;
+            let tensor = Tensor::from_raw_buffer(&bytes, DType::F32, &info.shape, &Device::Cpu)
+                .map_err(|_| Error::Installation)?;
+            tensors.insert(name, tensor);
+        }
+    }
+    let (start, rows) = words.ok_or(Error::Installation)?;
+    Ok((tensors, Words { file, start, rows }))
+}
+
+/// The pinned sentence encoder: Candle's BERT layers and the Hugging Face tokenizer, on two
+/// threads of the CPU so that indexing never makes the desktop feel busy.
+///
+/// Candle also has threads of its own, one per core, which spin while they wait for each other
+/// and more than double the cost of this small model. Only `CANDLE_NUM_THREADS=1` in the
+/// environment turns them off, so every package sets that together with the model's directory.
 pub struct Encoder {
-    model: BertModel,
+    words: Words,
+    /// Position and segment embeddings together: every input is one segment.
+    positions: Tensor,
+    normalize: LayerNorm,
+    layers: BertEncoder,
     tokenizer: Tokenizer,
+    threads: rayon::ThreadPool,
     opening: u32,
     closing: u32,
 }
 impl Encoder {
-    /// Verify every pinned artifact and initialize the existing model architecture.
+    /// Load the model from its installed directory. Nothing is ever fetched, and only
+    /// about 90 MB of it is kept in memory.
     /// # Errors
-    /// Reports only redacted installation/inference failures. No implicit fetching.
+    /// Reports only redacted installation failures.
     pub fn load(directory: &Path) -> Result<Self, Error> {
-        Self::load_cancellable(directory, || false)
-    }
-
-    /// Initialize the pinned model, checking retirement between verification
-    /// chunks and before building the CPU encoder.
-    /// # Errors
-    /// Returns a cancellation error when retired, or a redacted model error.
-    pub fn load_cancellable(directory: &Path, cancelled: impl Fn() -> bool) -> Result<Self, Error> {
         let manifest: Manifest =
             serde_json::from_str(MODEL_MANIFEST).map_err(|_| Error::Installation)?;
-        let mut weights = None;
-        let mut config = None;
-        let mut tokenizer = None;
         for artifact in &manifest.files {
-            let bytes = verified(directory, artifact, &cancelled)?;
-            match artifact.name.as_str() {
-                "model.safetensors" => weights = Some(bytes),
-                "config.json" => {
-                    config = Some(
-                        serde_json::from_slice::<Config>(&bytes)
-                            .map_err(|_| Error::Installation)?,
-                    );
-                }
-                "tokenizer.json" => {
-                    tokenizer =
-                        Some(tokenizers::from_bytes(bytes).map_err(|_| Error::Installation)?);
-                }
-                _ => (),
+            let found = fs::metadata(directory.join(&artifact.name))
+                .is_ok_and(|file| file.is_file() && file.len() == artifact.size_bytes);
+            if !found {
+                return Err(Error::Installation);
             }
         }
-        if cancelled() {
-            return Err(Error::Cancelled);
-        }
-        let config = config.ok_or(Error::Installation)?;
-        let builder = VarBuilder::from_buffered_safetensors(
-            weights.ok_or(Error::Installation)?,
-            DType::F32,
-            &Device::Cpu,
-        )
-        .map_err(|_| Error::Inference)?;
-        let model = BertModel::load(builder, &config).map_err(|_| Error::Inference)?;
-        let tokenizer = tokenizer.ok_or(Error::Installation)?;
+        let read = |name: &str| fs::read(directory.join(name)).map_err(|_| Error::Installation);
+        let config: Config =
+            serde_json::from_slice(&read("config.json")?).map_err(|_| Error::Installation)?;
+        let tokenizer =
+            tokenizers::from_bytes(read("tokenizer.json")?).map_err(|_| Error::Installation)?;
+        let (tensors, words) = weights(&directory.join("model.safetensors"))?;
+        let threads = std::thread::available_parallelism().map_or(1, |cores| cores.get() / 4);
+        let threads = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads.clamp(1, 2))
+            .thread_name(|index| format!("meaning-{index}"))
+            // Reading mail in advance must never slow down what somebody is doing.
+            .start_handler(|_| {
+                _ = rustix::process::setpriority_process(Some(rustix::thread::gettid()), 15);
+            })
+            .build()
+            .map_err(|_| Error::Inference)?;
+        let (positions, normalize, layers) = (|| -> candle_core::Result<_> {
+            let builder = VarBuilder::from_tensors(tensors, DType::F32, &Device::Cpu);
+            let embeddings = builder.pp("embeddings");
+            let positions = embeddings.get(
+                (config.max_position_embeddings, DIMENSIONS),
+                "position_embeddings.weight",
+            )?;
+            let segments = embeddings.get(
+                (config.type_vocab_size, DIMENSIONS),
+                "token_type_embeddings.weight",
+            )?;
+            Ok((
+                positions.broadcast_add(&segments.narrow(0, 0, 1)?)?,
+                layer_norm(
+                    DIMENSIONS,
+                    config.layer_norm_eps,
+                    embeddings.pp("LayerNorm"),
+                )?,
+                BertEncoder::load(builder.pp("encoder"), &config)?,
+            ))
+        })()
+        .map_err(|_| Error::Installation)?;
         // An empty input is exactly the pair of markers this model expects around a window.
         let markers = tokenizer
             .encode(
@@ -183,8 +226,12 @@ impl Encoder {
             return Err(Error::Installation);
         };
         Ok(Self {
-            model,
+            words,
+            positions,
+            normalize,
+            layers,
             tokenizer,
+            threads,
             opening,
             closing,
         })
@@ -211,20 +258,20 @@ impl Encoder {
             .chain(tokens.iter().copied())
             .chain(std::iter::once(self.closing))
             .collect();
-        let result = (|| -> candle_core::Result<Vec<f32>> {
-            let input = Tensor::new(ids.as_slice(), &Device::Cpu)?.unsqueeze(0)?;
-            let types = input.zeros_like()?;
-            let mask = input.ones_like()?;
-            let hidden = self.model.forward(&input, &types, Some(&mask))?;
-            let mask = mask.to_dtype(DType::F32)?.unsqueeze(2)?;
-            let pooled = hidden
-                .broadcast_mul(&mask)?
-                .sum(1)?
-                .broadcast_div(&mask.sum(1)?)?;
-            let normalized = pooled.broadcast_div(&pooled.sqr()?.sum_keepdim(1)?.sqrt()?)?;
-            normalized.squeeze(0)?.to_vec1::<f32>()
-        })()
-        .map_err(|_| Error::Inference)?;
+        let words = self.words.rows(&ids)?;
+        let result = self
+            .threads
+            .install(|| -> candle_core::Result<Vec<f32>> {
+                let hidden = Tensor::from_vec(words, (1, ids.len(), DIMENSIONS), &Device::Cpu)?;
+                let hidden = hidden.broadcast_add(&self.positions.narrow(0, 0, ids.len())?)?;
+                let hidden = self.normalize.forward(&hidden)?;
+                // One unpadded window: every token attends to every other.
+                let mask = Tensor::zeros((1, 1, 1, ids.len()), DType::F32, &Device::Cpu)?;
+                let pooled = self.layers.forward(&hidden, &mask)?.mean(1)?;
+                let normalized = pooled.broadcast_div(&pooled.sqr()?.sum_keepdim(1)?.sqrt()?)?;
+                normalized.squeeze(0)?.to_vec1::<f32>()
+            })
+            .map_err(|_| Error::Inference)?;
         if result.len() != DIMENSIONS || !result.iter().all(|value| value.is_finite()) {
             return Err(Error::Inference);
         }
@@ -247,23 +294,18 @@ impl Encoder {
         self.window(&tokens)
     }
 
-    /// Encode bounded readable text into overlapping library-tokenized windows.
-    /// Empty/encrypted/unavailable bodies must be excluded by the canonical caller.
+    /// Encode readable text in at most this many overlapping windows, each limited to what
+    /// the model can read at once, checking for cancellation before each.
     /// # Errors
-    /// Rejects empty text and reports redacted tokenizer/model failures.
-    pub fn document(&self, text: &str) -> Result<Projection, Error> {
-        self.document_cancellable(text, || false)
-    }
-
-    /// Encode bounded windows, checking caller cancellation before each inference.
-    /// # Errors
-    /// Reports [`Error::Cancelled`] when retired, otherwise the same errors as `document`.
-    pub fn document_cancellable(
+    /// Rejects empty text, and reports cancellation and redacted model failures.
+    pub fn document(
         &self,
         text: &str,
+        limit: usize,
         cancelled: impl Fn() -> bool,
     ) -> Result<Projection, Error> {
-        let (bounded, byte_truncated) = bounded_text(text);
+        // Tokenizing the rest of a long message would be wasted work.
+        let (bounded, byte_truncated) = bounded_text(text, limit.saturating_mul(WINDOW_BYTES));
         if bounded.trim().is_empty() {
             return Err(Error::Input);
         }
@@ -271,7 +313,7 @@ impl Encoder {
         let mut windows = windows(&tokens);
         let vectors = windows
             .by_ref()
-            .take(MAX_WINDOWS)
+            .take(limit)
             .map(|window| {
                 if cancelled() {
                     return Err(Error::Cancelled);
@@ -295,8 +337,8 @@ fn windows(tokens: &[u32]) -> impl Iterator<Item = &[u32]> {
         .map(|start| &tokens[start..tokens.len().min(start + WINDOW_CONTENT)])
 }
 
-fn bounded_text(text: &str) -> (&str, bool) {
-    let end = text.floor_char_boundary(DOCUMENT_BYTES.min(text.len()));
+fn bounded_text(text: &str, limit: usize) -> (&str, bool) {
+    let end = text.floor_char_boundary(limit.min(text.len()));
     (&text[..end], end < text.len())
 }
 
@@ -305,20 +347,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn absent_and_same_size_corrupt_models_fail_closed_without_exposing_paths() {
+    fn an_absent_or_incomplete_model_is_refused_without_exposing_paths() {
         let directory = tempfile::tempdir().expect("private model");
-        assert!(matches!(
-            Encoder::load(directory.path()),
-            Err(Error::Installation)
-        ));
-        let manifest: Manifest = serde_json::from_str(MODEL_MANIFEST).expect("manifest");
-        let file = &manifest.files[0];
-        fs::create_dir(directory.path().join("1_Pooling")).expect("pooling directory");
-        fs::write(
-            directory.path().join(&file.name),
-            vec![b'x'; usize::try_from(file.size_bytes).expect("size")],
-        )
-        .expect("corrupt artifact");
         assert!(matches!(
             Encoder::load(directory.path()),
             Err(Error::Installation)
@@ -327,52 +357,6 @@ mod tests {
             Error::Installation.to_string(),
             "local model files are unavailable or fail verification"
         );
-    }
-
-    #[test]
-    fn nix_style_artifact_links_still_verify_the_complete_target_content() {
-        let directory = tempfile::tempdir().expect("private artifact");
-        let bytes = b"pinned model metadata";
-        fs::write(directory.path().join("target"), bytes).expect("target");
-        std::os::unix::fs::symlink("target", directory.path().join("artifact")).expect("link");
-        let artifact = Artifact {
-            name: "artifact".into(),
-            size_bytes: u64::try_from(bytes.len()).expect("length"),
-            sha256: hex::encode(Sha256::digest(bytes)),
-        };
-        assert_eq!(
-            verified(directory.path(), &artifact, &|| false).expect("verified link"),
-            bytes
-        );
-        fs::write(directory.path().join("target"), vec![b'x'; bytes.len()])
-            .expect("corrupt target");
-        assert_eq!(
-            verified(directory.path(), &artifact, &|| false),
-            Err(Error::Installation)
-        );
-    }
-
-    #[test]
-    fn a_retired_load_stops_before_the_next_verification_chunk() {
-        let directory = tempfile::tempdir().expect("private model");
-        assert!(matches!(
-            Encoder::load_cancellable(directory.path(), || true),
-            Err(Error::Cancelled)
-        ));
-        let name = "model";
-        let bytes = vec![0; 2 * VERIFY_CHUNK_BYTES];
-        fs::write(directory.path().join(name), &bytes).expect("two chunks");
-        let artifact = Artifact {
-            name: name.into(),
-            size_bytes: u64::try_from(bytes.len()).expect("length"),
-            sha256: hex::encode(Sha256::digest(&bytes)),
-        };
-        let checks = std::cell::Cell::new(0);
-        let result = verified(directory.path(), &artifact, &|| {
-            checks.set(checks.get() + 1);
-            checks.get() == 3
-        });
-        assert_eq!(result, Err(Error::Cancelled));
     }
 
     #[test]
@@ -388,10 +372,7 @@ mod tests {
 
     #[test]
     fn byte_cap_keeps_utf8_and_reports_coverage() {
-        let text = "é".repeat(DOCUMENT_BYTES);
-        let (bounded, truncated) = bounded_text(&text);
-        assert_eq!(bounded.len(), DOCUMENT_BYTES);
-        assert!(truncated);
-        assert_eq!(bounded_text("ordinary body"), ("ordinary body", false));
+        assert_eq!(bounded_text("ééé", 3), ("é", true));
+        assert_eq!(bounded_text("ordinary body", 100), ("ordinary body", false));
     }
 }

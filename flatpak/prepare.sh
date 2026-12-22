@@ -13,8 +13,8 @@ state="$PWD/target/p10-flatpak"
 mkdir -p "$state"
 exec {prepare_lock}>"$state/.prepare.lock"
 flock "$prepare_lock"
-src=$(nix eval --no-update-lock-file --raw .#mailstronaut.src)
-deps=$(nix build --no-link --print-out-paths --no-update-lock-file .#mailstronaut.cargoDeps)
+src=$(nix eval --no-update-lock-file --raw .#mailstronaut-without-model.src)
+deps=$(nix build --no-link --print-out-paths --no-update-lock-file .#mailstronaut-without-model.cargoDeps)
 cmp Cargo.lock "$src/Cargo.lock"
 cmp Cargo.lock "$deps/Cargo.lock"
 if [[ -e "$src/.cargo" ]]; then

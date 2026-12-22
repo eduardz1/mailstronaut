@@ -83,7 +83,7 @@
           };
           # fetchCargoVendor hashes its staging output. Keep its source limited
           # to Cargo.lock so application edits do not change dependency inputs.
-          cargoHash = "sha256-AvKSOuhWk+LwZXnASe6E6BPT8RM2TV2O3ya/cvzCtbI=";
+          cargoHash = "sha256-CFIbyWzyre0liOArrzghpxpEbmxs3IpltWGh7b70ODg=";
           cargoDeps =
             (pkgs.rustPlatform.fetchCargoVendor {
               inherit pname version;
@@ -157,7 +157,25 @@
           common
           // {
             inherit cargoArtifacts;
-            passthru = { inherit cargoDeps cargoArtifacts cargoHash; };
+            passthru = {
+              inherit cargoDeps cargoArtifacts cargoHash;
+              # Builds only the trainer of the small classifier, with the same pinned inputs.
+              trainer = craneLib.mkCargoDerivation (
+                common
+                // {
+                  inherit cargoArtifacts;
+                  pname = "mailstronaut-train-attention";
+                  doInstallCargoArtifacts = false;
+                  buildPhaseCargoCommand = ''
+                    cargo build --release --locked --offline --target ${target} \
+                      --package mailstronaut-models --example train_attention
+                  '';
+                  installPhaseCommand = ''
+                    install -Dm755 target/${target}/release/examples/train_attention -t "$out/bin"
+                  '';
+                }
+              );
+            };
             nativeCheckInputs = [
               pkgs.dbus
               pkgs.gnome-keyring
@@ -242,7 +260,29 @@
           pkgs = pkgsFor system;
         in
         {
-          mailstronaut = packageFor pkgs;
+          mailstronaut =
+            let
+              application = self.packages.${system}.mailstronaut-without-model;
+            in
+            pkgs.symlinkJoin {
+              pname = "mailstronaut";
+              inherit (application) version meta;
+              paths = [ application ];
+              nativeBuildInputs = [ pkgs.makeWrapper ];
+              postBuild = ''
+                wrapProgram "$out/bin/mailstronaut" --set-default CANDLE_NUM_THREADS 1 \
+                  --set-default MAILSTRONAUT_MODEL_DIR ${self.packages.${system}.semantic-model}
+              '';
+            };
+          # The same application, about 460 MB smaller: rules alone find priority mail, and
+          # search finds only the words you type.
+          mailstronaut-without-model = packageFor pkgs;
+          # Retrains the attention classifier; crates/mailstronaut-models/training explains it.
+          attention-weights = pkgs.runCommand "mailstronaut-attention-weights" { } ''
+            mkdir "$out"
+            ${self.packages.${system}.mailstronaut-without-model.trainer}/bin/train_attention \
+              ${self.packages.${system}.semantic-model} "$out/attention.bin"
+          '';
           semantic-model = import ./nix/semantic-model.nix { inherit pkgs; };
           default = self.packages.${system}.mailstronaut;
         }
@@ -254,7 +294,7 @@
           pkgs = pkgsFor system;
         in
         {
-          workspace = self.packages.${system}.mailstronaut;
+          workspace = self.packages.${system}.mailstronaut-without-model;
           # The real module and the installed binary in a disposable HOME. Home Manager
           # itself supplies only option plumbing here, so it is stubbed, not activated.
           home-manager-module = import ./nix/home-manager-check.nix { inherit self pkgs; };

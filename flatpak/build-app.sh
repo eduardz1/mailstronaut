@@ -20,3 +20,8 @@ install -Dm644 io.github.eduardz1.Mailstronaut.metainfo.xml \
   "$FLATPAK_DEST/share/metainfo/io.github.eduardz1.Mailstronaut.metainfo.xml"
 install -Dm644 assets/icon.svg \
   "$FLATPAK_DEST/share/icons/hicolor/scalable/apps/io.github.eduardz1.Mailstronaut.svg"
+# The local model, which the manifest pins by hash, and its license.
+mkdir -p "$FLATPAK_DEST/share/mailstronaut"
+cp -R ../model "$FLATPAK_DEST/share/mailstronaut/model"
+install -Dm644 crates/mailstronaut-models/models/LICENSE-MiniLM \
+  "$FLATPAK_DEST/share/mailstronaut/model/LICENSE"

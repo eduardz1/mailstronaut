@@ -96,17 +96,9 @@ in
     pollSeconds = 300;
     maxBodyBytes = 2097152;
   };
-  search = {
-    semantic = false; # explicitly enables the Related search button
-    modelDirectory = null; # explicitly installed pinned MiniLM directory
-  };
   priority = {
     enabled = true;
-    modelDirectory = null; # null: rules only, no network/download
-    modelRevision = null; # required manifest identity when a model is supplied
-    languages = [ "en" "fr" "it" ];
-    defaultTtlHours = 72;
-    maxTtlHours = 168;
+    maxTtlHours = 168; # the longest mail without a deadline stays in the group
   };
   reminders = {
     morning = "09:00";
@@ -162,9 +154,9 @@ Define Rust structs with `#[serde(rename_all = "camelCase", deny_unknown_fields)
 and explicit tagged enums. Fields omitted above take these defaults: aliases `[]`, no signature,
 smtpUserName defaults to userName except for iCloud, where it defaults to the address; notifications enabled with private previews,
 background disabled/autostart false, theme system, privacy ask, complete history (no age
-limit) for sync, five-minute polling, 2 MiB analysis-body cap, model absent/rules only, 72-hour normal
-TTL and 168-hour cap. Priority rules are on by default: they run only on this device and
-need no model. Do not enable model downloads through a default. `schemaVersion` is mandatory; reject future versions with a
+limit) for sync, five-minute polling, priority mail on, and at most 168 hours in the priority group
+without a deadline. The local model comes with the package and needs no configuration; the application
+never downloads one. `schemaVersion` is mandatory; reject future versions with a
 clear supported range. Do not rewrite a managed file during migrations.
 
 For an institutional account whose server uses a short login, edit the account's
@@ -351,7 +343,7 @@ mode is chosen, or have HM activation copy the same native `.nix` bytes atomical
 to a regular file in the sandbox's config directory. Prefer a regular native file
 copy for a least-privilege Flatpak setup; it is **not format conversion**. Do not add
 host/home filesystem permissions to every distributed Flatpak for this edge case.
-ModelDirectory and CA paths also need to be visible in the sandbox: install/import
+CA paths also need to be visible in the sandbox: install/import
 those files there or use a document portal. Do not promise access to host secret
 file paths through Flatpak.
 
@@ -432,45 +424,23 @@ the module's native `settings`, or install it directly with `xdg.configFile`.
 This gives a short declare → edit → export → review/import workflow without a
 bidirectional dotfile editor or another configuration language.
 
-### Local search by meaning
+### The local model
 
-`search.semantic` defaults to false. Enabling it exposes a **Related** button next
-to the ordinary search field; words stay the default. Related suggestions can
-cross languages, but may include unrelated mail. Quotes and `from:`/`subject:`
-constraints keep their literal/fielded intent. The pinned model is independent of
-`priority.enabled`, which still controls priority rules/classification.
+There is nothing to configure. The Nix package and the Flatpak come with a small multilingual
+language model, about 460 MB on disk, which finds what needs attention and mail related to a search.
+It runs only on this computer, and is in memory only while there is something to read.
 
-Install the model explicitly with `nix build .#semantic-model`. In a Home Manager
-configuration using this project's flake input, the native settings can reference
-its immutable output directly:
+`priority.enabled = false` turns the priority group off. To leave the model out, install the smaller
+package: wording rules then decide what needs attention, and search finds only the words you type.
 
 ```nix
-programs.mailstronaut = {
-  enable = true;
-  mutableSettings = true;
-  settings.search = {
-    semantic = true;
-    modelDirectory = "${mailstronaut.packages.${pkgs.stdenv.hostPlatform.system}.semantic-model}";
-  };
-};
+programs.mailstronaut.package =
+  inputs.mailstronaut.packages.${pkgs.stdenv.hostPlatform.system}.mailstronaut-without-model;
 ```
 
-Here `mailstronaut` denotes the project's flake input. Declaring the model path
-realizes that separate hashed model derivation; the application never downloads
-weights. An ordinary absolute installation path also works if all pinned files
-verify. The GUI's standard Search settings use the same native ownership,
-Save/Discard and Export to Nix flow. Managed sources remain read-only. Home Manager
-reactivation of this new setting still needs its own runtime acceptance.
-
-The status bar reports indexed originals, pending work and excerpt-only coverage;
-missing/corrupt installations are explicit and leave lexical/fuzzy search usable.
-The local derived cache lives under the XDG data directory in `mailstronaut/meaning`.
-It uses the canonical source hashes and model/projection policy; it is not a second
-configuration file. Text is bounded by `min(sync.maxBodyBytes, 32768)`, with up to
-eight token windows per original. This is partial analysis for long mail, not
-complete-message semantic coverage. Inference runs off the UI thread and never
-changes Seen. The frozen no-answer quality gate and combined 100k app budgets
-remain open; see [SEARCH.md](SEARCH.md).
+What the model made of your mail is kept in `mailstronaut/meaning` in the XDG data directory. It can
+be deleted at any time and is rebuilt from the mail on this computer. A `search` section from an
+older configuration is ignored. See [SEARCH.md](SEARCH.md) and [CLASSIFIER.md](CLASSIFIER.md).
 
 ## Provider and authentication matrix
 

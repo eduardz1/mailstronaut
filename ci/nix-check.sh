@@ -5,7 +5,7 @@ set -euo pipefail
 df -h "$PWD" /nix/store
 for attempt in 1 2 3; do
   printf 'Fetching pinned dependency sources (attempt %s/3)\n' "$attempt"
-  if vendor_path=$(nix build --no-link --print-out-paths --no-update-lock-file .#mailstronaut.cargoDeps); then
+  if vendor_path=$(nix build --no-link --print-out-paths --no-update-lock-file .#mailstronaut-without-model.cargoDeps); then
     break
   else
     result=$?

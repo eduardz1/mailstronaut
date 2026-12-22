@@ -28,7 +28,7 @@ pub mod retention;
 pub mod search;
 pub mod semantic;
 
-const SCHEMA_VERSION: u32 = 17;
+const SCHEMA_VERSION: u32 = 18;
 
 /// Initial numbered migration.
 const SCHEMA: &str = "
@@ -193,6 +193,7 @@ impl Store {
             M::up(semantic::SCHEMA).foreign_key_check(),
             M::up(analysis::DEADLINE_CORRECTIONS_SCHEMA).foreign_key_check(),
             M::up(moves::WARNING_SCHEMA).foreign_key_check(),
+            M::up_with_hook("", mailbox::renew_previews),
         ])
         .to_latest(&mut connection);
         connection.pragma_update(None, "foreign_keys", "ON")?;
@@ -372,8 +373,8 @@ pub struct CacheCleared {
     pub kept: u32,
 }
 
-/// Verify a bounded regular original without following links or trusting its name.
-fn read_blob(blobs: &Path, hash: &str) -> Result<Vec<u8>, Error> {
+/// Open a regular original without following links or trusting its name.
+fn open_blob(blobs: &Path, hash: &str) -> Result<fs::File, Error> {
     if hash.len() != 64
         || !hash
             .bytes()
@@ -392,9 +393,25 @@ fn read_blob(blobs: &Path, hash: &str) -> Result<Vec<u8>, Error> {
         )
         .map_err(|_| Error::CorruptBlob)?,
     );
-    if !file.metadata()?.is_file() {
-        return Err(Error::CorruptBlob);
+    if file.metadata()?.is_file() {
+        Ok(file)
+    } else {
+        Err(Error::CorruptBlob)
     }
+}
+
+/// The start of an original, which holds its headers. Its hash is not checked.
+fn blob_start(blobs: &Path, hash: &str) -> Result<Vec<u8>, Error> {
+    let mut start = Vec::new();
+    open_blob(blobs, hash)?
+        .take(64 * 1024)
+        .read_to_end(&mut start)?;
+    Ok(start)
+}
+
+/// Read and verify a bounded original.
+fn read_blob(blobs: &Path, hash: &str) -> Result<Vec<u8>, Error> {
+    let file = open_blob(blobs, hash)?;
     let mut original = Vec::new();
     file.take((crate::mime::MAX_INPUT_BYTES as u64) + 1)
         .read_to_end(&mut original)?;

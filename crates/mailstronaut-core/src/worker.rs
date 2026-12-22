@@ -161,7 +161,7 @@ enum Command {
     SearchIndexed(i64, Reply<()>),
     RequeueSearch(Reply<()>),
     SemanticPending(u32, Reply<store::semantic::Batch>),
-    SemanticIndexed(i64, Reply<()>),
+    SemanticIndexed(Vec<i64>, Reply<()>),
     RequeueSemantic(Reply<()>),
     SemanticCandidates(
         Vec<String>,
@@ -169,6 +169,7 @@ enum Command {
         store::browse::SearchFilter,
         Reply<std::collections::BTreeMap<i64, String>>,
     ),
+    Correspondents(Vec<String>, Reply<std::collections::HashSet<String>>),
     AnalysisPending(
         Vec<String>,
         u32,
@@ -541,8 +542,8 @@ impl Handle {
     /// Acknowledge a durably persisted embedding batch without consuming lexical work.
     /// # Errors
     /// Reports storage failures.
-    pub async fn semantic_indexed(&self, through: i64) -> Result<(), Error> {
-        self.request(|reply| Command::SemanticIndexed(through, reply))
+    pub async fn semantic_indexed(&self, changes: Vec<i64>) -> Result<(), Error> {
+        self.request(|reply| Command::SemanticIndexed(changes, reply))
             .await
     }
     /// Requeue originals after a model/index policy change.
@@ -561,6 +562,16 @@ impl Handle {
         filter: store::browse::SearchFilter,
     ) -> Result<std::collections::BTreeMap<i64, String>, Error> {
         self.request(|reply| Command::SemanticCandidates(accounts, scope, filter, reply))
+            .await
+    }
+    /// Everyone the reader has written to, in lower case.
+    /// # Errors
+    /// Rejects too many accounts and reports storage failures.
+    pub async fn correspondents(
+        &self,
+        accounts: Vec<String>,
+    ) -> Result<std::collections::HashSet<String>, Error> {
+        self.request(|reply| Command::Correspondents(accounts, reply))
             .await
     }
     /// Unread inbox mail not yet analyzed by this policy.
@@ -1504,13 +1515,16 @@ fn run(store: &mut Store, mut receiver: mpsc::Receiver<Command>) {
             Command::SemanticPending(limit, reply) => {
                 respond(reply, || store.semantic_pending(limit));
             }
-            Command::SemanticIndexed(through, reply) => {
-                commit(reply, || store.semantic_indexed(through));
+            Command::SemanticIndexed(changes, reply) => {
+                commit(reply, || store.semantic_indexed(&changes));
             }
             Command::RequeueSemantic(reply) => commit(reply, || store.requeue_semantic()),
             Command::SemanticCandidates(accounts, scope, filter, reply) => respond(reply, || {
                 store.semantic_candidates(&accounts, &scope, &filter)
             }),
+            Command::Correspondents(accounts, reply) => {
+                respond(reply, || store.correspondents(&accounts));
+            }
             Command::AnalysisPending(accounts, policy, since, limit, reply) => {
                 respond(reply, || {
                     store.analysis_pending(&accounts, policy, since, limit)

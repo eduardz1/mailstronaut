@@ -1,5 +1,5 @@
-# Explicit model installation, independent of the application. Evaluation and
-# startup never fetch weights; only an explicit build/installation does so.
+# The local model that comes with the application, as files with fixed hashes. The application
+# itself never fetches anything.
 { pkgs }:
 let
   manifestPath = ../crates/mailstronaut-models/models/minilm.json;

@@ -218,6 +218,24 @@ pub(super) struct Metadata {
     pub(super) status: Status,
 }
 
+/// Previews extracted before links and other furniture were left out of them.
+pub(super) fn renew_previews(tx: &rusqlite::Transaction<'_>) -> rusqlite_migration::HookResult {
+    let mut read = tx.prepare(
+        "SELECT m.id,substr(t.body,1,4096) FROM messages m JOIN message_search t ON t.rowid=m.id
+         WHERE m.preview<>''",
+    )?;
+    let mut write = tx.prepare("UPDATE messages SET preview=?2 WHERE id=?1")?;
+    let mut rows = read.query([])?;
+    while let Some(row) = rows.next()? {
+        let (id, body): (i64, String) = (row.get(0)?, row.get(1)?);
+        write.execute(params![
+            id,
+            crate::mime::prose(&body, crate::mime::PREVIEW_BYTES)
+        ])?;
+    }
+    Ok(())
+}
+
 impl Store {
     /// Observe flags for an already cached UID without fetching its original
     /// again. Read-cleared analysis history is monotonic across later Unseen.

@@ -46,6 +46,11 @@ Remote images, styles/imports, fonts, redirects, localhost/private IPs, `file:`,
 HTTP cache is attached. System font discovery is an explicit platform input,
 not permission for email-specified file paths.
 
+Installed fonts are found once and shared by all documents. Blitz looks for exact family
+names only, so the names mail takes for granted (Arial, Helvetica, Times New Roman, Courier
+New, Verdana, Tahoma, Calibri) are given stand-ins of the same widths, as the desktop's font
+configuration does for browsers. The text of a page's `<title>` is not part of the message.
+
 Each message has a fresh, immutable resource table owned by its document. Resolve
 CID descriptors with the MIME library; never interpret a CID/filename as a path.
 Only exact known message-local raster resources can be supplied. Reject duplicate

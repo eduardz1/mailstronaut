@@ -130,11 +130,12 @@ that Blitz does not implement. The explicit provider and sanitizer policy is
 specified in RENDERING.md.
 
 
-The native related-mail connector reuses the verified Candle/tokenizers encoder,
-USearch safe API and existing SQLite worker. It adds no new dependency or remote
-inference service. The 0.371 similarity floor is only a candidate trim: the frozen
-no-answer screen failed, so Related is explicit and labelled. An existing local
-cross-encoder is the next research option if rejection quality needs improving;
+Related mail and the attention classifier share Candle's BERT layers and the Hugging Face tokenizer.
+`safetensors` finds the word table inside the model file, so that rows are read where they lie, and
+`rayon` limits inference to two threads. Candle's own thread pool spins while it waits, which more than
+doubles the cost of this small model: packages set `CANDLE_NUM_THREADS=1`. USearch keeps the vectors
+searchable. If the quality of related mail needs a second stage, an existing local cross-encoder is the
+next research option;
 [upstream retrieve-and-rerank guidance](https://www.sbert.net/examples/sentence_transformer/applications/retrieve_rerank/README.html)
 describes the standard two-stage approach. No new reranker is selected without
 multilingual quality and combined CPU/memory measurements.

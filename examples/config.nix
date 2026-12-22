@@ -15,15 +15,7 @@
     showPreview = false;
   };
   priority = {
-    enabled = false;
-    modelDirectory = null;
-    modelRevision = null;
-    languages = [
-      "en"
-      "fr"
-      "it"
-    ];
-    defaultTtlHours = 72;
+    enabled = true;
     maxTtlHours = 168;
   };
   accounts = [ ];
