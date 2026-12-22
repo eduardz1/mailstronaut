@@ -232,6 +232,8 @@ enum Command {
     MoveWarnings(Vec<String>, Reply<Vec<(String, String)>>),
     DismissMoveWarning(String, String, Reply<()>),
     RetryMoves(String, Reply<()>),
+    ArchiveWanted(String, String, Reply<bool>),
+    SettleArchive(String, Option<String>, Reply<()>),
     PendingSentCopy(String, Reply<Option<outbox::SentCopy>>),
     FinishSentCopy(String, String, Reply<()>),
     ConversationMessages(String, i64, Reply<Vec<Summary>>),
@@ -854,6 +856,24 @@ impl Handle {
     /// Returns storage failures.
     pub async fn retry_moves(&self, account: String) -> Result<(), Error> {
         self.request(|reply| Command::RetryMoves(account, reply))
+            .await
+    }
+    /// Whether a message waits for an Archive folder, after its Undo window.
+    /// # Errors
+    /// Returns storage failures.
+    pub async fn archive_wanted(&self, account: String, context: String) -> Result<bool, Error> {
+        self.request(|reply| Command::ArchiveWanted(account, context, reply))
+            .await
+    }
+    /// Give waiting messages their Archive folder, or put them back without one.
+    /// # Errors
+    /// Returns storage failures.
+    pub async fn settle_archive(
+        &self,
+        account: String,
+        folder: Option<String>,
+    ) -> Result<(), Error> {
+        self.request(|reply| Command::SettleArchive(account, folder, reply))
             .await
     }
     /// The next accepted message still owing a copy in the Sent folder.
@@ -1644,6 +1664,12 @@ fn run(store: &mut Store, mut receiver: mpsc::Receiver<Command>) {
             }
             Command::RetryMoves(account, reply) => {
                 commit(reply, || store.retry_moves(&account));
+            }
+            Command::ArchiveWanted(account, context, reply) => {
+                respond(reply, || store.archive_wanted(&account, &context));
+            }
+            Command::SettleArchive(account, folder, reply) => {
+                commit(reply, || store.settle_archive(&account, folder.as_deref()));
             }
             Command::PendingSentCopy(account, reply) => {
                 respond(reply, || store.pending_sent_copy(&account));

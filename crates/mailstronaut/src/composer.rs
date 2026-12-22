@@ -31,6 +31,7 @@ use mailstronaut_config::{Account, Config};
 use mailstronaut_core::{
     attachments::read_files,
     mailto::Mailto,
+    mime::Projection,
     reply,
     store::outbox::{Draft, DraftSummary, Summary},
     worker::{self, Handle},
@@ -79,8 +80,31 @@ enum Activity {
 enum Target {
     New(Identity),
     Prepared(Box<Draft>),
-    Saved { account: String, id: String },
-    Recover { account: String, id: String },
+    /// A copy of a message with its files, and how many of them are only on the server.
+    Forward(Box<Draft>, Arc<Projection>, usize),
+    Saved {
+        account: String,
+        id: String,
+    },
+    Recover {
+        account: String,
+        id: String,
+    },
+}
+
+/// A draft ready for the editor, with anything the user should know about it.
+struct Opened {
+    draft: Draft,
+    warning: Option<String>,
+}
+
+impl From<Draft> for Opened {
+    fn from(draft: Draft) -> Self {
+        Self {
+            draft,
+            warning: None,
+        }
+    }
 }
 
 pub struct Composer {
@@ -355,6 +379,21 @@ impl Composer {
         self.switch(Target::Prepared(Box::new(draft)), window, cx);
     }
 
+    pub fn open_forward(
+        &mut self,
+        draft: Draft,
+        message: Arc<Projection>,
+        on_server: usize,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.switch(
+            Target::Forward(Box::new(draft), message, on_server),
+            window,
+            cx,
+        );
+    }
+
     fn selected_identity(&self, cx: &Context<Self>) -> Option<Identity> {
         let label = self.identity.read(cx).selected_value()?.clone();
         self.identities.iter().find(|id| id.label == label).cloned()
@@ -523,14 +562,19 @@ impl Composer {
                 Target::New(identity) => {
                     let mut draft = Draft::new(identity.account, identity.from);
                     draft.content.body = reply::with_signature("", identity.signature.as_deref());
-                    Ok(draft)
+                    Ok(draft.into())
                 }
                 Target::Prepared(draft) => {
                     save_snapshot(&store, (*draft).clone()).await?;
-                    Ok(*draft)
+                    Ok((*draft).into())
                 }
-                Target::Saved { account, id } => store.draft(account, id).await,
-                Target::Recover { account, id } => store.recover_draft(account, id).await,
+                Target::Forward(draft, message, on_server) => {
+                    forward(&store, *draft, message, on_server).await
+                }
+                Target::Saved { account, id } => store.draft(account, id).await.map(Opened::from),
+                Target::Recover { account, id } => {
+                    store.recover_draft(account, id).await.map(Opened::from)
+                }
             }
         });
         Self::watch_load(job, generation, stored, window, cx);
@@ -538,7 +582,7 @@ impl Composer {
     }
 
     fn watch_load(
-        job: tokio::task::JoinHandle<Result<Draft, worker::Error>>,
+        job: tokio::task::JoinHandle<Result<Opened, worker::Error>>,
         generation: u64,
         stored: bool,
         window: &Window,
@@ -552,7 +596,10 @@ impl Composer {
                 }
                 this.activity = Activity::Idle;
                 match joined(result, "Opening the draft was interrupted.") {
-                    Ok(draft) => this.load(draft, stored, window, cx),
+                    Ok(opened) => {
+                        this.load(opened.draft, stored, window, cx);
+                        this.error = opened.warning.map(SharedString::from);
+                    }
                     Err(error) => this.error = Some(error.into()),
                 }
                 this.refresh_lists(window, cx);
@@ -674,7 +721,7 @@ impl Composer {
             store.ensure_account(choice.account.clone()).await?;
             let copy = store.copy_draft(moved, choice.account, choice.from).await?;
             store.discard_draft(draft.account, draft.id).await?;
-            Ok(copy)
+            Ok(copy.into())
         });
         Self::watch_load(job, generation, true, window, cx);
         cx.notify();
@@ -903,7 +950,13 @@ impl Composer {
         let used: usize = draft.attachments.iter().map(|file| file.bytes).sum();
         let remaining = compose::MAX_ATTACHMENT_BYTES.saturating_sub(used);
         if draft.attachments.len() >= compose::MAX_ATTACHMENTS {
-            self.error = Some("A message can have at most 16 attachments.".into());
+            self.error = Some(
+                format!(
+                    "A message can have at most {} attachments.",
+                    compose::MAX_ATTACHMENTS
+                )
+                .into(),
+            );
             cx.notify();
             return;
         }
@@ -1196,22 +1249,24 @@ impl Composer {
 
     fn attachments(&self, draft: &Draft, cx: &Context<Self>) -> impl IntoElement {
         let busy = self.busy();
-        AttachmentGroup::new("draft-attachments").children(draft.attachments.iter().map(|file| {
-            let id = file.id.clone();
-            Attachment::new()
-                .media(AttachmentMedia::new().child(IconName::FileText))
-                .id(SharedString::from(format!("attachment-{}", file.id)))
-                .content(
-                    AttachmentContent::new()
-                        .title(AttachmentTitle::new(file.name.clone()))
-                        .description(AttachmentDescription::new(size_label(file.bytes))),
-                )
-                .when(!busy, |attachment| {
-                    attachment.on_remove(cx.listener(move |this, _, window, cx| {
-                        this.remove_attachment(id.clone(), window, cx);
-                    }))
-                })
-        }))
+        AttachmentGroup::new("draft-attachments")
+            .with_edge_fade(cx.theme().background)
+            .children(draft.attachments.iter().map(|file| {
+                let id = file.id.clone();
+                Attachment::new()
+                    .media(AttachmentMedia::new().child(IconName::FileText))
+                    .id(SharedString::from(format!("attachment-{}", file.id)))
+                    .content(
+                        AttachmentContent::new()
+                            .title(AttachmentTitle::new(file.name.clone()))
+                            .description(AttachmentDescription::new(size_label(file.bytes))),
+                    )
+                    .when(!busy, |attachment| {
+                        attachment.on_remove(cx.listener(move |this, _, window, cx| {
+                            this.remove_attachment(id.clone(), window, cx);
+                        }))
+                    })
+            }))
     }
 
     fn editor(&self, draft: &Draft, cx: &Context<Self>) -> impl IntoElement {
@@ -1328,6 +1383,48 @@ async fn save_snapshot(store: &Handle, draft: Draft) -> Result<(), worker::Error
     store.save_draft(draft).await
 }
 
+/// Save a forwarded message together with the files that fit in it.
+async fn forward(
+    store: &Handle,
+    draft: Draft,
+    message: Arc<Projection>,
+    on_server: usize,
+) -> Result<Opened, worker::Error> {
+    save_snapshot(store, draft.clone()).await?;
+    let carried = tokio::task::spawn_blocking(move || reply::forwarded_files(&message))
+        .await
+        .unwrap_or_default();
+    let draft = if carried.files.is_empty() {
+        draft
+    } else {
+        store.add_attachments(draft, carried.files).await?
+    };
+    Ok(Opened {
+        draft,
+        warning: missing_files(carried.left_out, on_server),
+    })
+}
+
+fn missing_files(left_out: usize, on_server: usize) -> Option<String> {
+    let files = |count| match count {
+        1 => "1 file".to_owned(),
+        count => format!("{count} files"),
+    };
+    match (left_out, on_server) {
+        (0, 0) => None,
+        (0, count) => Some(format!(
+            "{} of the original message stayed on the server because the message is very large. Save what you need from it and attach that here.",
+            files(count)
+        )),
+        (count, _) => Some(format!(
+            "{} of the original message could not be attached. A message can hold {} files and {} MiB.",
+            files(count),
+            compose::MAX_ATTACHMENTS,
+            compose::MAX_ATTACHMENT_BYTES / (1024 * 1024)
+        )),
+    }
+}
+
 pub fn size_label(bytes: usize) -> String {
     const KIB: usize = 1024;
     if bytes < KIB {
@@ -1374,6 +1471,15 @@ fn outcome_text(result: &Result<Outcome, String>) -> String {
 #[cfg(test)]
 mod tests {
     use super::{Outcome, outcome_text, size_label};
+
+    #[test]
+    fn a_forward_says_which_files_it_could_not_bring() {
+        assert_eq!(super::missing_files(0, 0), None);
+        let too_many = super::missing_files(2, 0).expect("left out");
+        assert!(too_many.starts_with("2 files of the original") && too_many.contains("20 MiB"));
+        let remote = super::missing_files(0, 1).expect("on the server");
+        assert!(remote.starts_with("1 file of the original message stayed on the server"));
+    }
 
     #[test]
     fn attachment_sizes_read_naturally_at_each_unit_boundary() {

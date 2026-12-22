@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Called only by credentials.sh: forwarding an opened message starts a local draft with the
-# original as text, attaches nothing, sends nothing, and carries no reply headers. The source is a
-# synthetic message on a private Dovecot server.
+# original as text and its files attached, sends nothing, and carries no reply headers. The source
+# is a synthetic message on a private Dovecot server: text, a photo placed in it, and a PDF.
 set -euo pipefail
 binary=$(realpath "${1:?prebuilt application}")
 root=$(realpath "${2:?private fixture root}")
@@ -16,16 +16,7 @@ imap_password=SYNTHETIC-SMTP-SECRET-NOT-REAL
 # shellcheck source=../p04-sync/dovecot.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../p04-sync/dovecot.sh"
 # The one synthetic message in the inbox that the walkthrough forwards.
-seed_message forward-source <<'MAIL'
-From: Correspondent <correspondent@example.test>
-To: reader@example.test
-Subject: Synthetic forward source
-Message-ID: <forward-source@example.test>
-Date: Mon, 02 Nov 2026 10:00:00 +0000
-Content-Type: text/plain; charset=utf-8
-
-Synthetic forwarded body marker-forward.
-MAIL
+python3 experiments/p07-compose/photo-message.py | seed_message forward-source
 ca=$(realpath crates/mailstronaut-mail/tests/certs/ca.pem)
 config="$artifacts/config.nix"
 cat > "$config" <<NIX
@@ -76,7 +67,10 @@ wtype -s 200 -M alt f -m alt -s 1200
 await 'forwarding opens one local draft' 1 "SELECT count(*) FROM drafts WHERE closed=0"
 [[ $(query "$forward_draft") == 'Fwd: Synthetic forward source' ]]
 printf '%s\n' 'OK: the forward draft carries a Fwd: subject'
-[[ $(query "SELECT instr(content,'Forwarded as text') > 0 FROM drafts WHERE closed=0 ORDER BY rowid DESC LIMIT 1") == 1 ]]
+files="SELECT group_concat(name||':'||byte_len) FROM (SELECT a.name,a.byte_len FROM draft_attachments a JOIN drafts d ON d.id=a.draft_id WHERE d.closed=0 ORDER BY a.rowid)"
+[[ $(query "$files") =~ ^photo.png:[0-9]+,agenda.pdf:18$ ]]
+printf '%s\n' 'OK: the photo and the PDF are attached to the draft'
+[[ $(query "SELECT instr(content,'Forwarded message') > 0 FROM drafts WHERE closed=0 ORDER BY rowid DESC LIMIT 1") == 1 ]]
 [[ $(query "SELECT instr(content,'Synthetic forwarded body marker-forward.') > 0 FROM drafts WHERE closed=0 ORDER BY rowid DESC LIMIT 1") == 1 ]]
 printf '%s\n' 'OK: the forward draft quotes the original as text'
 [[ $(query "SELECT json_extract(content,'\$.in_reply_to') IS NULL FROM drafts WHERE closed=0 ORDER BY rowid DESC LIMIT 1") == 1 ]]

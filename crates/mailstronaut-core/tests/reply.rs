@@ -1,4 +1,4 @@
-//! Synthetic reply routing, self-exclusion, ancestry and explicit text forwarding.
+//! Synthetic reply routing, self-exclusion, ancestry and forwarding.
 
 use mailstronaut_config::Account;
 use mailstronaut_core::{
@@ -109,23 +109,72 @@ fn mail_between_the_readers_own_accounts_can_be_answered() {
     assert_eq!(answered(note, Kind::Reply), "me@example.test");
 }
 #[test]
-fn text_forward_is_a_new_thread_and_does_not_leak_bcc_or_promise_attachments() {
+fn a_forward_is_a_new_thread_and_does_not_leak_bcc() {
     let source = source(
         "From: Author <author@example.test>\r\nTo: me@example.test\r\nCc: colleague@example.test\r\nBcc: hidden@example.test\r\nSubject: Fwd: Topic\r\nMessage-ID: <child@example.test>\r\nReferences: <root@example.test>",
     );
-    let mut draft = reply::prepare(&account(), &[], &source, Kind::ForwardText).expect("forward");
+    let mut draft = reply::prepare(&account(), &[], &source, Kind::Forward).expect("forward");
     assert_eq!(draft.content.subject, "Fwd: Topic");
     assert_eq!(draft.content.to, "");
     assert_eq!(draft.content.cc, "");
     assert_eq!(draft.content.bcc, "");
     assert!(draft.content.in_reply_to.is_none());
     assert_eq!(draft.content.references, Vec::<String>::new());
-    assert!(draft.content.body.contains("attachments not included"));
+    assert!(draft.content.body.contains("Forwarded message"));
     assert!(!draft.content.body.contains("hidden@example.test"));
     draft.content.to = "recipient@example.test".into();
     let parsed = mime::project(draft.content.freeze().expect("MIME").original()).expect("parse");
     assert_eq!(parsed.headers.references, Vec::<String>::new());
     assert_eq!(parsed.headers.in_reply_to, Vec::<String>::new());
+}
+#[test]
+fn a_forward_brings_attachments_first_then_images_from_the_text() {
+    let part = |headers: &str, body: &str| format!("--b\r\n{headers}\r\n\r\n{body}\r\n");
+    let source = mime::project(
+        format!(
+            "From: author@example.test\r\nTo: me@example.test\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n{}{}{}{}{}--b--\r\n",
+            part("Content-Type: text/html", "<p>See <img src=\"cid:shot@x\"></p>"),
+            part("Content-Type: image/png\r\nContent-ID: <shot@x>\r\nContent-Disposition: inline\r\nContent-Transfer-Encoding: base64", "iVBORw0KGgo="),
+            part("Content-Type: application/pdf; name=\"../report.pdf\"\r\nContent-Disposition: attachment\r\nContent-Transfer-Encoding: base64", "JVBERg=="),
+            part("Content-Type: application/zip; name=broken.zip\r\nContent-Disposition: attachment\r\nContent-Transfer-Encoding: base64", "@@@@"),
+            part("Content-Type: message/rfc822\r\nContent-Disposition: attachment", "Subject: Inner\r\n\r\nInner text"),
+        )
+        .as_bytes(),
+    )
+    .expect("MIME");
+    let carried = reply::forwarded_files(&source);
+    let files: Vec<_> = carried
+        .files
+        .iter()
+        .map(|file| (file.name.as_str(), file.bytes.as_slice()))
+        .collect();
+    assert_eq!(
+        files,
+        [
+            (".._report.pdf", b"%PDF".as_slice()),
+            ("message.eml", b"Subject: Inner\r\n\r\nInner text"),
+            ("image.png", b"\x89PNG\r\n\x1a\n"),
+        ]
+    );
+    assert_eq!(carried.left_out, 1, "a damaged file is reported, not sent");
+}
+#[test]
+fn a_forward_stops_at_what_one_message_can_hold() {
+    let files = (0..18)
+        .map(|index| {
+            format!(
+                "--b\r\nContent-Type: text/plain; name={index}.txt\r\nContent-Disposition: attachment\r\n\r\nx\r\n"
+            )
+        })
+        .collect::<Vec<_>>()
+        .concat();
+    let source = mime::project(
+        format!("From: author@example.test\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n\r\nHello\r\n{files}--b--\r\n")
+            .as_bytes(),
+    )
+    .expect("MIME");
+    let carried = reply::forwarded_files(&source);
+    assert_eq!((carried.files.len(), carried.left_out), (16, 2));
 }
 #[test]
 fn malformed_incomplete_encrypted_and_oversized_input_never_creates_a_partial_quote() {
@@ -202,7 +251,7 @@ fn a_signature_sits_above_the_quote_and_reaches_the_frozen_message() {
     );
     let mut signed = account();
     signed.signature = Some("My Name\nMy Laboratory".into());
-    for kind in [Kind::Reply, Kind::ReplyAll, Kind::ForwardText] {
+    for kind in [Kind::Reply, Kind::ReplyAll, Kind::Forward] {
         let draft = reply::prepare(&signed, &[], &source, kind).expect("prepared");
         let body = &draft.content.body;
         assert!(

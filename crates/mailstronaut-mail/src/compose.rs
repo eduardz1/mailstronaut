@@ -5,7 +5,10 @@ use core::{error::Error as StdError, fmt};
 use lettre::{
     Message,
     address::Envelope,
-    message::{Attachment, Mailbox, Mailboxes, MultiPart, SinglePart, header::ContentType},
+    message::{
+        Attachment, Body, Mailbox, Mailboxes, MultiPart, SinglePart,
+        header::{ContentTransferEncoding, ContentType},
+    },
 };
 use serde::{Deserialize, Serialize};
 
@@ -221,10 +224,13 @@ impl Content {
         } else {
             let mut multipart = MultiPart::mixed().singlepart(SinglePart::plain(self.body.clone()));
             for file in files {
-                multipart = multipart.singlepart(Attachment::new(file.name.clone()).body(
-                    file.bytes.clone(),
-                    ContentType::parse("application/octet-stream").map_err(|_| Error::Invalid)?,
-                ));
+                // Base64 keeps every byte. A text file sent as text would have its line endings
+                // changed on the way, or be refused by a server.
+                let body =
+                    Body::new_with_encoding(file.bytes.clone(), ContentTransferEncoding::Base64)
+                        .map_err(|_| Error::Invalid)?;
+                multipart = multipart
+                    .singlepart(Attachment::new(file.name.clone()).body(body, content_type(file)?));
             }
             builder.multipart(multipart)
         }
@@ -304,6 +310,20 @@ impl Frozen {
     }
 }
 
+/// The type a recipient's program uses to choose an icon and a preview, from the file's name.
+fn content_type(file: &AttachmentData) -> Result<ContentType, Error> {
+    let guessed = mime_guess::from_path(&file.name)
+        .first_raw()
+        // MIME forbids encoding a message inside a message, so those travel as plain files.
+        .filter(|kind| !kind.starts_with("message/") && !kind.starts_with("multipart/"))
+        .unwrap_or("application/octet-stream");
+    let kind = if guessed.starts_with("text/") && core::str::from_utf8(&file.bytes).is_ok() {
+        format!("{guessed}; charset=utf-8")
+    } else {
+        guessed.to_owned()
+    };
+    ContentType::parse(&kind).map_err(|_| Error::Invalid)
+}
 fn recipients(value: &str) -> Result<Vec<Mailbox>, Error> {
     // A comma after the last recipient only invites another one.
     let value = value.trim_end_matches(|c: char| c == ',' || c.is_whitespace());

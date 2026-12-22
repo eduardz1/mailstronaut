@@ -96,6 +96,9 @@ fi
 if [[ -n ${MAILSTRONAUT_IDENTITY_GUI_BINARY:-} ]]; then
   bash experiments/p07-compose/identity.sh "$MAILSTRONAUT_IDENTITY_GUI_BINARY" "$root"
 fi
+if [[ -n ${MAILSTRONAUT_ARCHIVE_GUI_BINARY:-} ]]; then
+  bash experiments/p04-sync/archive.sh "$MAILSTRONAUT_ARCHIVE_GUI_BINARY" "$root"
+fi
 if [[ -n ${MAILSTRONAUT_FORWARD_GUI_BINARY:-} ]]; then
   bash experiments/p07-compose/forward.sh "$MAILSTRONAUT_FORWARD_GUI_BINARY" "$root"
 fi

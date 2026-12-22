@@ -141,3 +141,48 @@ fn typed_multipart_rejects_unsafe_names_and_bounds_encoded_size() {
         .contains("private filename")
     );
 }
+
+#[test]
+fn attachments_carry_their_real_type_and_exact_bytes() {
+    use mailstronaut_mail::compose::AttachmentData;
+    let sent = [
+        ("report.PDF", b"%PDF-1.7\n".as_slice(), "application/pdf"),
+        ("photo.jpg", &[0xff, 0xd8, 0], "image/jpeg"),
+        // Unix line endings must survive: this is a file, not text to be reflowed.
+        ("notes.txt", "caf\u{e9}\nnext\n".as_bytes(), "text/plain"),
+        ("script", b"#!/bin/sh\n", "application/octet-stream"),
+        (
+            "inner.eml",
+            b"Subject: x\r\n\r\ny",
+            "application/octet-stream",
+        ),
+    ];
+    let files: Vec<_> = sent
+        .iter()
+        .map(|(name, bytes, _)| AttachmentData {
+            name: (*name).into(),
+            bytes: bytes.to_vec(),
+        })
+        .collect();
+    let frozen = draft().freeze_with_attachments(&files).expect("MIME");
+    assert!(
+        !frozen
+            .original()
+            .windows(2)
+            .any(|pair| pair[1] == b'\n' && pair[0] != b'\r'),
+        "a bare line feed is refused by some servers"
+    );
+    let parsed = mailstronaut_core::mime::project(frozen.original()).expect("MIME decoder");
+    assert_eq!(parsed.attachments.len(), sent.len());
+    for (index, (name, bytes, kind)) in sent.into_iter().enumerate() {
+        let part = &parsed.attachments[index];
+        assert_eq!(part.name.as_deref(), Some(name));
+        assert_eq!(part.media_type.as_deref(), Some(kind));
+        assert_eq!(
+            parsed.attachment_bytes(index).expect("decoded"),
+            bytes,
+            "{name}"
+        );
+    }
+    assert!(String::from_utf8_lossy(frozen.original()).contains("text/plain; charset=utf-8"));
+}

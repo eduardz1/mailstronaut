@@ -236,23 +236,27 @@ available. Otherwise perform COPY plus targeted deletion safely; never issue a
 global EXPUNGE that might remove another client's deleted messages. If safe
 UIDPLUS behavior is absent, show the limitation rather than risk unrelated mail.
 Archive removes an inbox label/membership or moves to the account's configured
-Archive; it does not hard-delete messages. Trash is reversible; permanent purge
+Archive; it does not hard-delete messages. In an account without an Archive folder the first
+archived message creates one, next to Sent, Trash or Drafts, once its Undo window has passed.
+If the server refuses, the message returns to its folder and the refusal is shown. Trash is reversible; permanent purge
 is a separate explicit action and outside the first implementation slice.
 
 Use lettre both for MIME message building and asynchronous SMTP submission; do not
 add a second MIME builder. Reply uses In-Reply-To and References correctly, chooses
 the original receiving account, avoids duplicate/self reply-all recipients, keeps
 Bcc out of the transmitted visible headers, and validates header injection through
-the library. Account aliases are explicit. Preserve non-ASCII names and charsets.
+the library. A forward carries the original's text and its files, within the limits of a draft;
+any that do not fit are named in a warning. Account aliases are explicit. Preserve non-ASCII names and charsets.
 
 Compose attachments are bounded owned snapshots, selected through the standard
 file portal and copied off the UI/store-owner threads. Keep at most 16 files and
-5 MiB decoded bytes per draft, with validated basenames used only as MIME metadata.
+20 MiB decoded bytes per draft, with validated basenames used only as MIME metadata.
 Store content-addressed bytes and revisioned draft-local references; never persist
 source paths as a requirement for later sending. A missing or corrupt owned blob
 must stop freezing, leaving the draft editable. Account changes and rejected-send
 recovery preserve references. Lettre owns multipart and transfer encoding; the
-complete frozen MIME remains bounded to 8 MiB. Received-attachment export is a
+complete frozen MIME remains bounded to 32 MiB. Files travel in Base64 with the type their
+name implies, so the recipient gets the exact bytes. Received-attachment export is a
 separate operation requiring its own safe destination handling.
 
 Draft autosave is local and transactional. Freeze rendered MIME and Message-ID

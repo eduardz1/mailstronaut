@@ -129,8 +129,9 @@ stays under that account after a restart with exactly one open draft. It passes 
 `MAILSTRONAUT_IDENTITY_GUI_BINARY` switch.
 
 `experiments/p07-compose/forward.sh` opens a synthetic message from a private Dovecot inbox and
-forwards it. The local draft has a `Fwd:` subject, quotes the original as text, carries no reply
-headers, and submits nothing. It passes through the `MAILSTRONAUT_FORWARD_GUI_BINARY` switch.
+forwards it. The message has a photo between its paragraphs and an attached file. The local draft
+has a `Fwd:` subject, quotes the original as text, holds both files, carries no reply headers, and
+submits nothing. It passes through the `MAILSTRONAUT_FORWARD_GUI_BINARY` switch.
 
 `crates/mailstronaut-mail/tests/smtp.rs` checks that the pre-flight starts no transaction
 and reports a closed port and a refused sign-in as sending nothing.

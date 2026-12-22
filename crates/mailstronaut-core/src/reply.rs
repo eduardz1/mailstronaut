@@ -1,25 +1,25 @@
-//! Local, reviewable reply/reply-all and text-only forward preparation.
+//! Local, reviewable reply, reply-all and forward preparation.
 
 use core::{error::Error as StdError, fmt};
 use std::collections::BTreeSet;
 
 use mailstronaut_config::Account;
-use mailstronaut_mail::compose::{self, Address, Content};
+use mailstronaut_mail::compose::{self, Address, AttachmentData, Content};
 
 use crate::{
     mime::{Mailbox, Projection},
     store::outbox::Draft,
 };
 
-/// Explicit user-selected composition action. Forward never includes attachments.
+/// Explicit user-selected composition action.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Kind {
     /// Address the declared Reply-To, or the original author.
     Reply,
     /// Also retain visible recipients, excluding every configured own identity.
     ReplyAll,
-    /// Start a new thread with a plain-text copy and no attachments.
-    ForwardText,
+    /// Start a new thread with a plain-text copy. [`forwarded_files`] brings its files.
+    Forward,
 }
 
 /// Static template errors, never quoting original headers or message text.
@@ -111,7 +111,7 @@ pub fn prepare(
         ..Content::default()
     };
     content.subject = subject(message.headers.subject.as_deref().unwrap_or_default(), kind)?;
-    if kind != Kind::ForwardText {
+    if kind != Kind::Forward {
         recipients(
             message,
             kind,
@@ -131,6 +131,52 @@ pub fn prepare(
     Ok(draft)
 }
 
+/// A message's files, for a forwarded copy.
+#[derive(Debug, Default)]
+pub struct ForwardedFiles {
+    /// Separate attachments first, then the images shown in the message's text, which the
+    /// plain-text copy cannot show.
+    pub files: Vec<AttachmentData>,
+    /// Files that are damaged, or did not fit in one message.
+    pub left_out: usize,
+}
+
+/// Copy the files of a message being forwarded, as far as one message can hold them.
+///
+/// This is blocking work: every file is decoded.
+#[must_use]
+pub fn forwarded_files(message: &Projection) -> ForwardedFiles {
+    let mut order: Vec<usize> = message
+        .listed_attachments()
+        .into_iter()
+        .map(|(index, _)| index)
+        .collect();
+    let embedded: Vec<usize> = (0..message.attachments.len())
+        .filter(|index| !order.contains(index))
+        .collect();
+    order.extend(embedded);
+    let mut result = ForwardedFiles::default();
+    let mut available = compose::MAX_ATTACHMENT_BYTES;
+    for index in order {
+        let part = &message.attachments[index];
+        let bytes = (result.files.len() < compose::MAX_ATTACHMENTS
+            && part.decoded_size <= available)
+            .then(|| message.attachment_bytes(index).ok())
+            .flatten()
+            .filter(|bytes| bytes.len() <= available);
+        if let Some(bytes) = bytes {
+            available -= bytes.len();
+            result.files.push(AttachmentData {
+                name: part.file_name(),
+                bytes,
+            });
+        } else {
+            result.left_out += 1;
+        }
+    }
+    result
+}
+
 fn identity_key(address: &Address) -> (String, String) {
     (
         address.user().to_ascii_lowercase(),
@@ -146,7 +192,7 @@ fn subject(subject: &str, kind: Kind) -> Result<String, Error> {
         return Err(Error::Addresses);
     }
     let (prefix, already) = match kind {
-        Kind::ForwardText => (
+        Kind::Forward => (
             "Fwd: ",
             subject
                 .get(..4)
@@ -309,11 +355,17 @@ fn signature_block(signature: &str) -> String {
 fn quoted(message: &Projection, kind: Kind) -> Result<String, Error> {
     let text = message.readable_text().ok_or(Error::Incomplete)?;
     let mut body = String::from("\n\n");
-    if kind == Kind::ForwardText {
-        push(
-            &mut body,
-            "---------- Forwarded as text (attachments not included) ----------\n",
-        )?;
+    let date = message
+        .headers
+        .date
+        .and_then(|timestamp| chrono::DateTime::from_timestamp(timestamp, 0))
+        .map(|date| {
+            date.with_timezone(&chrono::Local)
+                .format("%a, %-d %b %Y at %H:%M")
+                .to_string()
+        });
+    if kind == Kind::Forward {
+        push(&mut body, "---------- Forwarded message ----------\n")?;
         for (label, value) in [
             (
                 "Subject",
@@ -327,6 +379,7 @@ fn quoted(message: &Projection, kind: Kind) -> Result<String, Error> {
                     .collect::<Vec<_>>()
                     .join(", "),
             ),
+            ("Date", date.unwrap_or_default()),
             (
                 "To",
                 parse(&message.headers.to)?
@@ -344,7 +397,9 @@ fn quoted(message: &Projection, kind: Kind) -> Result<String, Error> {
                     .join(", "),
             ),
         ] {
-            push(&mut body, &format!("{label}: {value}\n"))?;
+            if !value.is_empty() {
+                push(&mut body, &format!("{label}: {value}\n"))?;
+            }
         }
         push(&mut body, "\n")?;
         push(&mut body, &text)?;
@@ -354,14 +409,6 @@ fn quoted(message: &Projection, kind: Kind) -> Result<String, Error> {
             .map(|(_, display)| display)
             .collect::<Vec<_>>()
             .join(", ");
-        let date = message
-            .headers
-            .date
-            .and_then(|timestamp| chrono::DateTime::from_timestamp(timestamp, 0))
-            .map(|date| {
-                date.with_timezone(&chrono::Local)
-                    .format("%a, %-d %b %Y at %H:%M")
-            });
         push(
             &mut body,
             &date.map_or_else(

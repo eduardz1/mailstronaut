@@ -8,6 +8,36 @@ use tokio_util::sync::CancellationToken;
 use super::{Connection, Error, limited, protocol_error, read::validate_mailbox};
 
 impl Connection {
+    /// Create a folder and show it in other mail programs too. False means that the server
+    /// refused, which leaves the connection usable.
+    ///
+    /// # Errors
+    /// Returns a redacted protocol error and retires a failed session.
+    pub async fn create_folder(
+        &mut self,
+        name: &str,
+        cancel: &CancellationToken,
+    ) -> Result<bool, Error> {
+        use async_imap::error::Error::{Bad, No};
+        validate_mailbox(name)?;
+        let mut session = self.session.take().ok_or(Error::Disconnected)?;
+        let created = limited(cancel, async {
+            match session.create(name).await {
+                Ok(()) => {}
+                Err(No(_) | Bad(_)) => return Ok(false),
+                Err(error) => return Err(protocol_error(error)),
+            }
+            // Only a convenience for programs that list subscribed folders alone.
+            match session.subscribe(name).await {
+                Ok(()) | Err(No(_) | Bad(_)) => Ok(true),
+                Err(error) => Err(protocol_error(error)),
+            }
+        })
+        .await?;
+        self.session = Some(session);
+        Ok(created)
+    }
+
     /// Move one UID out of the selected mailbox. Without MOVE, this copies then
     /// removes that exact UID with UIDPLUS `UID EXPUNGE`. A server with neither is
     /// refused: a plain EXPUNGE would also remove other clients' deleted messages.

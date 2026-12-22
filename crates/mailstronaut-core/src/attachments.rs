@@ -38,7 +38,10 @@ pub fn read_files(paths: Vec<PathBuf>, remaining: usize) -> Result<Vec<Attachmen
             return Err("Only regular files can be attached.".into());
         }
         if before.len() > available as u64 {
-            return Err("Attachments exceed the 5 MiB total limit.".into());
+            return Err(format!(
+                "Attachments can be at most {} MiB in total.",
+                compose::MAX_ATTACHMENT_BYTES / (1024 * 1024)
+            ));
         }
         let mut bytes = Vec::new();
         (&file)

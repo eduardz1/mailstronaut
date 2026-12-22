@@ -5693,6 +5693,7 @@ dependencies = [
  "log",
  "mailstronaut-config",
  "mailstronaut-core",
+ "mime_guess",
  "oauth2",
  "oo7",
  "reqwest 0.13.5",

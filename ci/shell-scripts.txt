@@ -46,6 +46,8 @@ experiments/p04-sync/older.sh
 experiments/p04-sync/history.sh
 experiments/p04-sync/multi-progress.sh
 experiments/p04-sync/faults.sh
+experiments/p04-sync/archive.sh
+experiments/p07-compose/forward.sh
 experiments/p04-sync/notify.sh
 experiments/p06-search/gui.sh
 experiments/p06-search/filters.sh

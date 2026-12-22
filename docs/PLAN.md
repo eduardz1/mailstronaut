@@ -564,7 +564,8 @@ Use the [composer/action component mapping](INTERFACE.md#p07-composition-and-act
   immutable originals/Message-ID, fenced SMTP attempts and delivery uncertainty.
   [Backend evidence](evidence/P07.md); previous UI evidence is historical.
 - [x] Retain reply/reply-all/text-forward account/alias/ancestry preparation and
-  self-recipient exclusion. [Evidence](evidence/P07-reply.md).
+  self-recipient exclusion. [Evidence](evidence/P07-reply.md). Forwarding brings the
+  original's files along. [Evidence](evidence/P05-live-accounts.md#attachments-forwarding-and-archiving).
 - [x] Retain bounded owned attachment snapshots, independent account copies,
   rejection recovery and freeze/hash integrity. [Evidence](evidence/P07-attachments.md).
 - [x] Retain read/unread/star/unstar intentions, unsent-only undo, TLS application
@@ -624,7 +625,7 @@ Use the [composer/action component mapping](INTERFACE.md#p07-composition-and-act
   authorized controlled send/reply flows on all required providers.
   [Native Wayland attachment removal, identity switch, forward and discard pass on synthetic
   fixtures](evidence/P07-native-compose.md), and [sending and replying pass on iCloud, INRIA, UPPA
-  and Gmail](evidence/P05-live-accounts.md); PoliTO and the Flatpak portal remain open.
+  and Gmail](evidence/P05-live-accounts.md), attachments between INRIA and UPPA; PoliTO and the Flatpak portal remain open.
 
 HTML composition, remote draft sync, signing and permanent purge remain deferred.
 

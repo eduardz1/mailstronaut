@@ -849,6 +849,7 @@ impl Workspace {
             id: i64::try_from(id).unwrap_or_default(),
             conversation: None,
             sender: sender.into(),
+            recipients: None,
             subject: subject.into(),
             preview: preview.into(),
             unread: 1,
@@ -2023,6 +2024,10 @@ impl Workspace {
             .map(|folder| folder.name.clone());
         if let Some(destination) = destination {
             self.move_row(row, destination, role.label().to_owned(), window, cx);
+        } else if role == FolderRole::Archive {
+            // The account's next connection creates it, beside its other folders.
+            let destination = mailstronaut_core::store::moves::NEW_ARCHIVE.to_owned();
+            self.move_row(row, destination, role.label().to_owned(), window, cx);
         } else {
             let message = format!(
                 "This account has no {} folder. Set one in your Nix configuration.",
@@ -2447,6 +2452,7 @@ impl Workspace {
                 id: mail.id,
                 conversation: None,
                 sender: mail.sender.clone(),
+                recipients: None,
                 subject: mail.subject.clone(),
                 preview: String::new(),
                 unread: 0,
@@ -2476,6 +2482,7 @@ impl Workspace {
                 id: record.message,
                 conversation: None,
                 sender: record.account.clone(),
+                recipients: None,
                 subject: record.title.clone(),
                 preview: String::new(),
                 unread: 0,
@@ -2547,9 +2554,18 @@ impl Workspace {
         };
         match mailstronaut_core::reply::prepare(account, &config.accounts, message, kind) {
             Ok(draft) => {
+                let message = (kind == Kind::Forward).then(|| message.clone());
+                let on_server = self
+                    .opened_omitted
+                    .as_ref()
+                    .map_or(0, |omitted| omitted.attachments.len());
                 self.show_compose(window, cx);
-                self.composer
-                    .update(cx, |composer, cx| composer.open_prepared(draft, window, cx));
+                self.composer.update(cx, |composer, cx| match message {
+                    Some(message) => {
+                        composer.open_forward(draft, message, on_server, window, cx);
+                    }
+                    None => composer.open_prepared(draft, window, cx),
+                });
             }
             Err(error) => {
                 self.reader_notice = error.to_string();
@@ -3349,13 +3365,10 @@ impl Workspace {
         let Some(message) = self.opened_message.clone() else {
             return;
         };
-        let suggested = message
-            .attachments
-            .get(index)
-            .and_then(|part| part.name.as_deref())
-            .filter(|name| mailstronaut_mail::compose::valid_attachment_name(name))
-            .unwrap_or("attachment")
-            .to_owned();
+        let suggested = message.attachments.get(index).map_or_else(
+            || "attachment".into(),
+            mailstronaut_core::mime::Attachment::file_name,
+        );
         let directory = directories::UserDirs::new()
             .and_then(|dirs| {
                 dirs.download_dir()
@@ -3422,7 +3435,7 @@ impl Workspace {
         }))
         .on_action(cx.listener(|this, _: &Forward, window, cx| {
             if this.view == View::Inbox {
-                this.respond(Kind::ForwardText, window, cx);
+                this.respond(Kind::Forward, window, cx);
             }
         }))
         .on_action(cx.listener(|this, _: &ToggleRead, window, cx| {

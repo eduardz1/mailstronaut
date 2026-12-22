@@ -229,8 +229,46 @@ pub fn folder_roles(
         .collect()
 }
 
-/// Discover selectable folders over an already authenticated connection. Persist
-/// exact wire identities and roles without translating paths or fetching their mail.
+/// Name for a new Archive folder: the configured one, else beside the account's other standard
+/// folders, which some servers keep inside the inbox.
+#[must_use]
+pub fn archive_name(
+    folders: &[imap::Folder],
+    roles: &[(String, FolderRole)],
+    overrides: &mailstronaut_config::Folders,
+) -> String {
+    overrides.archive.clone().unwrap_or_else(|| {
+        let container = [FolderRole::Sent, FolderRole::Trash, FolderRole::Drafts]
+            .into_iter()
+            .find_map(|role| {
+                let (name, _) = roles.iter().find(|(_, assigned)| *assigned == role)?;
+                let delimiter = folders
+                    .iter()
+                    .find(|folder| folder.wire_name == *name)?
+                    .delimiter
+                    .as_deref()
+                    .filter(|delimiter| !delimiter.is_empty())?;
+                name.rfind(delimiter)
+                    .map(|end| &name[..end + delimiter.len()])
+            })
+            .unwrap_or_default();
+        format!("{container}Archive")
+    })
+}
+
+/// An account's folders, as the server lists them.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Discovered {
+    /// The folders with a standard purpose.
+    pub roles: Vec<(String, FolderRole)>,
+    /// A message was archived, but there is no Archive folder and the server refused one.
+    pub archive_refused: bool,
+}
+
+/// Discover selectable folders over an already authenticated connection.
+///
+/// Persists exact wire identities and roles without translating paths or fetching their mail.
+/// An Archive folder is created only if the user archived something without having one.
 /// # Errors
 /// Returns redacted transport/storage errors; incomplete LIST results are not saved.
 pub async fn discover(
@@ -241,13 +279,27 @@ pub async fn discover(
     inbox: &str,
     overrides: &mailstronaut_config::Folders,
     cancel: &CancellationToken,
-) -> Result<Vec<(String, FolderRole)>, Error> {
-    let folders = connection.folders(cancel).await?;
+) -> Result<Discovered, Error> {
+    let mut folders = connection.folders(cancel).await?;
     store.ensure_account(account.into()).await?;
     store
         .bind_mailbox_context(account.into(), context.into())
         .await?;
-    let roles = folder_roles(&folders, overrides);
+    let mut roles = folder_roles(&folders, overrides);
+    let wanted = store.archive_wanted(account.into(), context.into()).await?;
+    let archive = |roles: &[(String, FolderRole)]| {
+        roles
+            .iter()
+            .find(|(_, role)| *role == FolderRole::Archive)
+            .map(|(name, _)| name.clone())
+    };
+    if wanted && archive(&roles).is_none() {
+        let name = archive_name(&folders, &roles, overrides);
+        // Whether it was created, refused or there already, the server's list decides.
+        connection.create_folder(&name, cancel).await?;
+        folders = connection.folders(cancel).await?;
+        roles = folder_roles(&folders, overrides);
+    }
     let names = folders
         .into_iter()
         .filter(|folder| folder.selectable)
@@ -259,7 +311,15 @@ pub async fn discover(
     store
         .assign_folder_roles(account.into(), roles.clone())
         .await?;
-    Ok(roles)
+    let archive = archive(&roles);
+    let archive_refused = wanted && archive.is_none();
+    if wanted {
+        store.settle_archive(account.into(), archive).await?;
+    }
+    Ok(Discovered {
+        roles,
+        archive_refused,
+    })
 }
 
 /// Reconcile one closed UID window and fetch bounded PEEK originals serially.
@@ -764,7 +824,9 @@ const fn membership(folder: i64, validity: NonZeroU32, metadata: &Metadata) -> M
 
 #[cfg(test)]
 mod tests {
-    use super::{FETCH_BYTES, FETCH_MESSAGES, FolderRole, Metadata, folder_roles, groups, imap};
+    use super::{
+        FETCH_BYTES, FETCH_MESSAGES, FolderRole, Metadata, archive_name, folder_roles, groups, imap,
+    };
     use core::num::NonZeroU32;
     use mailstronaut_config::Folders;
 
@@ -836,6 +898,25 @@ mod tests {
             archive(&folders),
             [("Archive".to_owned(), FolderRole::Archive)]
         );
+    }
+
+    #[test]
+    fn a_new_archive_sits_beside_the_other_folders_unless_it_is_configured() {
+        let none = mailstronaut_config::Folders::default();
+        let name = |folders: &[imap::Folder], overrides: &mailstronaut_config::Folders| {
+            archive_name(folders, &folder_roles(folders, overrides), overrides)
+        };
+        let dotted = |name: &str, attributes: &[&str]| imap::Folder {
+            delimiter: Some(".".into()),
+            ..folder(name, attributes)
+        };
+        let top = [folder("INBOX", &[]), folder("Sent", &["\\Sent"])];
+        assert_eq!(name(&top, &none), "Archive");
+        let inside = [dotted("INBOX", &[]), dotted("INBOX.Sent", &["\\Sent"])];
+        assert_eq!(name(&inside, &none), "INBOX.Archive");
+        assert_eq!(name(&[folder("INBOX", &[])], &none), "Archive");
+        let configured = serde_json::from_str(r#"{"archive":"Kept"}"#).expect("folders");
+        assert_eq!(name(&inside, &configured), "Kept");
     }
 
     #[test]

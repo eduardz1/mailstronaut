@@ -53,6 +53,8 @@ configuration does for browsers. The text of a page's `<title>` is not part of t
 
 Each message has a fresh, immutable resource table owned by its document. Resolve
 CID descriptors with the MIME library; never interpret a CID/filename as a path.
+Phones place photos between paragraphs as parts of their own, without a CID: these are shown
+where they stand and are also listed as files.
 Only exact known message-local raster resources can be supplied. Reject duplicate
 or ambiguous IDs, encoded/traversal variants, missing/retired resources and wrong
 content types. Decode dimensions and encoded/decoded bytes must be bounded before

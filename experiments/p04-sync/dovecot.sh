@@ -3,7 +3,13 @@
 # synthetic mail over TLS on loopback. Callers set the private profile `root`,
 # `artifacts`, `imap_user` and `imap_password`, and call `dovecot_cleanup` from their trap.
 : "${root:?private profile}" "${artifacts:?artifact directory}" "${imap_user:?synthetic user}" "${imap_password:?synthetic password}"
-# Callers may set `dovecot_extra` to append to the server configuration.
+# Callers may set `dovecot_extra` to append to the server configuration, and
+# `dovecot_without_archive` for an account that has no Archive folder.
+dovecot_archive='mailbox Archive {
+    auto = subscribe
+    special_use = \Archive
+  }'
+if [[ -n ${dovecot_without_archive:-} ]]; then dovecot_archive=''; fi
 dovecot_root="$artifacts/dovecot"
 # Keep Dovecot's Unix sockets out of the deeper screenshot/log directories.
 dovecot_run=$(mktemp -d "$root/imap.XXXXXX")
@@ -62,10 +68,7 @@ namespace inbox {
     auto = subscribe
     special_use = \\Trash
   }
-  mailbox Archive {
-    auto = subscribe
-    special_use = \\Archive
-  }
+  $dovecot_archive
 }
 # Notice other connections' changes within a second instead of the default 30.
 mailbox_idle_check_interval = 1s

@@ -87,6 +87,7 @@ base64 = "=0.23.1"
 # exactness and ordered by date, and one analyzer serves several languages.
 usearch = { version = "=2.26.6", default-features = false }
 tantivy = { version = "=0.27.0", default-features = false, features = ["mmap", "lz4-compression"] }
+mime_guess = { version = "=2.0.5", default-features = false }
 lettre = { version = "=0.11.26", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls", "aws-lc-rs", "rustls-native-certs"] }
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "process", "io-util", "time", "sync", "net", "fs"] }
 tokio-util = { version = "0.7", features = ["rt"] }

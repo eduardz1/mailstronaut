@@ -271,6 +271,37 @@ mod tests {
 }
 
 #[test]
+fn a_photo_between_paragraphs_is_shown_in_place_and_can_be_saved() {
+    let original = concat!(
+        "From: phone@example.test\r\nSubject: Photo\r\nMIME-Version: 1.0\r\n",
+        "Content-Type: multipart/mixed; boundary=b\r\n\r\n",
+        "--b\r\nContent-Type: text/plain\r\n\r\nBefore\r\n",
+        "--b\r\nContent-Type: image/jpeg; name=IMG_1.jpeg\r\n",
+        "Content-Disposition: inline; filename=IMG_1.jpeg\r\n",
+        "Content-Transfer-Encoding: base64\r\n\r\n/9j/\r\n",
+        "--b\r\nContent-Type: text/plain\r\n\r\nAfter\r\n--b--\r\n",
+    );
+    let message = mailstronaut_core::mime::project(original.as_bytes()).expect("projection");
+    let images = message.inline_rasters().expect("original");
+    assert_eq!(images.len(), 1);
+    assert_eq!(images[0].bytes, [0xff, 0xd8, 0xff]);
+    let page = message.page().expect("page");
+    let at = |needle: &str| {
+        page.find(needle)
+            .unwrap_or_else(|| panic!("{needle}: {page}"))
+    };
+    let image = at(&format!("cid:{}", images[0].content_id));
+    assert!(at("Before") < image && image < at("After"));
+    let listed = message.listed_attachments();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].1.file_name(), "IMG_1.jpeg");
+    assert_eq!(
+        message.attachment_bytes(listed[0].0).expect("decoded"),
+        [0xff, 0xd8, 0xff]
+    );
+}
+
+#[test]
 fn listed_attachments_decode_exactly_and_skip_inline_body_images() {
     let original = concat!(
         "From: a@example.test\r\nTo: b@example.test\r\nSubject: Files\r\n",
@@ -290,6 +321,9 @@ fn listed_attachments_decode_exactly_and_skip_inline_body_images() {
         1,
         "the inline body image is not a listed file"
     );
+    let page = message.page().expect("page");
+    assert_eq!(page.matches("<img").count(), 1, "and is shown only once");
+    assert_eq!(message.inline_rasters().expect("logo").len(), 1);
     let (index, part) = listed[0];
     assert_eq!(part.name.as_deref(), Some("report.pdf"));
     assert_eq!(

@@ -7,7 +7,7 @@ pub use prose::prose;
 
 use core::ops::Range;
 
-use mail_parser::{AddressList, MessageParser, MessagePart, PartFlags, PartKind};
+use mail_parser::{AddressList, Message, MessageParser, MessagePart, PartFlags, PartKind};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
@@ -91,6 +91,37 @@ pub struct Attachment {
     pub name: Option<String>,
     /// Raw encoded body range in `Projection::original`.
     pub raw_body: Range<usize>,
+}
+
+impl Attachment {
+    /// A safe name for a copy of this file: the sender's, else one that says what it is.
+    #[must_use]
+    pub fn file_name(&self) -> String {
+        let given = self
+            .name
+            .as_deref()
+            .unwrap_or_default()
+            .replace(|c: char| c.is_control() || matches!(c, '/' | '\\'), "_");
+        if mailstronaut_mail::compose::valid_attachment_name(&given) {
+            return given;
+        }
+        match self
+            .media_type
+            .as_deref()
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "message/rfc822" => "message.eml",
+            "text/calendar" => "invitation.ics",
+            "application/pdf" => "document.pdf",
+            "image/jpeg" => "image.jpg",
+            "image/png" => "image.png",
+            "image/gif" => "image.gif",
+            _ => "attachment",
+        }
+        .into()
+    }
 }
 
 /// Transfer-decoded bytes of a part the HTML shows inline; pixel validation belongs to the renderer.
@@ -209,14 +240,18 @@ impl Projection {
             .ok_or(Error::Unparseable)?;
         let mut images = Vec::new();
         let mut total = 0_usize;
-        for part in message.attachments() {
-            let Some(cid) = part.content_id() else {
+        for part in files(&message) {
+            let cid = if let Some(cid) = part.content_id().filter(|cid| self.embeds(cid)) {
+                cid.to_owned()
+            } else if let Some(cid) = placed_image(part) {
+                cid
+            } else {
                 continue;
             };
             // Images are recognised by content, since declared types are often wrong. One
             // unusable image is left out alone instead of costing the message the others.
             let affordable = part.decoded_len() <= MAX_INLINE_BYTES.min(MAX_INPUT_BYTES - total);
-            if cid.len() > MAX_HEADER_BYTES || !affordable || !self.embeds(cid) {
+            if cid.len() > MAX_HEADER_BYTES || !affordable {
                 continue;
             }
             let (bytes, problems) = part.decoded_checked();
@@ -225,7 +260,7 @@ impl Projection {
             }
             total += bytes.len();
             images.push(InlineRaster {
-                content_id: cid.into(),
+                content_id: cid,
                 bytes: bytes.into_owned(),
             });
         }
@@ -271,10 +306,7 @@ impl Projection {
             .max_encoded_nesting(0)
             .parse(&self.original)
             .ok_or(Error::Unparseable)?;
-        let part = message
-            .attachments()
-            .nth(index)
-            .ok_or(Error::InlineResources)?;
+        let part = *files(&message).get(index).ok_or(Error::InlineResources)?;
         if usize::try_from(part.offset_body()).ok() != Some(descriptor.raw_body.start)
             || usize::try_from(part.offset_end()).ok() != Some(descriptor.raw_body.end)
         {
@@ -305,7 +337,7 @@ impl Projection {
         let assemble = |parts: &mut dyn Iterator<Item = MessagePart<'_>>| {
             let mut page = String::new();
             for part in parts {
-                let content = shown(part)?;
+                let content = self.shown(part)?;
                 if page.len() + content.len() > MAX_BODY_BYTES {
                     return None;
                 }
@@ -315,6 +347,36 @@ impl Projection {
         };
         // Some programs send an empty HTML alternative beside the real text.
         assemble(&mut message.html_body()).or_else(|| assemble(&mut message.text_body()))
+    }
+
+    /// One displayed part as HTML. Other media are only listed as attachments.
+    fn shown(&self, part: MessagePart<'_>) -> Option<String> {
+        let affordable = part.raw_body().len() <= MAX_BODY_BYTES;
+        match part.kind() {
+            PartKind::Html if affordable => Some(part.text_checked()?.0.into_owned()),
+            PartKind::Text if affordable => {
+                let is = |name: &str, value: &str| {
+                    part.content_type()
+                        .and_then(|kind| kind.attribute(name))
+                        .is_some_and(|found| found.eq_ignore_ascii_case(value))
+                };
+                let flow = page::Flow {
+                    flowed: is("format", "flowed"),
+                    delete_space: is("delsp", "yes"),
+                };
+                Some(page::html(&part.text_checked()?.0, flow))
+            }
+            PartKind::Html | PartKind::Text => None,
+            _ => {
+                let elsewhere = part.content_id().is_some_and(|cid| self.embeds(cid));
+                let image = placed_image(part).filter(|_| !elsewhere);
+                Some(image.map_or_else(String::new, |name| {
+                    format!(
+                        "<p><img src=\"cid:{name}\" alt=\"Image\" style=\"max-width:100%;height:auto\"></p>"
+                    )
+                }))
+            }
+        }
     }
 
     /// Native text-reader content. HTML is converted to inert Unicode text by
@@ -467,27 +529,25 @@ fn body(part: MessagePart<'_>, status: &mut Status) -> Option<String> {
     Some(text[..end].to_owned())
 }
 
-/// One displayed part as HTML. Media parts are listed as attachments instead.
-fn shown(part: MessagePart<'_>) -> Option<String> {
-    if part.raw_body().len() > MAX_BODY_BYTES {
-        return None;
-    }
-    match part.kind() {
-        PartKind::Html => Some(part.text_checked()?.0.into_owned()),
-        PartKind::Text => {
-            let is = |name: &str, value: &str| {
-                part.content_type()
-                    .and_then(|kind| kind.attribute(name))
-                    .is_some_and(|found| found.eq_ignore_ascii_case(value))
-            };
-            let flow = page::Flow {
-                flowed: is("format", "flowed"),
-                delete_space: is("delsp", "yes"),
-            };
-            Some(page::html(&part.text_checked()?.0, flow))
-        }
-        _ => Some(String::new()),
-    }
+/// Every file of the root message, in source order. The MIME library counts a picture placed
+/// between paragraphs, as phones send them, as part of the text and not as an attachment.
+fn files<'a>(message: &'a Message<'_>) -> Vec<MessagePart<'a>> {
+    let media = message
+        .html_body()
+        .chain(message.text_body())
+        .filter(|part| !matches!(part.kind(), PartKind::Text | PartKind::Html));
+    let mut files: Vec<_> = message.attachments().chain(media).collect();
+    files.sort_by_key(MessagePart::offset_body);
+    files.dedup_by_key(|part| part.offset_body());
+    files
+}
+
+/// The name under which a picture placed in the text is shown, if this is one.
+fn placed_image(part: MessagePart<'_>) -> Option<String> {
+    let image = part
+        .content_type()
+        .is_some_and(|kind| kind.ctype().eq_ignore_ascii_case("image"));
+    (image && !part.is_attachment()).then(|| format!("placed-{}", part.offset_body()))
 }
 
 /// Whether a page would show neither words nor a picture.
@@ -575,7 +635,7 @@ pub fn project(raw: &[u8]) -> Result<Projection, Error> {
     };
     inspect(message.root_part(), &mut status);
     let mut attachments = Vec::new();
-    for part in message.attachments() {
+    for part in files(&message) {
         if attachments.len() == MAX_ATTACHMENTS {
             status.attachments_truncated = true;
             break;

@@ -34,6 +34,8 @@ pub struct Row {
     pub id: i64,
     pub conversation: Option<i64>,
     pub sender: String,
+    /// Whom the mail is for, in a folder of mail the reader wrote.
+    pub recipients: Option<String>,
     pub subject: String,
     pub preview: String,
     pub unread: u32,
@@ -57,6 +59,7 @@ impl From<mailstronaut_core::store::conversations::Summary> for Row {
             account: row.latest.account,
             id: row.latest.id,
             sender: row.latest.sender,
+            recipients: row.recipients,
             subject: row.latest.subject,
             preview: row.latest.preview,
             received_at: row.latest.received_at,
@@ -69,14 +72,22 @@ impl From<mailstronaut_core::store::conversations::Summary> for Row {
 }
 
 impl Row {
+    /// The other side of the correspondence.
+    fn people(&self) -> String {
+        self.recipients
+            .as_ref()
+            .map_or_else(|| self.sender.clone(), |people| format!("To {people}"))
+    }
+
     fn accessibility_label(&self, received: &str, priority: bool, due: Option<&str>) -> String {
         let count = if self.messages == 1 {
             if self.unread == 0 { "read" } else { "unread" }.to_owned()
         } else {
             format!("{} messages, {} unread", self.messages, self.unread)
         };
+        let people = self.people();
         let mut fields = vec![
-            self.sender.as_str(),
+            people.as_str(),
             self.subject.as_str(),
             self.account.as_str(),
             received,
@@ -696,7 +707,7 @@ fn row_sender(row: &Row, account: Option<String>, received: String, cx: &App) ->
         .items_center()
         .gap_2()
         .child(
-            Label::new(row.sender.clone())
+            Label::new(row.people())
                 .flex_1()
                 .min_w_0()
                 .text_sm()
@@ -816,6 +827,7 @@ mod tests {
             id,
             conversation,
             sender: String::new(),
+            recipients: None,
             subject: String::new(),
             preview: String::new(),
             unread: 1,

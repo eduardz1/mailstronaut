@@ -156,12 +156,15 @@ for index, line in enumerate(lines):
     mine = sender.startswith("Work")
     send("work", "Sent" if mine else "INBOX", sender, "Observing proposal, first draft" if not index else "Re: Observing proposal, first draft",
          hours(30 - index * 6), text=line + quoted + "\n", mid=f"proposal-{index}", refs=chain[:], seen=index < 4,
+         to="Ada Rossi <ada@example.test>, Noor Haddad <noor@example.test>" if mine else None,
          files=[("proposal-v2.pdf", "application/pdf", b"%PDF-1.4 synthetic")] if index == 3 else ())
     chain.append(f"proposal-{index}")
 send("work", "INBOX", "rowan <notifications@example.test>", "Re: [orbit/telescope] Replace the scheduler (#418)", hours(8), text="rowan left a comment", html=GITHUB, seen=False)
 send("work", "INBOX", "Seminars <seminars@example.test>", "Seminar tomorrow at 14:00, room 204", hours(20),
      text="Dear colleagues,\n\nTomorrow at 14:00 in room 204: \"Scheduling under uncertainty\".\nPlease register: https://example.test/register\n\nBest regards", flagged=True)
 send("work", "INBOX", "Monitoring <monitor@example.test>", "Your weekly report", days(3), html=DARKAWARE)
+send("work", "Sent", "Work Reader <work@example.test>", "Room for the seminar", hours(19), to="Seminars <seminars@example.test>", text="Is room 204 large enough? We expect forty people.\n")
+send("work", "Sent", "Work Reader <work@example.test>", "Badge", days(4), to="front-desk@example.test", text="I will collect my badge on Monday.\n")
 # The second account: home.
 send("home", "INBOX", "Lamp & Lens <shop@example.test>", "Everything for a longer night, 20% off", hours(4), html=REMOTE, seen=False)
 send("home", "INBOX", "Payments <receipts@example.test>", "Payment received: €157.50", hours(26), html=RECEIPT)

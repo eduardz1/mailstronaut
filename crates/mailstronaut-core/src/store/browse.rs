@@ -487,7 +487,7 @@ impl Store {
         }
         let selected = serde_json::to_string(accounts)?;
         let mut statement = self.connection.prepare_cached(statement)?;
-        statement
+        let mut rows = statement
             .query_map(
                 params![
                     selected,
@@ -513,11 +513,39 @@ impl Store {
                         cached_messages: row.get(9)?,
                         unread: row.get(10)?,
                         starred: row.get(11)?,
+                        recipients: None,
                     })
                 },
             )?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(Error::from)
+            .collect::<Result<Vec<_>, _>>()?;
+        self.name_recipients(folder, &mut rows)?;
+        Ok(rows)
+    }
+
+    /// Say who the mail in a Sent or Drafts folder is for: all of it is from the reader.
+    fn name_recipients(
+        &self,
+        folder: Option<i64>,
+        rows: &mut [super::conversations::Summary],
+    ) -> Result<(), Error> {
+        let outgoing: bool = self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM folders WHERE id=?1 AND role IN ('sent','drafts'))",
+            [folder],
+            |row| row.get(0),
+        )?;
+        if !outgoing {
+            return Ok(());
+        }
+        let mut query = self.connection.prepare_cached(
+            "SELECT group_concat(name,', ') FROM (
+               SELECT COALESCE(json_extract(person.value,'$.name'),json_extract(person.value,'$.address')) AS name
+               FROM messages m, json_each(CASE WHEN json_valid(m.metadata) THEN m.metadata ELSE '{}' END,'$.headers.to') person
+               WHERE m.id=?1 ORDER BY person.key LIMIT 8)",
+        )?;
+        for row in rows {
+            row.recipients = query.query_row([row.latest.id], |found| found.get(0))?;
+        }
+        Ok(())
     }
 }
 
@@ -914,6 +942,50 @@ mod tests {
                 _ => {}
             }
         }
+    }
+
+    #[test]
+    fn only_folders_of_written_mail_name_their_recipients() {
+        let root = tempfile::tempdir().expect("profile");
+        let mut store = Store::open(root.path()).expect("store");
+        store.ensure_account("a").expect("account");
+        let namespace = NonZeroU32::new(42).expect("namespace");
+        let mut shown = Vec::new();
+        for (uid, name) in (1..).zip(["INBOX", "Sent"]) {
+            let folder = store
+                .ensure_folder("a", name, name == "INBOX")
+                .expect("folder")
+                .id;
+            store
+                .select_folder("a", folder, namespace)
+                .expect("generation");
+            store
+                .assign_folder_roles("a", &[("Sent".into(), FolderRole::Sent)])
+                .expect("role");
+            store
+                .cache_message(
+                    "a",
+                    Membership {
+                        folder,
+                        uid_validity: namespace,
+                        uid: NonZeroU32::new(uid).expect("UID"),
+                        flags: Flags::default(),
+                    },
+                    100,
+                    None,
+                    format!("From: Me <me@example.test>\r\nTo: Ada L. <ada@example.test>, bob@example.test\r\nMessage-ID: <{uid}@example.test>\r\n\r\nHello").as_bytes(),
+                )
+                .expect("mail");
+            let scope = Scope::Folder {
+                account: "a".into(),
+                folder,
+            };
+            let rows = store
+                .conversation_page(&["a".into()], &scope, "", None, 10)
+                .expect("page");
+            shown.push(rows[0].recipients.clone());
+        }
+        assert_eq!(shown, [None, Some("Ada L., bob@example.test".to_owned())]);
     }
 
     /// Random conversations, copies, ties, pending flags and moves in two accounts.

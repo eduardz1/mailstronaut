@@ -40,6 +40,10 @@ CREATE VIEW effective_memberships AS
 pub(super) const HOLD_SCHEMA: &str =
     "ALTER TABLE pending_moves ADD COLUMN not_before INTEGER NOT NULL DEFAULT 0;";
 
+/// Destination of a message archived in an account without an Archive folder. The next
+/// connection creates the folder and gives these moves its name.
+pub const NEW_ARCHIVE: &str = "";
+
 /// A claimed move. The token fences a late callback from an earlier attempt.
 #[derive(Clone, Debug)]
 pub struct MoveAttempt {
@@ -53,6 +57,14 @@ pub struct MoveAttempt {
     pub uid: NonZeroU32,
     /// Destination folder wire name.
     pub destination: String,
+}
+
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX)
+        })
 }
 
 fn read_attempt(row: &Row<'_>) -> rusqlite::Result<MoveAttempt> {
@@ -110,14 +122,18 @@ impl Store {
         if !bound {
             return Err(Error::StaleMailbox);
         }
-        let target: Option<i64> = tx
-            .query_row(
+        // No folder has the identity 0, so a folder still to be created excludes nothing.
+        let target: i64 = if destination == NEW_ARCHIVE {
+            0
+        } else {
+            tx.query_row(
                 "SELECT id FROM folders WHERE account_id=?1 AND name=?2",
                 params![account, destination],
                 |row| row.get(0),
             )
-            .optional()?;
-        let target = target.ok_or(Error::InvalidInput)?;
+            .optional()?
+            .ok_or(Error::InvalidInput)?
+        };
         let selected = {
             let mut query = tx.prepare(
                 "SELECT DISTINCT s.message_id,s.folder_id,s.uidvalidity,s.uid
@@ -201,13 +217,7 @@ impl Store {
         account: &str,
         context: &str,
     ) -> Result<Option<MoveAttempt>, Error> {
-        let now = i64::try_from(
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs(),
-        )
-        .unwrap_or(i64::MAX);
+        let now = now();
         let tx = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -229,7 +239,7 @@ impl Store {
             .query_row(
                 "SELECT p.id,f.name,p.uidvalidity,p.uid,p.destination FROM pending_moves p
                  JOIN folders f ON f.id=p.folder_id AND f.account_id=p.account_id
-                 WHERE p.account_id=?1 AND p.state='pending' AND p.not_before<=?2 ORDER BY p.rowid LIMIT 1",
+                 WHERE p.account_id=?1 AND p.state='pending' AND p.not_before<=?2 AND p.destination<>'' ORDER BY p.rowid LIMIT 1",
                 params![account, now],
                 read_attempt,
             )
@@ -331,8 +341,35 @@ impl Store {
     /// Returns storage failures.
     pub fn retry_moves(&mut self, account: &str) -> Result<(), Error> {
         self.connection.execute(
-            "UPDATE pending_moves SET state='pending' WHERE account_id=?1 AND state='failed'",
+            "UPDATE pending_moves SET state='pending' WHERE account_id=?1 AND state='failed' AND destination<>''",
             [account],
+        )?;
+        Ok(())
+    }
+
+    /// Whether a message waits for an Archive folder, after its Undo window.
+    ///
+    /// # Errors
+    /// Returns storage failures.
+    pub fn archive_wanted(&self, account: &str, context: &str) -> Result<bool, Error> {
+        Ok(self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pending_moves WHERE account_id=?1 AND context=?2 AND destination='' AND (state='failed' OR state='pending' AND not_before<=?3))",
+            params![account, context, now()],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// Send the messages waiting for an Archive folder to this one. Without one they go
+    /// back to their folder, and wait there for the next connection to try again.
+    ///
+    /// # Errors
+    /// Returns storage failures.
+    pub fn settle_archive(&mut self, account: &str, folder: Option<&str>) -> Result<(), Error> {
+        let (state, destination) =
+            folder.map_or(("failed", NEW_ARCHIVE), |folder| ("pending", folder));
+        self.connection.execute(
+            "UPDATE pending_moves SET state=?2,destination=?3 WHERE account_id=?1 AND destination='' AND (state='failed' OR not_before<=?4)",
+            params![account, state, destination, now()],
         )?;
         Ok(())
     }

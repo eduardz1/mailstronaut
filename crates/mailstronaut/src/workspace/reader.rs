@@ -235,11 +235,11 @@ impl Workspace {
         let listed = message.listed_attachments();
         let busy = self.preview_cancel.is_some();
         div().flex_none().when(!listed.is_empty(), |view| {
-            view.px_6()
-                .py_3()
-                .child(AttachmentGroup::new("received-attachments").children(
-                    listed.into_iter().map(|(index, part)| {
-                        let name = part.name.clone().unwrap_or_else(|| "Attachment".into());
+            view.px_6().py_3().child(
+                AttachmentGroup::new("received-attachments")
+                    .with_edge_fade(cx.theme().background)
+                    .children(listed.into_iter().map(|(index, part)| {
+                        let name = part.file_name();
                         Attachment::new()
                             .media(AttachmentMedia::new().child(AssetIcon::FileText))
                             .id(("received-attachment", index))
@@ -255,8 +255,8 @@ impl Workspace {
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.open_attachment(index, false, window, cx);
                             }))
-                    }),
-                ))
+                    })),
+            )
         })
     }
 
@@ -281,7 +281,7 @@ impl Workspace {
                         .mb_2(),
                     )
                     .when(!omitted.attachments.is_empty(), |view| {
-                        view.child(AttachmentGroup::new("remote-attachments").children(
+                        view.child(AttachmentGroup::new("remote-attachments").with_edge_fade(cx.theme().background).children(
                             omitted.attachments.iter().enumerate().map(|(index, part)| {
                                 let name = part.name.clone().unwrap_or_else(|| "Attachment".into());
                                 let size = usize::try_from(part.size).unwrap_or(usize::MAX);
@@ -470,7 +470,7 @@ impl Workspace {
                             AssetIcon::Forward,
                             "Forward",
                             "Forward · Alt+F",
-                            respond(Kind::ForwardText),
+                            respond(Kind::Forward),
                             cx,
                         )
                         .disabled(unavailable),

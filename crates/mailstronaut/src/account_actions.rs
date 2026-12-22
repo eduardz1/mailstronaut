@@ -576,7 +576,10 @@ impl Access {
             flags::context(account).map_err(|error| SyncFailure::Stop(error.to_string()))?;
         let inbox = account.folders.inbox.as_deref().unwrap_or("INBOX");
         let mut connection = Self::connect(&opened, account, cancel).await?;
-        let roles = sync::discover(
+        let sync::Discovered {
+            roles,
+            archive_refused,
+        } = sync::discover(
             store,
             &mut connection,
             &account.id,
@@ -615,7 +618,9 @@ impl Access {
         .await
         .map_err(SyncFailure::from_sync)?;
         cycle.actions += moves.moved;
-        cycle.move_failure = moves.failure;
+        cycle.move_failure = moves
+            .failure
+            .or_else(|| archive_refused.then_some(imap::Error::ArchiveUnavailable));
         // A failed operation retires its session, and mail still has to be fetched.
         if moves.failure.is_some() {
             connection = Self::connect(&opened, account, cancel).await?;

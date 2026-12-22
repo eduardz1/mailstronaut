@@ -438,3 +438,45 @@ fn a_reminder_a_dismissal_and_the_analysis_follow_the_message_through_a_move() {
         "a dismissal is not undone by moving the message"
     );
 }
+
+#[test]
+fn archiving_without_an_archive_waits_for_the_new_folder_and_survives_a_refusal() {
+    use mailstronaut_core::store::moves::NEW_ARCHIVE;
+    let mut f = fixture();
+    let inbox = f.inbox;
+    let first = add(&mut f, inbox, 42, 1, "first@example.test");
+    let late = add(&mut f, inbox, 42, 2, "late@example.test");
+    assert!(!f.store.archive_wanted("a", CONTEXT).expect("nothing waits"));
+    f.store
+        .queue_move("a", first, None, NEW_ARCHIVE, CONTEXT)
+        .expect("queue");
+    f.store
+        .queue_move_after("a", late, None, NEW_ARCHIVE, CONTEXT, i64::MAX)
+        .expect("still within Undo");
+    assert_eq!(inbox_ids(&f.store), [0_i64; 0], "both disappear at once");
+    assert!(f.store.archive_wanted("a", CONTEXT).expect("waits"));
+    assert!(
+        f.store.begin_move("a", CONTEXT).expect("claim").is_none(),
+        "a folder without a name is never sent to the server"
+    );
+
+    f.store.settle_archive("a", None).expect("refused");
+    assert_eq!(inbox_ids(&f.store), [first], "the refused one is back");
+    f.store.retry_moves("a").expect("retry");
+    assert_eq!(inbox_ids(&f.store), [first], "and does not flicker");
+    assert!(f.store.archive_wanted("a", CONTEXT).expect("asks again"));
+
+    f.store
+        .settle_archive("a", Some("INBOX.Archive"))
+        .expect("created");
+    let attempt = f
+        .store
+        .begin_move("a", CONTEXT)
+        .expect("claim")
+        .expect("move");
+    assert_eq!(attempt.destination, "INBOX.Archive");
+    f.store.finish_move(&attempt, true).expect("moved");
+    assert!(f.store.begin_move("a", CONTEXT).expect("claim").is_none());
+    f.store.undo_move("a", late).expect("Undo still works");
+    assert_eq!(inbox_ids(&f.store), [late]);
+}

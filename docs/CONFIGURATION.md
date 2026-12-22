@@ -145,6 +145,7 @@ in
       folders = {
         inbox = "INBOX";
         # Optional sent/drafts/trash/archive override server SPECIAL-USE discovery.
+        # An archive folder that does not exist is created by the first archived message.
       };
     }
   ];

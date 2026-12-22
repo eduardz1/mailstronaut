@@ -190,6 +190,7 @@ impl ThreadReader {
                     id: member.id,
                     conversation: group.conversation,
                     sender: member.sender.clone(),
+                    recipients: None,
                     subject: member.subject.clone(),
                     preview: member.preview.clone(),
                     unread: u32::from(!member.seen),

@@ -13,13 +13,15 @@ afterwards. Screenshots of these runs contain private mail and were not kept.
 | Receive | ok | ok | ok | ok |
 | Read mark reaches the server | ok | ok | ok | ok |
 | Star reaches the server | ok | not tried | ok | not tried |
-| Archive | not tried | no such folder | no such folder | ok, to All Mail |
+| Archive | not tried | ok, folder created | ok, folder created | ok, to All Mail |
+| Send and receive files | not tried | ok | ok | not tried |
+| Forward with files | not tried | received | sent | not tried |
 | Move or delete | ok | ok | ok | ok |
 | Undo before it is sent | not tried | not tried | ok | not tried |
 
 A reply from iCloud reached INRIA in the original conversation. Gmail kept working after a restart
-with the refreshed token. Not covered: revoked or expired Google consent, sending attachments to a
-live provider, and PoliTO.
+with the refreshed token. Not covered: revoked or expired Google consent, a server that refuses to
+create a folder (unit tests only), and PoliTO.
 
 These runs found and fixed:
 
@@ -35,6 +37,32 @@ These runs found and fixed:
 During the Gmail run the test script opened and archived one unrelated newsletter, because it
 clicked a search result unseen. It was moved back to the inbox and marked unread, confirmed by the
 server.
+
+## Attachments, forwarding and archiving
+
+A second run used an empty profile with INRIA and UPPA only and fetched one day of mail. A photo, a
+3 MB PDF with an accented and Japanese name, and a shell script went from INRIA to UPPA and were
+forwarded back. Every copy had the same bytes as the original and the right type, with one copy in
+Sent. Neither account had an Archive folder: archiving a test message created it on both servers,
+after the Undo window, and moved the message there. The test messages were moved to Trash; the two
+folders remain.
+
+This work found and fixed:
+
+- Forwarding dropped the original's files.
+- Photos that phones place between paragraphs were neither shown nor listed.
+- Sent files were labelled as unknown data, and text files could have their line endings changed.
+- Archive did nothing in an account without an Archive folder.
+- Sent and Drafts folders showed the reader's own name on every row.
+
+`experiments/p04-sync/archive.sh` and `experiments/p07-compose/forward.sh` repeat this on synthetic
+mail.
+
+![A photo inside a message](artifacts/P07-photo-in-message.png)
+
+![A forward with its files](artifacts/P07-forward-files.png)
+
+![Recipients in Sent](artifacts/P06-sent-recipients.png)
 
 ## Synthetic GUI checks
 
