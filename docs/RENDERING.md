@@ -1,8 +1,6 @@
 # GPUI Kit + Blitz rendering
 
-This is the current rendering contract. The earlier browser/toolkit experiments
-are historical, not an alternative implementation or acceptance of this stack.
-See PLAN P01/P06 and `evidence/P01-gpui-blitz.md` for actual progress.
+This is what the renderer has to do, and how it does it.
 
 ## Native embedding
 
@@ -183,8 +181,7 @@ Sizes, scroll positions, scale, themes and message changes retire the selection.
 Use More → View as plain text for keyboard selection and copying across
 viewports. Focused renderer and worker tests cover selection direction, Unicode,
 highlighted pixels, stale geometry, source replacement and dragging across a
-link. [Native clipboard checks](evidence/P01-cached-html.md#selecting-text-in-the-html-viewport)
-exercise pointer selection independently from assistive-technology acceptance.
+link.
 
 ## Native viewport and text alternative
 
@@ -208,8 +205,7 @@ The independent privacy probe is `experiments/p01-blitz/privacy.sh` in the pinne
 file/network syscalls with strace. Actual DNS resolution, TCP redirect response
 and four readable-file controls precede the denied fixture matrix. The namespace
 prevents a test regression from contacting host services; it does not hide socket
-attempts from the observer or supply a production sandbox. See the exact tested
-scope in [P01 passive/viewport evidence](evidence/P01-passive-viewport.md).
+attempts from the observer or supply a production sandbox.
 
 Start with ordinary block/table/inline email layouts, inline CSS and system fonts.
 Exercise nested tables, colspan/rowspan, collapsed borders, fixed/relative widths,
@@ -231,8 +227,7 @@ component's responsibility. Focus and appearance changes never reopen mail or
 authorize Seen. The demo includes a synthetic long text alternative alongside
 the actual Blitz preview. The Blitz image alone is not an accessibility tree.
 The native clipboard checks cover Unicode copy, keyboard navigation/scrolling and
-focus. [Accessibility evidence](evidence/P01-accessibility.md) records what the
-text component exposes through Wayland/AT-SPI. An accessibility subtree for the
+focus. An accessibility subtree for the
 HTML raster remains open.
 
 ## Required proof

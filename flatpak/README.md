@@ -6,11 +6,26 @@ Use the optional pinned tools without adding Flatpak tools to the default shell:
 nix develop .#flatpak
 ```
 
-On this project, run these commands on the CI server through `ci/remote.sh`.
-The existing isolated installation and SDK provisioning commands are documented
-in [the SDK probe](../experiments/p01-flatpak/README.md). Install its four signed
-refs at the commits in `experiments/p01-flatpak/sdk-lock.json`, then run its
-preflight check. No SDK download happens as part of an application build.
+The SDK goes into an installation of its own below `target/p01-flatpak`, which
+`flatpak/isolated.sh` selects, so your own Flatpak installation is not touched.
+Install the four parts once, from inside the shell above:
+
+```sh
+bash flatpak/isolated.sh flatpak remote-add --user \
+  --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+bash flatpak/isolated.sh flatpak install --user --noninteractive \
+  --no-related --no-deps flathub \
+  org.freedesktop.Platform/x86_64/26.08 \
+  org.freedesktop.Sdk/x86_64/26.08 \
+  org.freedesktop.Sdk.Extension.rust-stable/x86_64/26.08 \
+  org.freedesktop.Sdk.Extension.llvm22/x86_64/26.08
+bash flatpak/isolated.sh bash flatpak/preflight.sh
+```
+
+The last command checks that they are the commits in `flatpak/sdk-lock.json`. If
+Flathub has newer ones, get the pinned commit with
+`flatpak update --user --commit=COMMIT REF` through `isolated.sh`. Building the
+application never downloads an SDK. Only x86_64 has been tried.
 
 Generate the manifest's two archives directly from the Nix package inputs:
 
@@ -67,9 +82,9 @@ profiles and the existing fixtures, with no real mail. Set
 `MAILSTRONAUT_PORTAL_FIXTURE`, `MAILSTRONAUT_SEED_FIXTURE` and
 `MAILSTRONAUT_CREDENTIAL_FIXTURE` to reuse compatible
 prebuilt workspace fixture binaries. It does not establish the
-desktop's own portals or document grants; see [the evidence](../docs/evidence/P10-flatpak.md).
+desktop's own portals or document grants.
 
 The manifest is native Wayland, with no X11 socket or broad home access. These
 local archives are reproducible build inputs, not a published release repository.
 Shipping/signing the resulting app and model/portal acceptance remain separate
-roadmap tasks.
+tasks ([PLAN.md](../docs/PLAN.md)).

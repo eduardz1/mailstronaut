@@ -7,7 +7,9 @@ flatpak/prepare.sh
 flatpak/build-app.sh
 flatpak/build-and-install.sh
 flatpak/check.sh
-experiments/p01-flatpak/build.sh
+flatpak/isolated.sh
+flatpak/preflight.sh
+flatpak/inventory.sh
 experiments/p01-blitz/privacy.sh
 experiments/p01-blitz/reader.sh
 experiments/p01-blitz/portal.sh
@@ -36,10 +38,6 @@ experiments/p08-reminders/instance-gui.sh
 experiments/p08-reminders/lifecycle.sh
 experiments/p08-reminders/headless-sync.sh
 experiments/p08-reminders/background-gui.sh
-experiments/p06-search/reproduce.sh
-experiments/p06-search/encoder.sh
-experiments/p06-search/vector.sh
-experiments/p06-search/run-release.sh
 experiments/p04-sync/idle.sh
 experiments/p04-sync/large.sh
 experiments/p04-sync/older.sh
@@ -55,6 +53,5 @@ experiments/p06-search/meaning.sh
 experiments/p07-compose/delivery.sh
 experiments/p07-compose/actions.sh
 experiments/p09-priority/gui.sh
-experiments/p09-priority/nli.sh
 experiments/daily/session.sh
 experiments/daily/drive.sh

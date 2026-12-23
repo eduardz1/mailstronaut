@@ -348,24 +348,6 @@
               pkgs.strace
             ];
           });
-          # Lance/Prost generates protocol bindings during the isolated search probe.
-          search-probe = self.devShells.${system}.default.overrideAttrs (old: {
-            nativeBuildInputs = old.nativeBuildInputs ++ [
-              pkgs.protobuf
-              pkgs.strace
-            ];
-          });
-          # Test-only independent model oracle; never part of the Rust application.
-          search-reference = self.devShells.${system}.search-probe.overrideAttrs (_old: {
-            MAILSTRONAUT_REFERENCE_PYTHON = "${
-              pkgs.python3.withPackages (python: [
-                python.torch
-                python.transformers
-                python.numpy
-                python.safetensors
-              ])
-            }/bin/python3";
-          });
           # Optional packaging tools; SDKs stay in the isolated project installation.
           flatpak = self.devShells.${system}.default.overrideAttrs (old: {
             nativeBuildInputs = old.nativeBuildInputs ++ [

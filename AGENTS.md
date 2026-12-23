@@ -35,8 +35,7 @@ Home Manager direct use, Nix/Flatpak distribution, and minimal Nix-container CI.
 - Prefer the specified existing libraries. Do not reimplement MIME, TLS, OAuth,
   Nix evaluation, an HTML engine, a scheduler daemon or transformer architecture.
 - Before custom UI, check GPUI Kit's existing components across the full catalog.
-  Follow docs/PLAN.md's per-subproblem choices and docs/INTERFACE.md's API mapping
-  and pin limitations; Sidebar/Settings/Attachment are examples, not the entire list.
+  Follow docs/INTERFACE.md's API mapping and pin limitations; Sidebar/Settings/Attachment are examples, not the entire list.
 - After each implemented feature, show an actual current-app screenshot in chat
   from a private native Wayland profile with synthetic mail. Reference screenshots
   stay in ignored target/design-references and must not be committed or shipped.
@@ -44,8 +43,8 @@ Home Manager direct use, Nix/Flatpak distribution, and minimal Nix-container CI.
   secret fallback, hidden TOML config, remote classifier or untracked model fetch.
 - Never fetch remote email resources by default, execute email scripts, log
   credentials/bodies, or include real mail in tests. Model input is untrusted data.
-- Check off PLAN.md rows only with actual tests/artifacts and a short evidence
-  record. Distinguish local checks, CI, GUI/portal/runtime, live auth and distribution.
+- docs/PLAN.md has the requirements and what is open. Check a row off only after it was
+  actually tested, and say how in the commit. Distinguish local checks, CI, GUI/portal/runtime, live auth and distribution.
 
 Routine checks:
 
