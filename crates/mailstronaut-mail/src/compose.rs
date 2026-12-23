@@ -94,6 +94,40 @@ pub struct Content {
     pub in_reply_to: Option<String>,
     /// Ancestors without angle brackets, in original order.
     pub references: Vec<String>,
+    /// What the message answers to an invitation, for the calendar of whoever asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<Answer>,
+}
+
+/// Whether somebody comes.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Choice {
+    /// Yes.
+    Accepted,
+    /// Perhaps.
+    Tentative,
+    /// No.
+    Declined,
+}
+
+/// The part of an answer to an invitation that programs read.
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Answer {
+    /// The answer as calendar data.
+    pub calendar: String,
+    /// The event it is about.
+    pub event: String,
+    /// The version of the event it is about.
+    pub sequence: i64,
+    /// What it says.
+    pub choice: Choice,
+}
+impl fmt::Debug for Answer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Answer(<private mail>)")
+    }
 }
 impl fmt::Debug for Content {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -146,6 +180,15 @@ pub fn sender(address: &str, name: &str) -> Result<String, Error> {
         address.parse().map_err(|_| Error::Invalid)?,
     )
     .to_string())
+}
+
+/// The bare address of a sender written with a name.
+///
+/// # Errors
+/// Rejects anything but one mailbox.
+pub fn address(sender: &str) -> Result<String, Error> {
+    let mailbox: Mailbox = sender.parse().map_err(|_| Error::Invalid)?;
+    Ok(mailbox.email.to_string())
 }
 
 impl Content {
@@ -237,8 +280,21 @@ impl Content {
                     .join(" "),
             );
         }
-        let formatted = rich::html(&self.body, &self.styles, &self.quote)
-            .map(|html| MultiPart::alternative_plain_html(self.text(), html));
+        let html = rich::html(&self.body, &self.styles, &self.quote);
+        let formatted = (html.is_some() || self.answer.is_some()).then(|| {
+            let mut parts = MultiPart::alternative().singlepart(SinglePart::plain(self.text()));
+            if let Some(html) = html {
+                parts = parts.singlepart(SinglePart::html(html));
+            }
+            match &self.answer {
+                Some(answer) => parts.singlepart(
+                    SinglePart::builder()
+                        .header(answer_type())
+                        .body(answer.calendar.clone()),
+                ),
+                None => parts,
+            }
+        });
         let message = if files.is_empty() {
             match formatted {
                 Some(formatted) => builder.multipart(formatted),
@@ -334,6 +390,12 @@ impl Frozen {
             original,
         })
     }
+}
+
+/// The type by which calendars recognise an answer.
+fn answer_type() -> ContentType {
+    ContentType::parse("text/calendar; method=REPLY; charset=utf-8")
+        .unwrap_or(ContentType::TEXT_PLAIN)
 }
 
 /// The type a recipient's program uses to choose an icon and a preview, from the file's name.

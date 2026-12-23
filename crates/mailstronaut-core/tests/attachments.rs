@@ -303,7 +303,7 @@ fn upgrading_schema_six_preserves_editable_drafts_and_creates_backup() {
              CREATE VIEW effective_memberships AS SELECT 1 AS placeholder;
              DROP INDEX one_folder_per_role;
              ALTER TABLE folders DROP COLUMN role;
-             DROP INDEX files_unknown; ALTER TABLE messages DROP COLUMN files; PRAGMA user_version=6;",
+             DROP INDEX answered_events; ALTER TABLE drafts DROP COLUMN event; DROP INDEX files_unknown; ALTER TABLE messages DROP COLUMN files; PRAGMA user_version=6;",
         )
         .expect("schema six fixture");
     drop(connection);

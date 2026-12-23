@@ -37,7 +37,8 @@ Native Nix configuration and direct Home Manager use are first-class. Models,
 queries, messages and analysis remain local. No hidden TOML adapter, plaintext
 secret fallback, automatic model download or telemetry service is introduced.
 Calendar/contacts, HTML composition, remote drafts and cryptographic mail support
-are deferred unless explicitly added to the roadmap.
+are deferred unless explicitly added to the roadmap. An invitation is mail: it is shown
+and answered, and the event is handed to the calendar program of the desktop.
 
 ## 2. Small workspace, explicit ownership
 

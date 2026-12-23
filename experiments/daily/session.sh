@@ -16,12 +16,19 @@ imap_password=SYNTHETIC-DAILY-SECRET-NOT-REAL
 source "$(dirname "${BASH_SOURCE[0]}")/../p04-sync/dovecot.sh"
 cleanup() {
   if declare -F session_cleanup > /dev/null; then session_cleanup; fi
+  if [[ -n ${smtp_pid:-} ]]; then kill "$smtp_pid" 2> /dev/null || true; fi
   dovecot_cleanup
 }
 trap cleanup EXIT
 printf 'home:{PLAIN}%s\n' "$imap_password" >> "$dovecot_root/passwd"
 python3 "$(dirname "${BASH_SOURCE[0]}")/corpus.py" "$dovecot_root/mail" "${MAILSTRONAUT_DAILY_BULK:-60}"
 dovecot_start
+certificates=$(realpath crates/mailstronaut-mail/tests/certs)
+python3 "$(dirname "${BASH_SOURCE[0]}")/smtp.py" "$certificates/localhost.pem" "$certificates/localhost-key.pem" \
+  "$dovecot_root/mail" "$artifacts/outgoing" "$artifacts/smtp-port" > "$artifacts/smtp.log" 2>&1 &
+smtp_pid=$!
+for _ in {1..100}; do [[ -s $artifacts/smtp-port ]] && break; sleep .05; done
+smtp_port=$(< "$artifacts/smtp-port")
 ca=$(realpath crates/mailstronaut-mail/tests/certs/ca.pem)
 config="$artifacts/config.nix"
 cat > "$config" <<NIX
@@ -34,7 +41,7 @@ cat > "$config" <<NIX
     inherit id; provider = "manual"; address = "\${id}@example.test";
     displayName = "Robin Reader"; userName = id;
     imap = { host = "localhost"; port = $imap_port; security = "tls"; };
-    smtp = { host = "localhost"; port = $imap_port; security = "tls"; };
+    smtp = { host = "localhost"; port = $smtp_port; security = "tls"; };
     tls.caFiles = [ "$ca" ]; auth = { kind = "password"; secretRef = id; };
   }) [ "work" "home" ];
 }

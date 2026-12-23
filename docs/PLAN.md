@@ -865,10 +865,17 @@ Use the [priority/model component mapping](INTERFACE.md#p09-priority-deadlines-a
 - [x] Show the pictures people chose for their address beside their mail, if the user wants them looked
   up. [Evidence](evidence/P12-languages.md#pictures-of-people-23-december-2026)
 
+## P13 — Invitations
+
+- [x] Show the meeting an invitation is about in the reader's own time, answer it with one click so that
+  the organiser's calendar understands, remember the answer, and hand the event to the calendar of the
+  desktop. No calendar of our own. [Evidence](evidence/P13-invitations.md)
+
 ## P11 — v0.1 completion audit
 
 - [ ] Every mandatory P00–P10 row has current, scope-matched evidence.
-- [ ] All five account configurations work through their supported auth routes,
+- [ ] All account configurations work (without PoliTO, whose server only speaks a protocol too old
+  for our TLS and mail libraries) through their supported auth routes,
   actual login/sync/reconnect/flags and authorized controlled sends.
 - [ ] Unified inbox, threads, offline browsing, strong search, drafts, attachments,
   outbox, reminders and background behavior survive expected errors/restarts.

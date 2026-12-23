@@ -1681,7 +1681,7 @@ pub fn size_label(bytes: usize) -> String {
     }
 }
 
-fn outcome_text(result: &Result<Outcome, String>) -> String {
+pub fn outcome_text(result: &Result<Outcome, String>) -> String {
     match result {
         Ok(Outcome::Accepted) => "Message accepted by the server.".into(),
         Ok(Outcome::DeliveryUnknown) => {
