@@ -1,42 +1,33 @@
-//! Private Flatpak walkthrough helper. It writes one synthetic password into the file keyring that a
-//! sandboxed application opens with the Secret portal's key, so the sandboxed account can authenticate
-//! without any host keyring. It runs only when a private walkthrough asks for it.
+//! Puts the passwords of the made-up accounts into the keyring file which a sandboxed application
+//! opens with the key from the desktop. `flatpak/in-sandbox.sh` asks for it.
 
 use std::{collections::HashMap, path::PathBuf};
 
 use oo7::file::UnlockedKeyring;
 
-const ACCOUNT: &str = "flatpak-attach";
-const REFERENCE: &str = "flatpak-attach-password";
+const PASSWORD: &str = "SYNTHETIC-DAILY-SECRET-NOT-REAL";
 
 #[tokio::test]
-#[ignore = "private Flatpak walkthrough helper only"]
+#[ignore = "only for flatpak/in-sandbox.sh"]
 async fn seed_portal_keyring() {
-    let keyring =
-        PathBuf::from(std::env::var_os("MAILSTRONAUT_SEED_KEYRING").expect("keyring path"));
-    let secret = std::fs::read(std::env::var_os("MAILSTRONAUT_SEED_SECRET").expect("secret file"))
-        .expect("portal secret");
-    let password = std::env::var("MAILSTRONAUT_SEED_PASSWORD").expect("synthetic password");
-    std::fs::create_dir_all(keyring.parent().expect("keyring directory"))
-        .expect("keyring directory");
-    // The same attributes the application uses for a password credential.
-    let application = include_str!("../../../assets/app-id");
-    let attributes = HashMap::from([
-        ("application", application),
-        ("account", ACCOUNT),
-        ("reference", REFERENCE),
-        ("purpose", "password"),
-    ]);
-    let unlocked = UnlockedKeyring::load(&keyring, Some(oo7::Secret::from(secret)))
+    let path = |name| PathBuf::from(std::env::var_os(name).expect("path"));
+    let keyring = path("MAILSTRONAUT_SEED_KEYRING");
+    let secret = std::fs::read(path("MAILSTRONAUT_SEED_SECRET")).expect("portal secret");
+    std::fs::create_dir_all(keyring.parent().expect("folder")).expect("folder");
+    let keyring = UnlockedKeyring::load(&keyring, Some(oo7::Secret::from(secret)))
         .await
-        .expect("portal keyring");
-    unlocked
-        .create_item(
-            "Synthetic Flatpak password",
-            &attributes,
-            oo7::Secret::text(password),
-            true,
-        )
-        .await
-        .expect("seeded password");
+        .expect("keyring");
+    for account in ["work", "home"] {
+        // The same attributes the application uses for a password.
+        let attributes = HashMap::from([
+            ("application", include_str!("../../../assets/app-id")),
+            ("account", account),
+            ("reference", account),
+            ("purpose", "password"),
+        ]);
+        keyring
+            .create_item("Synthetic", &attributes, oo7::Secret::text(PASSWORD), true)
+            .await
+            .expect("password");
+    }
 }
