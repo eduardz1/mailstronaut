@@ -174,7 +174,11 @@ impl Workspace {
                     .items_center()
                     .gap_3()
                     .text_sm()
-                    .child(Avatar::new().small().name(member.sender.clone()))
+                    .child(
+                        Avatar::new()
+                            .small()
+                            .name(crate::mailbox::face(&member.sender)),
+                    )
                     .child(
                         Label::new(member.sender.clone())
                             .w(px(130.))
@@ -367,7 +371,11 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .child(Avatar::new().small().name(row.sender.clone()))
+                    .child(
+                        Avatar::new()
+                            .small()
+                            .name(crate::mailbox::face(&row.sender)),
+                    )
                     .child(
                         div()
                             .flex_1()
@@ -700,7 +708,7 @@ impl Workspace {
                     .label("More")
                     .with_size(gpui::component::Size::Medium)
                     .content(self.web_images_button(cx))
-                    .content(self.link_menu(cx))
+                    .content(div().children(self.link_menu(cx)))
                     .content(self.more_menu(cx)),
             )
     }
@@ -812,22 +820,21 @@ impl Workspace {
         })
     }
 
-    fn link_menu(&self, cx: &Context<Self>) -> impl IntoElement {
+    fn link_menu(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
         let links = self.html_reader.read(cx).links();
+        if links.is_empty() || self.reader_mode != ReaderMode::Html {
+            return None;
+        }
         let epoch = self.reading_generation;
         let workspace = cx.entity().downgrade();
         let restore_focus = workspace.clone();
-        Button::new("reader-web-links")
+        let menu = Button::new("reader-web-links")
             .ghost()
             .icon(AssetIcon::Link)
             .accessibility_label("Links in this message")
             .tooltip("Links in this message · Ctrl+Shift+L")
             .track_focus(&self.link_focus)
-            .disabled(
-                links.is_empty()
-                    || self.reader_mode != ReaderMode::Html
-                    || self.link_cancel.is_some(),
-            )
+            .disabled(self.link_cancel.is_some())
             .dropdown_menu(move |mut menu, _, _| {
                 for link in links.iter() {
                     let workspace = workspace.clone();
@@ -859,7 +866,8 @@ impl Workspace {
                         });
                     });
                 }
-            })
+            });
+        Some(menu)
     }
 }
 

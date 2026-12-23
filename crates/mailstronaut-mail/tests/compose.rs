@@ -10,6 +10,7 @@ fn draft() -> Content {
         bcc: "blind@example.test".into(),
         subject: "Café — 日本語".into(),
         body: "Plain body.\nCafé — 日本語\n.line starting with a dot\n".into(),
+        styles: mailstronaut_mail::rich::Styles::default(),
         quote: String::new(),
         in_reply_to: Some("parent@example.test".into()),
         references: vec!["ancestor@example.test".into(), "parent@example.test".into()],
@@ -26,6 +27,35 @@ fn the_earlier_message_is_sent_below_what_was_written() {
     assert_eq!(content.text(), "> earlier");
     let frozen = content.freeze().expect("message");
     assert!(String::from_utf8_lossy(frozen.original()).contains("> earlier"));
+}
+
+#[test]
+fn formatting_is_sent_beside_the_same_words_in_plain_text() {
+    let mut content = draft();
+    content.body = "Bring:\n• the good lamp".into();
+    content.quote = "On Monday, A wrote:\n> What <now>?".into();
+    let good = content.body.find("good").expect("word");
+    content
+        .styles
+        .mark(&(good..good + 4), mailstronaut_mail::rich::Mark::Bold, true);
+    for files in [
+        vec![],
+        vec![mailstronaut_mail::compose::AttachmentData {
+            name: "a.txt".into(),
+            bytes: b"file".to_vec(),
+        }],
+    ] {
+        let frozen = content.freeze_with_attachments(&files).expect("message");
+        let read = mailstronaut_core::mime::project(frozen.original()).expect("decoder");
+        assert_eq!(read.attachments.len(), files.len());
+        assert_eq!(
+            read.text.expect("text").replace("\r\n", "\n").trim_end(),
+            "Bring:\n- the good lamp\n\nOn Monday, A wrote:\n> What <now>?"
+        );
+        let page = read.html.expect("page");
+        assert!(page.contains("<ul><li>the <b>good</b> lamp</li></ul>"));
+        assert!(page.contains("class=\"gmail_quote\"") && page.contains("What &lt;now&gt;?"));
+    }
 }
 
 #[test]

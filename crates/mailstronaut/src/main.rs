@@ -18,6 +18,7 @@ mod instance;
 mod lifecycle_tests;
 mod link_portal;
 mod local_model;
+mod look;
 mod mail_notify;
 mod mail_priority;
 mod mail_search;
@@ -217,6 +218,7 @@ fn main() -> ExitCode {
         .with_assets(assets::Assets)
         .run(move |cx| {
             gpui::init(cx);
+            look::init(cx);
             cx.bind_keys([KeyBinding::new("ctrl-q", QuitApplication, None)]);
             cx.on_action(|_: &QuitApplication, cx| cx.quit());
             let services = Services {

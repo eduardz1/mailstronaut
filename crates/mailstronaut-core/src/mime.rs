@@ -1,6 +1,5 @@
 //! Bounded, untrusted MIME projections. HTML requires sanitization before rendering.
 
-mod page;
 mod prose;
 
 pub use prose::prose;
@@ -360,11 +359,11 @@ impl Projection {
                         .and_then(|kind| kind.attribute(name))
                         .is_some_and(|found| found.eq_ignore_ascii_case(value))
                 };
-                let flow = page::Flow {
+                let flow = mailstronaut_mail::page::Flow {
                     flowed: is("format", "flowed"),
                     delete_space: is("delsp", "yes"),
                 };
-                Some(page::html(&part.text_checked()?.0, flow))
+                Some(mailstronaut_mail::page::html(&part.text_checked()?.0, flow))
             }
             PartKind::Html | PartKind::Text => None,
             _ => {
@@ -602,7 +601,7 @@ pub fn automated(raw: &[u8]) -> bool {
 
 /// The first words the sender wrote.
 pub(crate) fn preview(text: &str) -> String {
-    prose(&page::written(text), PREVIEW_BYTES)
+    prose(&mailstronaut_mail::page::written(text), PREVIEW_BYTES)
 }
 
 /// Parse a bounded RFC 5322 message without fetching resources or executing HTML.

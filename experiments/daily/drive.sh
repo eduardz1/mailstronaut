@@ -26,6 +26,6 @@ wheel() {
   done
 }
 key() { wtype "$@"; sleep .3; }
-type() { wtype -d 8 "$1"; sleep .3; }
+type() { wtype -d 8 -- "$1"; sleep .3; }
 quit() { touch "$artifacts/stop"; }
 eval "$1"

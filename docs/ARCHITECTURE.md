@@ -257,6 +257,12 @@ Bcc out of the transmitted visible headers, and validates header injection throu
 the library. A forward carries the original's text and its files, within the limits of a draft;
 any that do not fit are named in a warning. Account aliases are explicit. Preserve non-ASCII names and charsets.
 
+A message is written as plain text with marks on ranges of it (bold, italic, underline,
+strikethrough), stored with the draft. Lists are text: a line that begins with "• " or "1. "
+is an item, which Enter continues, Tab nests and Backspace ends. With marks or lists the mail
+gets an HTML alternative beside the same words in plain text; without them it stays plain.
+Kit's `Textarea` remains the editor and only draws the marks, as decorations.
+
 Compose attachments are bounded owned snapshots, selected through the standard
 file portal and copied off the UI/store-owner threads. Keep at most 16 files and
 20 MiB decoded bytes per draft, with validated basenames used only as MIME metadata.
@@ -422,6 +428,7 @@ resource denial, bounded message-local images, lifetime, input, accessibility an
 measurement requirements. System fonts are an explicit rendering input; email URLs
 are not filesystem authority. Include no JS runtime or built-in networking loader.
 
+The accent colour is set in one place, `look.rs`, on top of Kit's default theme.
 The application theme is a GPUI Kit theme, selected from validated appearance
 configuration/native window appearance. Pass light/dark to Blitz without global
 image inversion or desktop-specific configuration. Fixed-light email styles may

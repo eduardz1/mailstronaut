@@ -8,12 +8,12 @@ const QUOTE: &str = "<blockquote style=\"margin:8px 0;padding-left:12px;border-l
 const LINES: &str = "<div style=\"white-space:pre-wrap;overflow-wrap:anywhere\">";
 
 /// How the sender's program broke its lines, from the part's Content-Type.
-#[derive(Clone, Copy, Default)]
-pub(super) struct Flow {
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Flow {
     /// RFC 3676: a line ending in a space continues on the next one.
-    pub(super) flowed: bool,
+    pub flowed: bool,
     /// RFC 3676: that space is not part of the text.
-    pub(super) delete_space: bool,
+    pub delete_space: bool,
 }
 
 struct Line<'a> {
@@ -78,7 +78,7 @@ fn lines(text: &str, flow: Flow) -> Vec<Line<'_>> {
     result.split_off(start)
 }
 
-fn escape(text: &str, output: &mut String) {
+pub(crate) fn escape(text: &str, output: &mut String) {
     for character in text.chars() {
         match character {
             '&' => output.push_str("&amp;"),
@@ -91,7 +91,8 @@ fn escape(text: &str, output: &mut String) {
 }
 
 /// The same words and line structure, with quotes indented and web addresses as links.
-pub(super) fn html(text: &str, flow: Flow) -> String {
+#[must_use]
+pub fn html(text: &str, flow: Flow) -> String {
     let mut finder = LinkFinder::new();
     finder.kinds(&[LinkKind::Url]);
     let mut output = String::with_capacity(text.len() + text.len() / 4);
@@ -105,7 +106,7 @@ pub(super) fn html(text: &str, flow: Flow) -> String {
                 output.push_str("</div>");
                 open = false;
             }
-            output.push_str("<div class=\"mailstronaut_quote\">");
+            output.push_str("<div class=\"gmail_quote\">");
         }
         let wanted = line.depth.min(MAX_QUOTE_DEPTH);
         if wanted != depth && open {
@@ -189,7 +190,8 @@ fn earlier(lines: &[Line<'_>]) -> Option<usize> {
 }
 
 /// What the sender wrote, without the earlier message quoted below it.
-pub(super) fn written(text: &str) -> std::borrow::Cow<'_, str> {
+#[must_use]
+pub fn written(text: &str) -> std::borrow::Cow<'_, str> {
     let lines = lines(text, Flow::default());
     let own = earlier(&lines).map_or(&[][..], |at| &lines[..at]);
     if own.iter().all(|line| line.text.trim().is_empty()) {
@@ -298,7 +300,7 @@ mod tests {
         let page = html("Yes.\n\nA wrote:\n> One\n>> Two\n\n-- \nB", PLAIN);
         assert_eq!(page.matches("<div").count(), page.matches("</div>").count());
         assert!(
-            page.contains("</div><div class=\"mailstronaut_quote\"><div"),
+            page.contains("</div><div class=\"gmail_quote\"><div"),
             "{page}"
         );
     }

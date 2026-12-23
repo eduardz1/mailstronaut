@@ -2,9 +2,9 @@
 
 use blitz_dom::{BaseDocument, Node, NodeId, QualName, local_name, ns};
 
-/// Classes that mail programs give to the earlier messages they add below a reply.
-const QUOTES: [&str; 5] = [
-    "mailstronaut_quote",
+/// Classes that mail programs give to the earlier messages they add below a reply. The first
+/// is also what this one gives them.
+const QUOTES: [&str; 4] = [
     "gmail_quote",
     "yahoo_quoted",
     "protonmail_quote",

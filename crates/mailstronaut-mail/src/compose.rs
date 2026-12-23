@@ -1,4 +1,4 @@
-//! Local plain-text composition using lettre's address, header and MIME builders.
+//! Local composition using lettre's address, header and MIME builders.
 
 use core::{error::Error as StdError, fmt};
 
@@ -11,6 +11,8 @@ use lettre::{
     },
 };
 use serde::{Deserialize, Serialize};
+
+use crate::rich::{self, Styles};
 
 /// Standard validated address type reused for reply recipient preparation.
 pub use lettre::Address;
@@ -82,6 +84,9 @@ pub struct Content {
     pub subject: String,
     /// Plain UTF-8 body, encoded by lettre.
     pub body: String,
+    /// Emphasis within the body. Lists are part of its text.
+    #[serde(default)]
+    pub styles: Styles,
     /// The earlier message sent below the body. The editor keeps it folded until asked.
     #[serde(default)]
     pub quote: String,
@@ -147,9 +152,10 @@ impl Content {
     /// Everything the message says: what was written, then the earlier message.
     #[must_use]
     pub fn text(&self) -> String {
-        let written = self.body.trim_end();
+        let body = rich::plain(&self.body);
+        let written = body.trim_end();
         match (written.is_empty(), self.quote.is_empty()) {
-            (_, true) => self.body.clone(),
+            (_, true) => body,
             (true, false) => self.quote.clone(),
             (false, false) => format!("{written}\n\n{}", self.quote),
         }
@@ -231,10 +237,18 @@ impl Content {
                     .join(" "),
             );
         }
+        let formatted = rich::html(&self.body, &self.styles, &self.quote)
+            .map(|html| MultiPart::alternative_plain_html(self.text(), html));
         let message = if files.is_empty() {
-            builder.header(ContentType::TEXT_PLAIN).body(self.text())
+            match formatted {
+                Some(formatted) => builder.multipart(formatted),
+                None => builder.header(ContentType::TEXT_PLAIN).body(self.text()),
+            }
         } else {
-            let mut multipart = MultiPart::mixed().singlepart(SinglePart::plain(self.text()));
+            let mut multipart = formatted.map_or_else(
+                || MultiPart::mixed().singlepart(SinglePart::plain(self.text())),
+                |formatted| MultiPart::mixed().multipart(formatted),
+            );
             for file in files {
                 // Base64 keeps every byte. A text file sent as text would have its line endings
                 // changed on the way, or be refused by a server.

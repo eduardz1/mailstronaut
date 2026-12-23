@@ -43,6 +43,12 @@ CREATE INDEX inbox_folders ON folders(account_id, is_inbox);
 /// Messages too large to keep record what stayed on the server.
 pub(super) const OUTLINE_SCHEMA: &str = "ALTER TABLE messages ADD COLUMN omitted TEXT;";
 
+/// Whether a message has files to save, for lists. NULL until its original was looked at.
+pub(super) const FILES_SCHEMA: &str = "
+ALTER TABLE messages ADD COLUMN files INTEGER CHECK(files IN (0,1));
+CREATE INDEX files_unknown ON messages(received_at) WHERE files IS NULL;
+";
+
 /// A discovered mailbox and its current server generation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Folder {
@@ -247,6 +253,33 @@ pub(super) fn renew_previews(tx: &rusqlite::Transaction<'_>) -> rusqlite_migrati
 }
 
 impl Store {
+    /// Find out for some of the newest mail cached before this was recorded whether it has
+    /// files. Returns whether there was any left to look at.
+    ///
+    /// # Errors
+    /// Reports storage failures. An unreadable original counts as having none.
+    pub fn look_for_files(&self, limit: u32) -> Result<bool, Error> {
+        let waiting: Vec<(i64, String)> = self
+            .connection
+            .prepare_cached(
+                "SELECT id,blob_hash FROM messages WHERE files IS NULL
+                 ORDER BY received_at DESC LIMIT ?1",
+            )?
+            .query_map([limit], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        for (id, hash) in &waiting {
+            let files = super::read_blob(&self.blobs, hash)
+                .ok()
+                .and_then(|original| mime::project(&original).ok())
+                .is_some_and(|message| !message.listed_attachments().is_empty());
+            self.connection.execute(
+                "UPDATE messages SET files=?2 OR omitted IS NOT NULL WHERE id=?1 AND blob_hash=?3",
+                params![id, files, hash],
+            )?;
+        }
+        Ok(!waiting.is_empty())
+    }
+
     /// Observe flags for an already cached UID without fetching its original
     /// again. Read-cleared analysis history is monotonic across later Unseen.
     ///
@@ -554,6 +587,11 @@ impl Store {
                 params![id, omitted],
             )?;
         }
+        let files = !projection.listed_attachments().is_empty();
+        tx.execute(
+            "UPDATE messages SET files=?2 OR omitted IS NOT NULL WHERE id=?1",
+            params![id, files],
+        )?;
         tx.commit()?;
         Ok(id)
     }

@@ -158,6 +158,7 @@ enum Command {
         Reply<std::collections::BTreeMap<i64, String>>,
     ),
     SearchPending(u32, Reply<store::search::SearchBatch>),
+    LookForFiles(u32, Reply<bool>),
     SearchIndexed(i64, Reply<()>),
     RequeueSearch(Reply<()>),
     SemanticPending(u32, Reply<store::semantic::Batch>),
@@ -513,6 +514,13 @@ impl Handle {
         words: Vec<String>,
     ) -> Result<std::collections::BTreeMap<i64, String>, Error> {
         self.request(|reply| Command::BodyExcerpts(originals, words, reply))
+            .await
+    }
+    /// Find out which older mail has files, a few messages at a time. False when all is known.
+    /// # Errors
+    /// Reports storage failures.
+    pub async fn look_for_files(&self, limit: u32) -> Result<bool, Error> {
+        self.request(|reply| Command::LookForFiles(limit, reply))
             .await
     }
     /// Read the oldest changes waiting for the search index.
@@ -1536,6 +1544,9 @@ fn run(store: &mut Store, mut receiver: mpsc::Receiver<Command>) {
             }
             Command::BodyExcerpts(originals, words, reply) => {
                 respond(reply, || store.body_excerpts(&originals, &words));
+            }
+            Command::LookForFiles(limit, reply) => {
+                respond(reply, || store.look_for_files(limit));
             }
             Command::SearchPending(limit, reply) => {
                 respond(reply, || store.search_pending(limit));

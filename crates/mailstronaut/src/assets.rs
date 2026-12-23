@@ -12,6 +12,7 @@ gpui::assets::icon_assets!(
         Archive,
         AtSign,
         Ban,
+        Bold,
         CircleAlert,
         Download,
         Ellipsis,
@@ -22,8 +23,11 @@ gpui::assets::icon_assets!(
         FolderInput,
         Forward,
         Inbox,
+        Italic,
         Link,
+        List,
         ListFilter,
+        ListOrdered,
         Mail,
         MailOpen,
         Paperclip,
@@ -34,8 +38,10 @@ gpui::assets::icon_assets!(
         Sparkles,
         SquarePen,
         Star,
+        Strikethrough,
         SunMoon,
         Trash,
+        Underline,
         Users
     ]
 );

@@ -15,7 +15,6 @@ regex.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true
 mailstronaut-config.workspace = true
-linkify.workspace = true
 mail-parser.workspace = true
 mail-threading.workspace = true
 rusqlite.workspace = true

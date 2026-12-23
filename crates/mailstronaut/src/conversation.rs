@@ -164,6 +164,7 @@ impl Conversation {
             received_at: member.received_at,
             seen: member.seen,
             starred: member.starred,
+            files: false,
             expires_at: None,
         }
     }

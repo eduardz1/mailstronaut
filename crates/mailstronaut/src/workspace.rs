@@ -11,8 +11,8 @@ use std::{
 
 use gpui::assets::IconName as AssetIcon;
 use gpui::component::{
-    ActiveTheme as _, Disableable as _, IconName, IndexPath, Sizable as _, Theme, ThemeMode,
-    WindowExt as _,
+    ActiveTheme as _, Disableable as _, IconName, IndexPath, Selectable as _, Sizable as _, Theme,
+    ThemeMode, WindowExt as _,
     alert::Alert,
     attachment::AttachmentActions,
     button::{Button, ButtonVariants as _},
@@ -324,10 +324,18 @@ async fn open_shared_store(
 ) -> Result<Arc<Worker>, String> {
     shared
         .get_or_try_init(|| async move {
-            Worker::open(root)
+            let owner = Worker::open(root)
                 .await
                 .map(Arc::new)
-                .map_err(|error| error.to_string())
+                .map_err(|error| error.to_string())?;
+            let store = owner.handle();
+            tokio::spawn(async move {
+                // A few at a time, so that opening mail never waits for this.
+                while matches!(store.look_for_files(10).await, Ok(true)) {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            });
+            Ok(owner)
         })
         .await
         .cloned()
@@ -886,6 +894,7 @@ impl Workspace {
             received_at: 1_700_000_000,
             seen: false,
             starred: false,
+            files: false,
             expires_at: None,
         })
         .collect();
@@ -2585,6 +2594,7 @@ impl Workspace {
                 received_at: mail.received_at,
                 seen: false,
                 starred: false,
+                files: false,
                 expires_at: None,
             },
             window,
@@ -2614,6 +2624,7 @@ impl Workspace {
                 received_at: record.due_at,
                 seen: false,
                 starred: false,
+                files: false,
                 expires_at: None,
             },
             window,
@@ -3124,14 +3135,21 @@ impl Workspace {
                             .flat_map(|config| &config.accounts)
                             .map(|account| {
                                 let scope = Scope::Account(account.id.clone());
+                                let unread = self
+                                    .folders
+                                    .iter()
+                                    .filter(|folder| folder.inbox && folder.account == account.id)
+                                    .map(|folder| self.unread_badge(folder))
+                                    .sum();
                                 SidebarMenuItem::new(self.account_label(account))
                                     .icon(AssetIcon::AtSign)
+                                    .suffix(move |_, cx| Self::count_label(unread, cx))
                                     .accessibility_label(format!(
                                         "All mail · {} · {}",
                                         account.display_name, account.id
                                     ))
                                     .active(self.view == View::Inbox && self.scope == scope)
-                                    .default_open(true)
+                                    .default_open(false)
                                     .click_to_open(true)
                                     .click_to_toggle(false)
                                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -3233,51 +3251,51 @@ impl Workspace {
     }
 
     fn top_bar(&self, cx: &Context<Self>) -> impl IntoElement {
-        let border = cx.theme().border;
-        div()
+        let filters = self.filters.clone();
+        let row = div()
+            .size_full()
             .flex()
             .items_center()
             .gap_2()
-            .px_4()
-            .py_2()
-            .border_b_1()
-            .border_color(border)
-            .child({
-                let filters = self.filters.clone();
-                div()
-                    .flex_1()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        Input::new(&self.search)
-                            .cleanable(true)
-                            .prefix(gpui::component::Icon::new(IconName::Search).small()),
-                    )
-                    .child(
-                        Popover::new("mail-search-filters")
-                            .trigger(
-                                Button::new("search-filters")
-                                    .icon(AssetIcon::ListFilter)
-                                    .label(if self.filter.is_empty() {
-                                        "Filters"
-                                    } else {
-                                        "Filters active"
-                                    })
-                                    .accessibility_label("Search filters"),
-                            )
-                            .content(move |_, _, _| filters.clone()),
-                    )
-            })
+            .pr_2()
             .child(
                 Button::new("compose")
                     .primary()
                     .icon(AssetIcon::SquarePen)
-                    .accessibility_label("Compose")
+                    .label("Compose")
+                    .w(px(186.))
                     .tooltip("Compose · Ctrl+N")
                     .disabled(self.accounts.is_empty() || !self.composer.read(cx).has_store())
                     .on_click(cx.listener(|this, _, window, cx| this.compose(window, cx))),
             )
+            .child(
+                div()
+                    .id("mail-search")
+                    .flex_1()
+                    .min_w_0()
+                    .max_w(px(640.))
+                    .pl_3()
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        Input::new(&self.search)
+                            .cleanable(true)
+                            .prefix(gpui::component::Icon::new(IconName::Search).small()),
+                    ),
+            )
+            .child(
+                Popover::new("mail-search-filters")
+                    .trigger(
+                        Button::new("search-filters")
+                            .ghost()
+                            .icon(AssetIcon::ListFilter)
+                            .selected(!self.filter.is_empty())
+                            .when(!self.filter.is_empty(), |button| button.label("Filtered"))
+                            .tooltip("Search filters")
+                            .accessibility_label("Search filters"),
+                    )
+                    .content(move |_, _, _| filters.clone()),
+            )
+            .child(div().flex_1())
             .child(
                 Button::new("refresh")
                     .ghost()
@@ -3296,7 +3314,8 @@ impl Workspace {
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.toggle_appearance(window, cx);
                     })),
-            )
+            );
+        gpui::component::TitleBar::new().h(px(52.)).child(row)
     }
 
     fn message_list(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -3719,7 +3738,6 @@ impl Render for Workspace {
             .flex_col()
             .bg(background)
             .text_color(foreground)
-            .child(gpui::component::TitleBar::new().child("Mailstronaut"))
             .child(self.top_bar(cx))
             .child(
                 div().flex_1().min_h_0().child(
