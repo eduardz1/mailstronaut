@@ -118,6 +118,18 @@ with App() as app:
     app.picture("narrow")
     say("the list can be made wider")
 
+    run("swaymsg", "output", "HEADLESS-1", "mode", "560x800")
+    app.find("Back to the list")
+    app.open("Thesis committee form due soon", "Please send your thesis committee form")
+    app.click("Move to folder", 43)
+    app.find("Search folders…")
+    key("Escape")
+    app.gone("Search folders…")
+    app.find("Correct deadline")
+    key("Escape")
+    app.gone("Correct deadline")
+    say("Escape leaves a menu first, and then the message")
+
     # Last, because a screen reader that stops turns names off for the whole desktop.
     if os.environ.get("MAILSTRONAUT_ORCA"):
         app.open("Thesis committee form due soon", "Please send your thesis committee form")

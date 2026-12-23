@@ -366,6 +366,9 @@ class App:
 
     def open(self, words, says):
         """Open a message from the list, and wait until its page says this."""
+        if self.has("Back to the list"):
+            key("Escape")
+            self.gone("Back to the list")
         self.rows()
         self.click(words, ROW)
         self.page(says)
