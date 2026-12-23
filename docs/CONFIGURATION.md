@@ -96,6 +96,11 @@ in
     pollSeconds = 300;
     maxBodyBytes = 2097152;
   };
+  spelling = {
+    enabled = true;
+    # Hunspell dictionaries to use, by name. Omit it, or write null, to use every installed one.
+    dictionaries = [ "en_GB" "fr-moderne" "it_IT" ];
+  };
   priority = {
     enabled = true;
     maxTtlHours = 168; # the longest mail without a deadline stays in the group
@@ -156,10 +161,25 @@ Define Rust structs with `#[serde(rename_all = "camelCase", deny_unknown_fields)
 and explicit tagged enums. Fields omitted above take these defaults: aliases `[]`, no signature,
 smtpUserName defaults to userName except for iCloud, where it defaults to the address; notifications enabled with private previews,
 background disabled/autostart false, theme system, privacy ask, complete history (no age
-limit) for sync, five-minute polling, priority mail on, and at most 168 hours in the priority group
+limit) for sync, five-minute polling, spelling checked with every installed dictionary, priority mail on, and at most 168 hours in the priority group
 without a deadline. The local model comes with the package and needs no configuration; the application
 never downloads one. `schemaVersion` is mandatory; reject future versions with a
 clear supported range. Do not rewrite a managed file during migrations.
+
+### Spelling
+
+Dictionaries are the Hunspell ones other programs use, found in the `hunspell` folder of the XDG data
+directories. Nothing is bundled or downloaded. With Home Manager:
+
+```nix
+programs.mailstronaut.dictionaries = with pkgs.hunspellDicts; [ en_GB-ise fr-moderne it_IT ];
+```
+
+On NixOS, `environment.systemPackages` works as well. Each paragraph is checked in the language that
+knows most of its words, and a paragraph in a language without a dictionary is left alone. When two
+variants of a language are in use, such as British and American English, either spelling is right; turn
+one off in Settings to insist on the other. Words added with a right click are kept, one a line, in
+`words.txt` next to the mail.
 
 For an institutional account whose server uses a short login, edit the account's
 incoming login in Settings when the source is app-owned, or set `userName`

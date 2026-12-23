@@ -47,6 +47,9 @@ pub struct Config {
     /// Search needs no configuration any more. Files written before then stay valid.
     #[serde(default, rename = "search", skip_serializing)]
     _search: Option<serde::de::IgnoredAny>,
+    /// Checking the spelling of what is written.
+    #[serde(default)]
+    pub spelling: Spelling,
     /// Local priority configuration.
     #[serde(default)]
     pub priority: Priority,
@@ -164,6 +167,27 @@ impl Default for Priority {
         Self {
             enabled: true,
             max_ttl_hours: 168,
+        }
+    }
+}
+/// Checking the spelling of messages while they are written, with the Hunspell dictionaries
+/// installed on this computer.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+#[non_exhaustive]
+pub struct Spelling {
+    /// Whether misspelled words are marked.
+    pub enabled: bool,
+    /// Names of the dictionaries to use, such as `en_GB`. Absent or null uses every one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dictionaries: Option<Vec<String>>,
+}
+impl Default for Spelling {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            dictionaries: None,
         }
     }
 }

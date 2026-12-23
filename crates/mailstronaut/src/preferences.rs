@@ -20,6 +20,7 @@ use gpui::{
     SharedString, Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 use mailstronaut_config::{Account, Appearance, Config, native, persistence, source::Ownership};
+use mailstronaut_spelling::{directories, installed};
 use serde_json::{Value, json};
 use tokio::runtime::Runtime;
 use tokio_util::sync::CancellationToken;
@@ -55,6 +56,9 @@ struct Values {
     morning: String,
     evening: String,
     priority: bool,
+    spelling: bool,
+    /// Names of the dictionaries in use, or every one.
+    dictionaries: Option<Vec<String>>,
 }
 
 impl Values {
@@ -76,6 +80,8 @@ impl Values {
             morning: config.reminders.morning.clone(),
             evening: config.reminders.evening.clone(),
             priority: config.priority.enabled,
+            spelling: config.spelling.enabled,
+            dictionaries: config.spelling.dictionaries.clone(),
         }
     }
 
@@ -152,6 +158,15 @@ impl Values {
         if self.priority != baseline.priority {
             native::merge(&mut patch, json!({"priority": {"enabled": self.priority}}));
         }
+        if self.spelling != baseline.spelling {
+            native::merge(&mut patch, json!({"spelling": {"enabled": self.spelling}}));
+        }
+        if self.dictionaries != baseline.dictionaries {
+            native::merge(
+                &mut patch,
+                json!({"spelling": {"dictionaries": self.dictionaries}}),
+            );
+        }
         Ok(patch)
     }
 }
@@ -196,6 +211,8 @@ pub struct Preferences {
     morning: Entity<TimeFieldState>,
     evening: Entity<TimeFieldState>,
     zone: Entity<ComboboxState<SearchableVec<SharedString>>>,
+    /// The dictionaries on this computer.
+    dictionaries: Vec<String>,
     _field_events: Vec<Subscription>,
 }
 impl EventEmitter<Event> for Preferences {}
@@ -279,6 +296,10 @@ impl Preferences {
             morning,
             evening,
             zone,
+            dictionaries: installed(&directories())
+                .into_iter()
+                .map(|dictionary| dictionary.name)
+                .collect(),
             _field_events: events,
         }
     }
@@ -672,6 +693,83 @@ impl Preferences {
                 })
                 .keywords(KEYWORDS),
             )
+    }
+
+    pub fn spelling(view: &Entity<Self>, cx: &App) -> SettingGroup {
+        const KEYWORDS: [&str; 4] = ["spelling", "dictionary", "language", "Hunspell"];
+        let disabled = !view.read(cx).editable() || view.read(cx).busy();
+        let installed = &view.read(cx).dictionaries;
+        let (enabled, set_enabled) =
+            Self::bind(view, |v| v.spelling, |v, value| v.spelling = value);
+        let group = SettingGroup::new().title("Spelling");
+        if installed.is_empty() {
+            return group.item(
+                SettingItem::render(|_, _, cx| {
+                    Label::new("No Hunspell dictionaries are installed. With Home Manager, name some in programs.mailstronaut.dictionaries.")
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                })
+                .keywords(KEYWORDS),
+            );
+        }
+        let checking = view.read(cx).draft.as_ref().is_some_and(|v| v.spelling);
+        let group = group.item(
+            SettingItem::new(
+                "Check spelling while you write",
+                SettingField::switch(enabled, set_enabled),
+            )
+            .description("Every paragraph is checked in its own language. Right-click a marked word for corrections.")
+            .keywords(KEYWORDS)
+            .disabled(disabled),
+        );
+        installed.iter().fold(group, |group, name| {
+            let (read, write) = (view.clone(), view.clone());
+            let (shown, changed) = (name.clone(), name.clone());
+            let language = name.split(['_', '-']).next().unwrap_or(name);
+            group.item(
+                SettingItem::new(
+                    format!("{} · {name}", crate::languages::name(language)),
+                    SettingField::switch(
+                        move |cx| read.read(cx).uses(&shown),
+                        move |on, cx| write.update(cx, |this, cx| this.set_uses(&changed, on, cx)),
+                    ),
+                )
+                .keywords(KEYWORDS)
+                .disabled(disabled || !checking),
+            )
+        })
+    }
+
+    fn uses(&self, dictionary: &str) -> bool {
+        self.draft.as_ref().is_some_and(|draft| {
+            draft
+                .dictionaries
+                .as_ref()
+                .is_none_or(|chosen| chosen.iter().any(|name| name == dictionary))
+        })
+    }
+
+    fn set_uses(&mut self, dictionary: &str, on: bool, cx: &mut Context<Self>) {
+        if !self.editable() || self.busy() {
+            return;
+        }
+        let chosen: Vec<String> = self
+            .dictionaries
+            .iter()
+            .filter(|name| {
+                if *name == dictionary {
+                    on
+                } else {
+                    self.uses(name)
+                }
+            })
+            .cloned()
+            .collect();
+        let every = chosen.len() == self.dictionaries.len();
+        let Some(draft) = &mut self.draft else { return };
+        draft.dictionaries = (!every).then_some(chosen);
+        self.error = None;
+        cx.emit(Event::Changed);
     }
 
     pub fn times(view: &Entity<Self>, cx: &App) -> SettingGroup {

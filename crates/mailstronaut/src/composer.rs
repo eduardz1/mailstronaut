@@ -3,6 +3,7 @@
 mod format;
 mod lists;
 mod recipients;
+mod spelling;
 
 use std::{sync::Arc, time::Duration};
 
@@ -128,6 +129,7 @@ pub struct Composer {
     subject: Entity<InputState>,
     body: Entity<TextareaState>,
     formatting: format::Formatting,
+    spelling: spelling::Spelling,
     draft: Option<Draft>,
     /// The draft in the editor, or the one being opened.
     expected: Option<String>,
@@ -258,6 +260,7 @@ impl Composer {
             subject,
             body,
             formatting: format::Formatting::default(),
+            spelling: spelling::Spelling::default(),
             draft: None,
             expected: None,
             inline: false,
@@ -297,6 +300,7 @@ impl Composer {
         self.error = None;
         self.status = "".into();
         self.config = Some(config.clone());
+        self.load_spelling(&config.spelling, cx);
         self.store = store;
         self.identities = config
             .accounts
@@ -562,6 +566,8 @@ impl Composer {
             if grown {
                 self.begin_list(window, cx);
             }
+        } else {
+            self.know_people(cx);
         }
         self.schedule_autosave(cx);
         cx.notify();
@@ -706,6 +712,7 @@ impl Composer {
         self.reset_formatting(cx);
         self.sync_identity(window, cx);
         self.refresh_people(cx);
+        self.know_people(cx);
         if start_in_body {
             self.body.update(cx, |body, cx| body.focus(window, cx));
         } else {

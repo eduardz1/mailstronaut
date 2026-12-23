@@ -854,6 +854,11 @@ Use the [priority/model component mapping](INTERFACE.md#p09-priority-deadlines-a
 - [ ] Include licenses/notices/reproducible sources and explicit optional model
   provisioning. Do not publish/sign or submit provider/Flathub forms without consent.
 
+## P12 — Several languages and assistants
+
+- [x] Check the spelling of what is written in every language at once, with the installed Hunspell
+  dictionaries. [Evidence](evidence/P12-languages.md#spelling-23-december-2026)
+
 ## P11 — v0.1 completion audit
 
 - [ ] Every mandatory P00–P10 row has current, scope-matched evidence.

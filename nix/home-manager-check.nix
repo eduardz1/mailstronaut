@@ -38,6 +38,7 @@ let
                 mutableSettings
                 startOnLogin
                 ;
+              dictionaries = [ pkgs.hunspellDicts.fr-moderne ];
             };
           };
         }
@@ -83,6 +84,7 @@ let
       [ ''"$HOME/.config/mailstronaut/config.nix"'' ]
       hm.home.activation.mailstronautSettings.data;
 in
+assert builtins.elem pkgs.hunspellDicts.fr-moderne managed.home.packages;
 assert !(managed.systemd.user.services ? mailstronaut);
 assert login.systemd.user.services.mailstronaut.Install.WantedBy == [ "graphical-session.target" ];
 pkgs.runCommand "mailstronaut-home-manager-module" { } ''

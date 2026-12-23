@@ -2652,6 +2652,10 @@ impl Workspace {
                         .as_ref()
                         .map(crate::mail_semantic::Meaning::state),
                 ))
+                .group(crate::preferences::Preferences::spelling(
+                    &self.preferences,
+                    cx,
+                ))
                 .group(crate::preferences::Preferences::times(
                     &self.preferences,
                     cx,

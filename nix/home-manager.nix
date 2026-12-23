@@ -67,6 +67,16 @@ in
         enforcing it without changing the current value.
       '';
     };
+    dictionaries = lib.mkOption {
+      type = lib.types.listOf lib.types.package;
+      default = [ ];
+      example = lib.literalExpression "with pkgs.hunspellDicts; [ en_GB-ise fr-moderne it_IT ]";
+      description = ''
+        Hunspell dictionaries that check the spelling of what you write. Any dictionary already
+        installed for other programs is found as well; `settings.spelling.dictionaries` narrows
+        the choice by name.
+      '';
+    };
     startOnLogin = lib.mkEnableOption ''
       starting Mailstronaut without a window in the native graphical session.
       The native configuration must also enable background operation
@@ -75,7 +85,7 @@ in
 
   config = lib.mkIf cfg.enable (
     lib.mkMerge [
-      { home.packages = [ cfg.package ]; }
+      { home.packages = [ cfg.package ] ++ cfg.dictionaries; }
       (lib.mkIf (!cfg.mutableSettings) {
         xdg.configFile."mailstronaut/config.nix".source = native true;
       })
