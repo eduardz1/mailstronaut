@@ -424,9 +424,28 @@ fn a_reminder_a_dismissal_and_the_analysis_follow_the_message_through_a_move() {
             .is_some(),
         "the reminder survives the move and reconciliation"
     );
-    assert_eq!(
-        f.store.analysis_data(message).expect("analysis").as_deref(),
-        Some("{\"rules\":1}"),
+    let returned = f
+        .store
+        .cache_message(
+            "a",
+            Membership {
+                folder: f.inbox,
+                uid_validity: nz(42),
+                uid: nz(20),
+                flags: Flags::default(),
+            },
+            100,
+            None,
+            "From: sender@example.test\r\nTo: reader@example.test\r\nMessage-ID: <tracked>\r\nSubject: Move fixture\r\n\r\nSynthetic body tracked.\r\n".as_bytes(),
+        )
+        .expect("moved back");
+    assert_eq!(returned, message);
+    let pending = f
+        .store
+        .analysis_pending(&["a".to_owned()], 1, 0, 10)
+        .expect("pending");
+    assert!(
+        pending.iter().all(|item| item.id != message),
         "the analysis survives the move"
     );
     let needing_attention = f
@@ -435,7 +454,7 @@ fn a_reminder_a_dismissal_and_the_analysis_follow_the_message_through_a_move() {
         .expect("priority");
     assert!(
         needing_attention.iter().all(|item| item.id != message),
-        "a dismissal is not undone by moving the message"
+        "a dismissal is not undone by moving the message, even back into the inbox"
     );
 }
 

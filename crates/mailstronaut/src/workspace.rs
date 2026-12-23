@@ -27,15 +27,16 @@ use gpui::component::{
     sidebar::{Sidebar, SidebarGroup, SidebarItem as _, SidebarMenu, SidebarMenuItem},
 };
 use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    KeyBinding, ParentElement as _, Render, Styled as _, Subscription, Task, Window, div,
-    prelude::FluentBuilder as _, px,
+    Anchor, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _,
+    InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Render, Styled as _,
+    Subscription, Task, Window, div, prelude::FluentBuilder as _, px,
 };
 use mailstronaut_config::{Account, Appearance, Config, source};
 use mailstronaut_core::{
     mailto::Mailto,
     reminders::When,
     reply::Kind,
+    store::analysis::PriorityItem,
     store::browse::{FilteredPage, Scope, SearchFilter},
     store::mailbox::{Cursor, Folder, FolderRole},
     worker::{Handle, Worker},
@@ -132,7 +133,10 @@ gpui::actions!(
         Trash,
         #[derive(Eq)]
         /// Show scheduled and overdue reminders.
-        ShowReminders
+        ShowReminders,
+        #[derive(Eq)]
+        /// Leave the current search and its filters.
+        LeaveSearch
     ]
 );
 
@@ -319,20 +323,25 @@ async fn open_shared_store(
         .cloned()
 }
 
-/// The priority group as list rows, one per conversation, soonest to expire first.
+/// Everything that needs attention, soonest to expire first, with the top of it as list rows
+/// where the priority group is shown.
 async fn priority_rows(
     store: &Handle,
     accounts: Vec<String>,
+    grouped: bool,
     show_all: bool,
 ) -> Result<Priority, mailstronaut_core::worker::Error> {
     let now = chrono::Utc::now().timestamp();
-    // One row past the limit is asked for, which is how a full group shows it has more.
-    let limit = if show_all {
-        u32::MAX
-    } else {
-        u32::try_from(MAX_PRIORITY_ROWS + 1).unwrap_or(u32::MAX)
-    };
-    let mut items = store.priority_items(accounts.clone(), now, limit).await?;
+    let all = store
+        .priority_items(accounts.clone(), now, u32::MAX)
+        .await?;
+    if !grouped {
+        return Ok(Priority {
+            items: all,
+            ..Priority::default()
+        });
+    }
+    let mut items = all.clone();
     let more = crate::mailbox::cut_group(&mut items, MAX_PRIORITY_ROWS, show_all);
     // The store reads conversations at most one page at a time, so Show all reads in pages.
     let page_rows = usize::try_from(STORE_PAGE).unwrap_or(usize::MAX);
@@ -345,13 +354,16 @@ async fn priority_rows(
         rows.extend(summaries.into_iter().map(|row| {
             let mut row = Row::from(row);
             if let Some(item) = items.iter().find(|item| item.id == row.id) {
-                row.due.clone_from(&item.due);
                 row.expires_at = Some(item.expires_at);
             }
             row
         }));
     }
-    Ok(Priority { rows, more })
+    Ok(Priority {
+        rows,
+        items: all,
+        more,
+    })
 }
 
 /// A page of conversations: through the search index when there is a query and it can
@@ -561,6 +573,9 @@ impl Workspace {
     ) -> Self {
         Theme::sync_system_appearance(Some(window), cx);
         Self::bind_keys(cx);
+        // Messages about what just happened stay clear of Compose and of the open message's
+        // own buttons, which are along the top.
+        Theme::global_mut(cx).notification.placement = Anchor::BottomCenter;
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search mail"));
@@ -857,7 +872,6 @@ impl Workspace {
             received_at: 1_700_000_000,
             seen: false,
             starred: false,
-            due: None,
             expires_at: None,
         })
         .collect();
@@ -1161,24 +1175,25 @@ impl Workspace {
     }
 
     /// Nothing else happens when a priority's time runs out, so the list must look again.
-    fn watch_priority_expiry(&mut self, group: &[Row], window: &Window, cx: &Context<Self>) {
+    fn watch_priority_expiry(
+        &mut self,
+        items: &[PriorityItem],
+        window: &Window,
+        cx: &Context<Self>,
+    ) {
         let now = chrono::Utc::now().timestamp();
-        self.priority_expiry = group
-            .iter()
-            .filter_map(|row| row.expires_at)
-            .min()
-            .map_or_else(
-                || Task::ready(()),
-                |expires_at| {
-                    let wait = u64::try_from(expires_at - now).unwrap_or_default() + 1;
-                    cx.spawn_in(window, async move |this, cx| {
-                        cx.background_executor()
-                            .timer(Duration::from_secs(wait))
-                            .await;
-                        _ = this.update_in(cx, |this, window, cx| this.refresh_rows(window, cx));
-                    })
-                },
-            );
+        self.priority_expiry = items.iter().map(|item| item.expires_at).min().map_or_else(
+            || Task::ready(()),
+            |expires_at| {
+                let wait = u64::try_from(expires_at - now).unwrap_or_default() + 1;
+                cx.spawn_in(window, async move |this, cx| {
+                    cx.background_executor()
+                        .timer(Duration::from_secs(wait))
+                        .await;
+                    _ = this.update_in(cx, |this, window, cx| this.refresh_rows(window, cx));
+                })
+            },
+        );
     }
 
     /// Asks for every conversation that needs attention, rather than the first few.
@@ -1210,9 +1225,20 @@ impl Workspace {
                 if matches!(result, Ok(Ok(()))) {
                     // Not kept for being open: it was dismissed, not just read.
                     this.list.update(cx, |list, _| {
-                        let group = &mut list.delegate_mut().priority.rows;
-                        group.retain(|row| row.id != message);
+                        for row in &mut list.delegate_mut().priority.rows {
+                            if row.id == message {
+                                row.expires_at = Some(0);
+                            }
+                        }
                     });
+                    if this
+                        .selected
+                        .as_ref()
+                        .is_some_and(|open| open.id == message)
+                    {
+                        this.opened_analysis = None;
+                        this.corrected_deadline = None;
+                    }
                     this.refresh_rows(window, cx);
                 } else {
                     this.status = "Unable to dismiss this message.".into();
@@ -1397,7 +1423,7 @@ impl Workspace {
                 .delegate()
                 .keep_open(open, &mut group, &rows);
         }
-        self.watch_priority_expiry(&group.rows, window, cx);
+        self.watch_priority_expiry(&group.items, window, cx);
         let excerpt = BodyExcerpt::for_words(&self.query);
         let workspace = cx.entity().downgrade();
         let revision = self.declaration.revision();
@@ -1445,7 +1471,7 @@ impl Workspace {
         let scope = self.scope.clone();
         let boundary = self.browse.after;
         let fuzzy = self.fuzzy.clone();
-        let show_priority = self.shows_priority();
+        let (has_priority, show_priority) = (self.priority.is_some(), self.shows_priority());
         let show_all = self.list.read(cx).delegate().show_all_priority;
         let displayed = self.list.read(cx).delegate();
         let previous = displayed
@@ -1516,8 +1542,8 @@ impl Workspace {
                 .move_warnings(accounts.clone())
                 .await
                 .map_err(|error| error.to_string())?;
-            let group = if show_priority {
-                priority_rows(&handle, accounts.clone(), show_all)
+            let group = if has_priority {
+                priority_rows(&handle, accounts.clone(), show_priority, show_all)
                     .await
                     .map_err(|error| error.to_string())?
             } else {
@@ -1979,6 +2005,35 @@ impl Workspace {
         .detach();
     }
 
+    /// What a key acts on: the highlighted row while the list has the keyboard, and the open
+    /// message otherwise.
+    fn commanded(&self, window: &Window, cx: &App) -> Option<Row> {
+        if self.view != View::Inbox {
+            return None;
+        }
+        let list = self.list.read(cx);
+        list.selected_index()
+            .filter(|_| list.focus_handle(cx).is_focused(window))
+            .and_then(|place| list.delegate().row(place))
+            .or(self.selected.as_ref())
+            .cloned()
+    }
+
+    fn toggle_commanded(&mut self, flag: FlagChange, window: &Window, cx: &Context<Self>) {
+        let Some(row) = self.commanded(window, cx) else {
+            return;
+        };
+        if self.selected.as_ref().is_some_and(|open| open.id == row.id) {
+            self.toggle_flag(flag, window, cx);
+        } else {
+            let desired = match flag {
+                FlagChange::Seen => !row.seen,
+                FlagChange::Starred => !row.starred,
+            };
+            self.apply_row_flag(row.account, row.id, flag, desired, window, cx);
+        }
+    }
+
     fn account_folders(&self, account: &str) -> impl Iterator<Item = &Folder> {
         self.folders
             .iter()
@@ -2091,8 +2146,6 @@ impl Workspace {
                 .queue_move(account, id, source, destination, context, not_before)
                 .await
         });
-        let undo = (row.account, row.id);
-        let conversation = row.conversation;
         cx.spawn_in(window, async move |this, cx| {
             let result = job.await;
             _ = this.update_in(cx, |this, window, cx| {
@@ -2102,17 +2155,8 @@ impl Workspace {
                 let current = generation == this.reading_generation;
                 match result {
                     Ok(Ok(_)) => {
-                        if current
-                            && this.selected.as_ref().is_some_and(|open| {
-                                open.account == undo.0
-                                    && (open.id == undo.1
-                                        || conversation.is_some()
-                                            && open.conversation == conversation)
-                            })
-                        {
-                            this.retire_open(window, cx);
-                        }
-                        this.after_move(undo, &label, window, cx);
+                        this.leave_moved(&row, current, window, cx);
+                        this.after_move((row.account, row.id), &label, window, cx);
                     }
                     error if current => {
                         this.reader_notice = match error {
@@ -2127,6 +2171,40 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// Go on to the next conversation when the open or highlighted one leaves the list, so
+    /// that going through mail is one key at a time.
+    fn leave_moved(
+        &mut self,
+        moved: &Row,
+        current: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let list = self.list.read(cx);
+        let rows = list.delegate();
+        let next = rows.neighbour(moved);
+        let row = next.and_then(|place| rows.row(place)).cloned();
+        let highlighted = list
+            .selected_index()
+            .and_then(|place| rows.row(place))
+            .is_some_and(|row| row.same_group(moved));
+        let open = current
+            && self
+                .selected
+                .as_ref()
+                .is_some_and(|open| open.id == moved.id || open.same_group(moved));
+        if open || highlighted {
+            self.list
+                .update(cx, |list, cx| list.set_selected_index(next, window, cx));
+        }
+        if open {
+            self.retire_open(window, cx);
+            if let Some(row) = row.filter(|_| self.view == View::Inbox) {
+                self.open(row, window, cx);
+            }
+        }
     }
 
     fn after_move(
@@ -2350,6 +2428,10 @@ impl Workspace {
             KeyBinding::new("alt-s", ToggleStar, Some("Mailstronaut")),
             KeyBinding::new("alt-e", Archive, Some("Mailstronaut")),
             KeyBinding::new("alt-d", Trash, Some("Mailstronaut")),
+            // Only where Delete cannot mean a character.
+            KeyBinding::new("delete", Trash, Some("Mailstronaut > List")),
+            KeyBinding::new("delete", Trash, Some("Mailstronaut > MailHtml")),
+            KeyBinding::new("escape", LeaveSearch, Some("Mailstronaut")),
         ]);
     }
 
@@ -2406,7 +2488,7 @@ impl Workspace {
                 }
                 match click.message {
                     Some(mail) => self.open_new_mail(&click.account, &mail, window, cx),
-                    None => self.show_inbox(window, cx),
+                    None => self.go_to(Scope::Inbox, window, cx),
                 }
             }
             PendingOpen::Reminder(record) => {
@@ -2445,7 +2527,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.navigate(Scope::Inbox, window, cx);
+        self.go_to(Scope::Inbox, window, cx);
         self.open(
             Row {
                 account: account.to_owned(),
@@ -2460,7 +2542,6 @@ impl Workspace {
                 received_at: mail.received_at,
                 seen: false,
                 starred: false,
-                due: None,
                 expires_at: None,
             },
             window,
@@ -2475,7 +2556,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.navigate(Scope::Inbox, window, cx);
+        self.go_to(Scope::Inbox, window, cx);
         self.open(
             Row {
                 account: record.account.clone(),
@@ -2490,7 +2571,6 @@ impl Workspace {
                 received_at: record.due_at,
                 seen: false,
                 starred: false,
-                due: None,
                 expires_at: None,
             },
             window,
@@ -2576,6 +2656,31 @@ impl Workspace {
 
     fn show_inbox(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.navigate(Scope::Inbox, window, cx);
+    }
+
+    /// Forget the search and its filters. The caller refreshes the list.
+    fn leave_search(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let searching = !self.search.read(cx).value().is_empty() || !self.query.is_empty();
+        if !searching && self.filter.is_empty() {
+            return false;
+        }
+        self.search_pause = Task::ready(());
+        self.search
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.filters
+            .update(cx, |filters, cx| filters.reset(window, cx));
+        if !self.filter.is_empty() {
+            self.filter = SearchFilter::default();
+            self.browse = crate::mailbox::Browse::default();
+            self.clear_page(window, cx);
+        }
+        true
+    }
+
+    /// Show a place the reader chose, which is all of it rather than an earlier search in it.
+    fn go_to(&mut self, scope: Scope, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_search(window, cx);
+        self.navigate(scope, window, cx);
     }
 
     fn navigate(&mut self, scope: Scope, window: &mut Window, cx: &mut Context<Self>) {
@@ -2873,7 +2978,9 @@ impl Workspace {
                     .icon(IconName::Inbox)
                     .active(self.view == View::Inbox && self.scope == Scope::Inbox)
                     .suffix(move |_, cx| Self::count_label(unread, cx))
-                    .on_click(cx.listener(|this, _, window, cx| this.show_inbox(window, cx))),
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.go_to(Scope::Inbox, window, cx);
+                    })),
             )
             .child(
                 SidebarMenuItem::new("Drafts & outbox")
@@ -2935,7 +3042,7 @@ impl Workspace {
                                     .click_to_open(true)
                                     .click_to_toggle(false)
                                     .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.navigate(scope.clone(), window, cx);
+                                        this.go_to(scope.clone(), window, cx);
                                     }))
                                     .children(
                                         self.folders
@@ -2964,11 +3071,7 @@ impl Workspace {
                                                     )
                                                     .on_click(cx.listener(
                                                         move |this, _, window, cx| {
-                                                            this.navigate(
-                                                                scope.clone(),
-                                                                window,
-                                                                cx,
-                                                            );
+                                                            this.go_to(scope.clone(), window, cx);
                                                             // Standard folders already sync;
                                                             // this covers any other folder.
                                                             if let Scope::Folder {
@@ -3438,24 +3541,32 @@ impl Workspace {
                 this.respond(Kind::Forward, window, cx);
             }
         }))
+        .on_action(cx.listener(|this, _: &LeaveSearch, window, cx| {
+            if this.view == View::Inbox && this.leave_search(window, cx) {
+                this.refresh(window, cx);
+                this.list.update(cx, |list, cx| list.focus(window, cx));
+            } else {
+                cx.propagate();
+            }
+        }))
         .on_action(cx.listener(|this, _: &ToggleRead, window, cx| {
             if this.view == View::Inbox {
-                this.toggle_flag(FlagChange::Seen, window, cx);
+                this.toggle_commanded(FlagChange::Seen, window, cx);
             }
         }))
         .on_action(cx.listener(|this, _: &ToggleStar, window, cx| {
             if this.view == View::Inbox {
-                this.toggle_flag(FlagChange::Starred, window, cx);
+                this.toggle_commanded(FlagChange::Starred, window, cx);
             }
         }))
         .on_action(cx.listener(|this, _: &Archive, window, cx| {
-            if this.view == View::Inbox {
-                this.move_to_role(FolderRole::Archive, window, cx);
+            if let Some(row) = this.commanded(window, cx) {
+                this.move_row_to_role(row, FolderRole::Archive, window, cx);
             }
         }))
         .on_action(cx.listener(|this, _: &Trash, window, cx| {
-            if this.view == View::Inbox {
-                this.move_to_role(FolderRole::Trash, window, cx);
+            if let Some(row) = this.commanded(window, cx) {
+                this.move_row_to_role(row, FolderRole::Trash, window, cx);
             }
         }))
         .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
@@ -3487,7 +3598,9 @@ impl Workspace {
             }
         }))
         .on_action(cx.listener(|this, _: &ShowAccounts, window, cx| this.show_accounts(window, cx)))
-        .on_action(cx.listener(|this, _: &ShowInbox, window, cx| this.show_inbox(window, cx)))
+        .on_action(cx.listener(|this, _: &ShowInbox, window, cx| {
+            this.go_to(Scope::Inbox, window, cx);
+        }))
         .on_action(cx.listener(|this, _: &ReloadConfiguration, window, cx| {
             this.load_configuration(window, cx);
         }))

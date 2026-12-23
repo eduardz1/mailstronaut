@@ -660,7 +660,7 @@ impl Preferences {
                     "Show what needs attention",
                     SettingField::switch(enabled, set_enabled),
                 )
-                .description("Unread mail that asks you for something or has a deadline comes first, until you read it or it expires.")
+                .description("Unread mail that asks you for something comes first. Mail with a deadline stays there after you read it, until the date passes, you answer or you dismiss it.")
                 .keywords(KEYWORDS)
                 .disabled(disabled),
             )

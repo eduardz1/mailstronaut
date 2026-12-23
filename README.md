@@ -78,7 +78,8 @@ the fallback. Folder changes, thread expansion and paging never mark mail Seen.
 
 The native text reader uses GPUI Kit's read-only multiline component. Use
 Ctrl+Shift+T to focus message text, Ctrl+A/C to select/copy, and the usual
-Home/End/Page keys to navigate. More → View as plain text opens it for a message. Ctrl+K focuses search; Ctrl+Shift+D toggles
+Home/End/Page keys to navigate. More → View as plain text opens it for a message. Ctrl+K focuses search and Escape leaves it. Delete or Alt+D moves a message to Trash,
+Alt+E archives it, and the next message opens. Ctrl+Shift+D toggles
 appearance. Focusing, copying and changing appearance do not open a message or
 mark additional mail Seen. Cached HTML opens in a bounded, passive Blitz viewport
 with native scrollbars, resize, HiDPI and theme handling. Drag across HTML text

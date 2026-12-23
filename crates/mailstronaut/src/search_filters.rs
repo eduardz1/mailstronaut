@@ -112,6 +112,12 @@ impl Filters {
     }
 
     fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reset(window, cx);
+        cx.emit(Event::Applied(SearchFilter::default()));
+    }
+
+    /// Empties the filters for a caller that already knows they no longer apply.
+    pub fn reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sender
             .update(cx, |state, cx| state.set_value("", window, cx));
         self.dates.update(cx, |state, cx| {
@@ -120,7 +126,6 @@ impl Filters {
         self.error = None;
         self.applied_dates = (None, None);
         self.applied_sender.clear();
-        cx.emit(Event::Applied(SearchFilter::default()));
         cx.notify();
     }
 }
