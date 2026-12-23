@@ -157,7 +157,7 @@ fn a_source_changed_after_retrieval_is_fenced_without_losing_its_cursor_rank() {
         .expect("ranked original");
     assert_eq!(before[0].latest.id, second);
     let cursor = before[0].latest.cursor();
-    // A replacement arrives between vector retrieval and canonical presentation.
+    // A replacement arrives between vector retrieval and presentation.
     let replacement = "b".repeat(64);
     store
         .connection

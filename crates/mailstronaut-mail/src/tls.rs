@@ -1,4 +1,4 @@
-//! Validated native roots and explicit additional CA files; no insecure mode.
+//! Which certificates are trusted. There is no way to skip the check.
 
 use std::{fs, io::Read as _, sync::Arc};
 
@@ -33,7 +33,7 @@ pub async fn config(files: Vec<String>) -> Result<Arc<ClientConfig>, Error> {
     .map_err(|_| Error::TrustStore)?
 }
 
-/// Shared bounded extra-CA reader; both transports retain their native-root loaders.
+/// Shared extra-CA reader; both transports retain their native-root loaders.
 pub fn additional(
     files: &[String],
 ) -> Result<Vec<rustls::pki_types::CertificateDer<'static>>, Error> {

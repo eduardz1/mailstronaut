@@ -1,4 +1,4 @@
-//! Durable history passes, with one cursor per account folder.
+//! How far back each folder has been fetched.
 //!
 //! A cursor is fenced by the UID namespace, the mailbox context and the age cap it started
 //! under. Nothing here deletes mail: a pass only decides what is downloaded.

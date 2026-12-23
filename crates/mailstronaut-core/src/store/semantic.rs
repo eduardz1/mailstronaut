@@ -1,7 +1,7 @@
-//! A separate durable embedding frontier, independent of lexical acknowledgments.
+//! The queue that keeps the index of meanings in step with cached mail.
 //!
-//! This supplies bounded readable projections and canonical revision allowlists.
-//! Inference and derived-index ownership stay outside the canonical store.
+//! This supplies readable projections and revision allowlists.
+//! Inference and derived-index ownership stay outside the store.
 
 use super::{
     Error, Store,
@@ -15,14 +15,14 @@ use std::collections::BTreeMap;
 pub const PROJECTION_REVISION: &str = "readable-subject-body-16k-v2";
 const TEXT_BYTES: usize = 16 * 1024;
 
-/// Readable content for one bounded inference job, without opening/marking it Seen.
+/// Readable content for one inference job, without opening/marking it Seen.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Source {
-    /// Exact immutable original SHA-256, combined with projection/model policy.
+    /// SHA-256 of the original.
     pub revision: String,
-    /// Bounded decoded subject.
+    /// Decoded subject.
     pub subject: String,
-    /// Bounded decoded readable body.
+    /// Decoded readable body.
     pub body: String,
     /// Some decoded subject/body was omitted by MIME or this projection's limits.
     pub truncated: bool,
@@ -30,17 +30,17 @@ pub struct Source {
 /// A source replacement, or removal from the derived index when unavailable.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Item {
-    /// Canonical original ID.
+    /// Original ID.
     pub id: i64,
     /// Absent for deleted, encrypted, headers-only or unavailable projections.
     pub source: Option<Source>,
 }
-/// Bounded work retained until the separate semantic consumer commits it.
+/// Work retained until the separate semantic consumer commits it.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Batch {
     /// Up to 32 queued changes.
     pub items: Vec<Item>,
-    /// Acknowledge these changes only after durable derived storage.
+    /// Acknowledge these changes only once their embeddings are stored.
     pub changes: Vec<i64>,
     /// All queued changes, including this batch.
     pub queued: u64,

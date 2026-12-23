@@ -1,4 +1,4 @@
-//! GPUI Kit mailbox workspace. Mail and storage remain toolkit-independent.
+//! The main window.
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -75,7 +75,7 @@ gpui::actions!(
     mailstronaut,
     [
         #[derive(Eq)]
-        /// Focus the native mailbox search field.
+        /// Focus the mailbox search field.
         FocusSearch,
         #[derive(Eq)]
         /// Refresh the local mailbox cache without changing Seen state.
@@ -84,10 +84,10 @@ gpui::actions!(
         /// Toggle the standard GPUI Kit light/dark appearance.
         ToggleAppearance,
         #[derive(Eq)]
-        /// Focus the native read-only message text without opening a message.
+        /// Focus the read-only message text without opening a message.
         FocusReader,
         #[derive(Eq)]
-        /// Focus the current message's native web-link picker.
+        /// Focus the current message's web-link picker.
         FocusLinks,
         #[derive(Eq)]
         /// Focus the message list without opening its selection.
@@ -99,10 +99,10 @@ gpui::actions!(
         /// Return to the inbox without opening any message.
         ShowInbox,
         #[derive(Eq)]
-        /// Explicitly reload the canonical native Nix source.
+        /// Explicitly reload the Nix source.
         ReloadConfiguration,
         #[derive(Eq)]
-        /// Export a validated native snapshot from Settings.
+        /// Export a validated snapshot from Settings.
         ExportConfiguration,
         #[derive(Eq)]
         /// Start a new local draft.
@@ -519,7 +519,7 @@ impl Workspace {
                     cx.notify();
                 }
             }),
-            // A focused control can leave the tree (a disabled pager button, a retired
+            // A focused control can leave the tree (a disabled pager button, a removed
             // thread list). Global bindings need the workspace back in the focus path.
             cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx)),
         ]

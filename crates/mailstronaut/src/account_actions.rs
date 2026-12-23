@@ -1,4 +1,4 @@
-//! Foreground account actions assembled from the existing encrypted/auth/mail APIs.
+//! What an account can be asked to do: sign in, fetch, send and move.
 
 mod sending;
 
@@ -40,7 +40,7 @@ const RECENT_WINDOWS: u32 = 2;
 
 /// How long one cycle spends on history. New mail is only looked for between cycles, so this
 /// is also how long an arrival can wait during a first download. The rest of the history
-/// continues in the next cycle from its durable cursor.
+/// continues in the next cycle from its cursor.
 const HISTORY_BUDGET: Duration = Duration::from_secs(15);
 
 /// A dropped connection is retried on a new connection this many times in one folder's
@@ -247,7 +247,7 @@ impl Access {
         if cancel.is_cancelled() {
             return Err(CANCELLED.into());
         }
-        // Once issued, finish the bounded encrypted write instead of aborting it.
+        // Once issued, finish the encrypted write instead of aborting it.
         opened
             .store
             .put(&key, &secret)
@@ -633,7 +633,7 @@ impl Access {
         cycle.move_failure = moves
             .failure
             .or_else(|| archive_refused.then_some(imap::Error::ArchiveUnavailable));
-        // A failed operation retires its session, and mail still has to be fetched.
+        // A failed operation drops its connection, and mail still has to be fetched.
         if moves.failure.is_some() {
             connection = Self::connect(&opened, account, cancel).await?;
         }
@@ -849,7 +849,7 @@ impl Work<'_> {
 
     /// Advance one folder's history pass until this cycle's time for it is over. A window that
     /// downloaded nothing does not end the pass: cached mail and UID gaps are normal, and
-    /// the durable cursor carries the pass into the next cycle when this one runs out.
+    /// the cursor carries the pass into the next cycle when this one runs out.
     async fn backfill_folder(
         &self,
         mut connection: imap::Connection,

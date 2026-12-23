@@ -1,4 +1,4 @@
-//! Short-lived loopback callback using Hyper's bounded HTTP/1 server.
+//! The page on this computer that the browser returns to after signing in.
 
 use core::{convert::Infallible, time::Duration};
 use std::sync::{Arc, Mutex};

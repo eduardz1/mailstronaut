@@ -1,4 +1,4 @@
-//! Seen authorization comes only from an explicit message-open action.
+//! A message is marked as read only when somebody opened it.
 
 #[derive(Default)]
 pub struct Gate {

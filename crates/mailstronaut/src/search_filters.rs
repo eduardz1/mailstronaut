@@ -1,4 +1,4 @@
-//! Standard sender input and date-range picker for local mail search.
+//! Narrows a search by sender, date or attachment.
 
 use chrono::{NaiveDate, TimeZone as _};
 use gpui::component::{

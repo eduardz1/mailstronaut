@@ -1,4 +1,4 @@
-//! Bounded foreground application of durable, idempotent UID flag intentions.
+//! Tells the server which messages were read or starred.
 
 use core::num::NonZeroU32;
 

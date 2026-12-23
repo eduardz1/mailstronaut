@@ -1,4 +1,4 @@
-//! Standard GPUI Kit list; selection never authorizes reading a message.
+//! The list of conversations. Selecting one does not mark it as read.
 
 pub mod cells;
 pub mod dates;
@@ -292,7 +292,7 @@ impl Rows {
             .find(|row| row.account == target.account && row.id == target.id)
     }
 
-    /// Append metadata without duplicating canonical conversations or ungrouped originals.
+    /// Append metadata without duplicating conversations or ungrouped originals.
     pub fn append(&mut self, rows: Vec<Row>) {
         let existing = self.items.iter().chain(&self.priority.rows);
         let mut groups = HashSet::new();
@@ -479,7 +479,7 @@ pub fn cut_group<T>(items: &mut Vec<T>, limit: usize, show_all: bool) -> bool {
     more
 }
 
-/// Keep passive selection by canonical group, without scrolling or confirming it.
+/// Keep passive selection by group, without scrolling or confirming it.
 pub fn replace(
     list: &mut ListState<Rows>,
     rows: Vec<Row>,

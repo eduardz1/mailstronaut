@@ -1,4 +1,4 @@
-//! UID-only read/star updates through the existing IMAP library.
+//! Marks messages as read or starred on the server.
 
 use core::num::NonZeroU32;
 
@@ -37,7 +37,7 @@ impl Connection {
         }
         // The library represents both absent and explicitly empty PERMANENTFLAGS
         // with an empty vector. Require positive support, rather than confirming
-        // a possible session-only change as a durable server assignment.
+        // a possible session-only change as a server assignment.
         let allowed = self
             .permanent_flags
             .is_some_and(|(seen, starred)| match flag {

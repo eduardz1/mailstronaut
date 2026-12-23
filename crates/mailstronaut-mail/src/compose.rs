@@ -1,4 +1,4 @@
-//! Local composition using lettre's address, header and MIME builders.
+//! Turns a draft into the message that is sent.
 
 use core::{error::Error as StdError, fmt};
 
@@ -31,7 +31,7 @@ pub const MAX_ATTACHMENTS: usize = 16;
 pub struct AttachmentData {
     /// Basename displayed to the recipient, never used as a storage path.
     pub name: String,
-    /// A bounded private snapshot of the selected file.
+    /// A private snapshot of the selected file.
     pub bytes: Vec<u8>,
 }
 impl fmt::Debug for AttachmentData {
@@ -154,7 +154,7 @@ impl fmt::Debug for Frozen {
 pub enum Error {
     /// Invalid/oversized header, address, identifier or body.
     Invalid,
-    /// Complete MIME exceeds the bounded original size.
+    /// The complete message is too large.
     TooLarge,
 }
 impl fmt::Display for Error {
@@ -423,7 +423,7 @@ fn recipients(value: &str) -> Result<Vec<Mailbox>, Error> {
         .map(Into::into)
         .map_err(|_| Error::Invalid)
 }
-/// Whether an ancestry token fits the bounded header policy, without angle brackets.
+/// Whether an ancestry token fits the header policy, without angle brackets.
 #[must_use]
 pub fn valid_id(id: &str) -> bool {
     !id.is_empty()

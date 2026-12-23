@@ -1,4 +1,4 @@
-//! Explicit web-link handoff, with no URL-bearing portal diagnostics or fallback.
+//! Opens a link in the browser.
 
 use std::time::Duration;
 

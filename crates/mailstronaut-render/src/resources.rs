@@ -1,4 +1,4 @@
-//! Immutable, document-local raster images. No URL is interpreted as a path.
+//! The pictures a message brings along.
 
 use std::{collections::BTreeMap, io::Cursor, sync::Arc};
 

@@ -1,4 +1,4 @@
-//! Synthetic resource probes. The syscall observer lives outside the renderer.
+//! Checks that drawing a message touches neither files nor the network.
 
 use super::*;
 

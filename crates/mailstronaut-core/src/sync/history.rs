@@ -40,7 +40,7 @@ pub struct Fence {
 /// What a folder's pass does before its next window.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Plan {
-    /// Finished recently enough that nothing under this fence needs another walk.
+    /// Finished recently enough that nothing of this folder needs another walk.
     Rest(Pass),
     /// Resume from the stored cursor.
     Continue(Pass),
@@ -84,7 +84,7 @@ pub fn plan(stored: Option<Pass>, fence: Fence, next: u32, exists: u32, now: i64
     }
 }
 
-/// Advance one folder's history pass by one window, from its durable cursor.
+/// Advance one folder's history pass by one window, from its cursor.
 ///
 /// Every window is reviewed to the bottom of the folder, and reviewing a window that
 /// downloads nothing does not end the pass: cached messages and UID gaps are normal.

@@ -1,4 +1,5 @@
-//! Single-session ownership, bounded window activation and mail links from other applications.
+//! Makes a second launch show the window of the first, and takes mail links from other
+//! applications.
 //!
 //! The store worker's existing profile lock remains the independent protection
 //! against another bus/process opening the same data. No mail is opened here.
@@ -43,7 +44,7 @@ impl Primary {
     }
 
     /// Losing the session bus retires this owner instead of leaving it invisible
-    /// to future launches. The separate store profile lock is still authoritative.
+    /// to future launches. The lock on the store still decides who may open it.
     pub fn disconnected(&self) -> impl std::future::Future<Output = ()> + 'static {
         let connection = self.connection.clone();
         async move { connection.closed().await }

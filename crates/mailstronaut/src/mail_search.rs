@@ -73,7 +73,7 @@ impl MailSearch {
         self.0.queued.borrow().unwrap_or_default()
     }
 
-    /// Changes in the durable index queue; None until the index has opened.
+    /// Changes in the index queue; None until the index has opened.
     pub fn progress(&self) -> watch::Receiver<Option<u64>> {
         self.0.queued.subscribe()
     }

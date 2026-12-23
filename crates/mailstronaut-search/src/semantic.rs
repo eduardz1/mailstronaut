@@ -1,4 +1,4 @@
-//! Existing `USearch` graph plus a private, rebuildable SQLite vector cache.
+//! Finds mail by what it is about, from the embeddings of its text.
 //!
 //! SQLite transactions persist embeddings before a caller acknowledges canonical
 //! work. The graph is an optional checksummed checkpoint: interrupted writes rebuild
@@ -55,7 +55,7 @@ const fn options() -> IndexOptions {
 
 /// One original's revisioned embedding. Bodies and queries are never stored here.
 pub struct Embedding {
-    /// Positive canonical message ID.
+    /// Positive message ID.
     pub id: i64,
     /// Hash of the exact source projection used for inference.
     pub source: String,
@@ -167,7 +167,7 @@ impl Index {
             )
             .map_err(storage)?;
         let capacity = usize::try_from(capacity).map_err(storage)?;
-        // One million bounded windows already approaches the 1 GiB graph screen.
+        // One million windows already approaches the 1 GiB graph screen.
         if capacity > 1_000_000 {
             return Err(Error::Storage);
         }
@@ -208,7 +208,7 @@ impl Index {
     }
 
     /// Persist one complete replacement, including all its windows. On any error
-    /// discard this owner and reopen; partial native mutations are never queried.
+    /// discard this owner and reopen; partial mutations are never queried.
     /// # Errors
     /// Rejects invalid vectors/revisions and reports redacted storage failures.
     pub fn put(&mut self, embedding: Embedding) -> Result<(), Error> {
@@ -274,8 +274,8 @@ impl Index {
         Ok(())
     }
 
-    /// Whether a replayed canonical change already has this exact source revision.
-    /// This permits durable queue replay without repeating expensive inference.
+    /// Whether a replayed change already has this exact source revision.
+    /// This permits queue replay without repeating expensive inference.
     /// # Errors
     /// A failed mutation requires reopening before consulting cached state.
     pub fn contains(&self, id: i64, source: &str) -> Result<bool, Error> {
@@ -295,9 +295,9 @@ impl Index {
         Ok(self.sources.contains_key(&id))
     }
 
-    /// Search allowed canonical revisions before applying the bounded message cap.
+    /// Search allowed revisions before applying the message cap.
     /// The caller materializes enabled-account/folder/date/sender restrictions from
-    /// the canonical store; a different source revision is never a match.
+    /// the store; a different source revision is never a match.
     /// # Errors
     /// Rejects invalid query vectors/limits and reports a redacted index failure.
     pub fn search(
@@ -310,7 +310,7 @@ impl Index {
     }
 
     /// Related-mail candidates above a cosine floor, not a relevance probability.
-    /// Canonical revision and scope checks still precede the bounded message cap.
+    /// Revision and scope checks still precede the message cap.
     /// # Errors
     /// Rejects invalid query vectors, limits and nonfinite/out-of-range floors.
     pub fn search_above(
@@ -353,10 +353,10 @@ impl Index {
     }
 
     /// Save an optional atomic graph checkpoint. A crash at any point leaves the
-    /// authoritative cached vectors readable; a mismatched graph is ignored.
+    /// cached vectors readable; a mismatched graph is ignored.
     /// Call at idle/checkpoint boundaries, not after every message.
     /// # Errors
-    /// Reports a redacted storage failure; never acknowledges canonical work itself.
+    /// Reports a redacted storage failure; never acknowledges work itself.
     pub fn checkpoint(&mut self) -> Result<(), Error> {
         if !self.healthy
             || u64::try_from(self.graph.serialized_length()).map_err(storage)? > MAX_GRAPH_BYTES

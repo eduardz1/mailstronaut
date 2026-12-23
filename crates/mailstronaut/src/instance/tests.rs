@@ -1,4 +1,4 @@
-//! Actual session-bus ownership/routing; run only inside the private fixture.
+//! Runs only on a private session bus.
 
 use super::*;
 

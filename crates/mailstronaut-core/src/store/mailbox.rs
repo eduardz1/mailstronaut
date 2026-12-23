@@ -1,4 +1,4 @@
-//! Account-scoped IMAP identities and paginated offline inbox snapshots.
+//! Folders and messages as the server has them.
 
 use core::num::NonZeroU32;
 
@@ -192,7 +192,7 @@ impl Summary {
     }
 }
 
-/// Stored parse metadata; originals remain the authoritative body source.
+/// What was read from a message when it was stored. Its body is read from the original.
 #[derive(Serialize, Deserialize)]
 pub(super) struct Metadata {
     pub(super) headers: Headers,
@@ -389,7 +389,7 @@ impl Store {
         Ok(())
     }
 
-    /// Cache one PEEK-fetched original, its canonical identity and server flags in
+    /// Cache one PEEK-fetched original, its identity and server flags in
     /// one transaction. Manual exact copies require both Message-ID and raw hash;
     /// Gmail label copies use the account-scoped provider ID. No cross-account
     /// deduplication or subject-based identity is permitted.
@@ -588,7 +588,7 @@ impl Store {
         rows.collect::<Result<Vec<_>, _>>().map_err(Error::from)
     }
 
-    /// Read and verify the bounded original for the selected local message.
+    /// Read and verify the original for the selected local message.
     /// No renderer, model, network request or attachment execution is involved.
     ///
     /// # Errors

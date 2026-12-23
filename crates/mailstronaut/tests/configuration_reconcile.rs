@@ -1,4 +1,4 @@
-//! Native activation/export and cooperative writer regressions, in private profiles.
+//! Activation/export and cooperative writer regressions, in private profiles.
 
 use std::{
     ffi::OsStr,

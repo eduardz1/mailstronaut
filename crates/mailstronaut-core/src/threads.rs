@@ -1,4 +1,4 @@
-//! RFC 5256/JWZ grouping through the pinned library, with explicit resource limits.
+//! Groups messages into conversations by their headers, as RFC 5256 describes.
 
 use core::{error::Error as StdError, fmt};
 use std::collections::BTreeSet;
@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 pub mod helper;
 pub mod process;
 
-/// Largest account snapshot in the initial bounded projection.
+/// Largest account snapshot that is grouped.
 pub const MAX_MESSAGES: usize = 50_000;
 /// Largest distinct message/phantom identifier set accepted by the helper.
 pub const MAX_NODES: usize = 100_000;
@@ -23,11 +23,11 @@ pub const MAX_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
 pub struct Message {
     /// Immutable local database identity, never an IMAP sequence number.
     pub id: i64,
-    /// Bounded parser-projected RFC identifier, without angle brackets.
+    /// Parser-projected RFC identifier, without angle brackets.
     pub message_id: Option<String>,
     /// Unambiguous single parent when References is absent.
     pub parent: Option<String>,
-    /// Ordered bounded RFC ancestry.
+    /// Ordered RFC ancestry.
     pub references: Vec<String>,
     /// Server receipt time in UTC seconds, used only for stable library ordering.
     pub received_at: i64,
@@ -51,14 +51,14 @@ impl fmt::Debug for Groups {
     }
 }
 
-/// Static projection failures, never containing RFC metadata.
+/// Why messages could not be grouped. Says nothing about their content.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
     /// Metadata exceeds the supported count, bytes or identifier budget.
     TooLarge,
     /// Invalid identities, malformed IPC or incomplete/duplicate group coverage.
     Invalid,
-    /// The bounded subprocess was cancelled and reaped.
+    /// The subprocess was cancelled and reaped.
     Cancelled,
     /// Process start, I/O, resource limit or exit prevented grouping.
     Unavailable,
@@ -130,7 +130,7 @@ pub fn validate(messages: &[Message]) -> Result<(), Error> {
 }
 
 impl Groups {
-    /// Verify exact coverage before any database projection can be replaced.
+    /// Verify exact coverage before the stored groups are replaced.
     ///
     /// # Errors
     /// Rejects missing, extra, duplicate or nonpositive local identities.
@@ -161,7 +161,7 @@ impl Groups {
     }
 }
 
-/// Run only inside the bounded helper or focused synthetic tests.
+/// Run only inside the helper or focused synthetic tests.
 ///
 /// # Errors
 /// Rejects invalid/oversized input or unexpected upstream output. The upstream

@@ -1,4 +1,4 @@
-//! Moving and appending whole messages through the existing IMAP library.
+//! Moves messages, and adds a copy of a sent one.
 
 use core::num::NonZeroU32;
 
@@ -12,7 +12,7 @@ impl Connection {
     /// refused, which leaves the connection usable.
     ///
     /// # Errors
-    /// Returns a redacted protocol error and retires a failed session.
+    /// Returns a redacted protocol error and drops the connection.
     pub async fn create_folder(
         &mut self,
         name: &str,
@@ -43,7 +43,7 @@ impl Connection {
     /// refused: a plain EXPUNGE would also remove other clients' deleted messages.
     ///
     /// # Errors
-    /// Returns a redacted protocol or capability error and retires a failed session.
+    /// Returns a redacted protocol or capability error and drops the connection.
     pub async fn move_message(
         &mut self,
         uid: NonZeroU32,
@@ -93,7 +93,7 @@ impl Connection {
     /// Whether the selected mailbox already holds this exact Message-ID.
     ///
     /// # Errors
-    /// Rejects an identifier that cannot be quoted safely; retires a failed session.
+    /// Rejects an identifier that cannot be quoted safely. Any other failure drops the connection.
     pub async fn has_message_id(
         &mut self,
         message_id: &str,
@@ -117,7 +117,7 @@ impl Connection {
     /// Store exactly these bytes as a read message in `mailbox`.
     ///
     /// # Errors
-    /// Returns a redacted protocol error and retires a failed session.
+    /// Returns a redacted protocol error and drops the connection.
     pub async fn append(
         &mut self,
         mailbox: &str,

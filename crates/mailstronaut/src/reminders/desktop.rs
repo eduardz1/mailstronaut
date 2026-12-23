@@ -1,4 +1,4 @@
-//! Standard portal notifications, owned and dropped exclusively on Tokio.
+//! The desktop's notifications for reminders.
 use ashpd::desktop::notification::{Button, Notification, NotificationProxy};
 use futures_util::StreamExt as _;
 use mailstronaut_core::{store::reminders::Reminder, worker};

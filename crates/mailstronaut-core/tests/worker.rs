@@ -172,7 +172,7 @@ struct GuiMessage {
 const GUI_RECEIVED_AT: i64 = 1_793_310_000;
 
 /// One long HTML original followed by 100 short ones. Each HTML original starts with a block
-/// of its own colour, so a native capture identifies exactly which original is painted.
+/// of its own colour, so a capture identifies exactly which original is painted.
 fn performance_messages() -> Vec<GuiMessage> {
     use std::fmt::Write as _;
     (0..=100_u32)

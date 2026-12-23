@@ -1,4 +1,5 @@
-//! Owned attachment snapshots. SQLite transactions coordinate blob GC and edits.
+//! Files attached to a draft. They are copied, so that later changes to the original do not
+//! matter.
 
 use core::fmt;
 
@@ -105,10 +106,10 @@ fn advance(db: &Connection, draft: &Draft) -> Result<(), Error> {
 }
 
 impl Store {
-    /// Copy bounded attachment bytes into the private profile and advance the draft.
+    /// Copy attachment bytes into the private profile and advance the draft.
     /// Saving incomplete editor text is independent; attachment insertion is atomic.
     /// # Errors
-    /// Rejects stale/closed drafts, excessive files and failed durable writes.
+    /// Rejects stale/closed drafts, excessive files and failed writes.
     pub fn add_draft_attachments(
         &mut self,
         draft: &Draft,

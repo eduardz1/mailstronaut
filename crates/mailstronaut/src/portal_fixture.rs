@@ -1,4 +1,4 @@
-//! A file chooser and notification server on a private bus, so that native acceptance can
+//! A file chooser and notification server on a private bus, so that acceptance can
 //! drive the real Save, Attach and notification paths in a headless session. It speaks the
 //! desktop portal's protocol, and is not a claim about any real portal.
 

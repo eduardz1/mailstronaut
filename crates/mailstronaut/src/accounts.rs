@@ -1,4 +1,4 @@
-//! Standard GPUI Kit account controls over immutable native configuration.
+//! The page of an account in Settings.
 
 use std::sync::Arc;
 

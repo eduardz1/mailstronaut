@@ -1,4 +1,4 @@
-//! Native deadline correction for the currently opened original.
+//! The deadline of the open message, and correcting it.
 use super::Workspace;
 use gpui::assets::IconName as AssetIcon;
 use gpui::component::{

@@ -1,4 +1,4 @@
-//! Convert native form values into the existing typed account schema.
+//! Turns what was filled in into an account.
 
 use mailstronaut_config::Account;
 use serde_json::{Value, json};

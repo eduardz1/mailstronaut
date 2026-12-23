@@ -1,4 +1,4 @@
-//! Durable archive, trash and move intentions bound to exact IMAP UID namespaces.
+//! Messages archived, deleted or moved here, until the server knows.
 
 use core::num::NonZeroU32;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -11,7 +11,7 @@ use super::{Error, Store};
 /// connection creates the folder and gives these moves its name.
 pub const NEW_ARCHIVE: &str = "";
 
-/// A claimed move. The token fences a late callback from an earlier attempt.
+/// A move on its way to the server. The token tells a late answer from an earlier attempt apart.
 #[derive(Clone, Debug)]
 pub struct MoveAttempt {
     id: String,

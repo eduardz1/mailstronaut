@@ -1,4 +1,4 @@
-//! Native account declarations; credentials remain in the existing account pages.
+//! The form that adds an account.
 
 mod model;
 

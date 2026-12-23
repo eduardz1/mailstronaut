@@ -1,4 +1,4 @@
-//! One encrypted credential owner and serialized OAuth refresh state per account/reference.
+//! Signs in to an account, and renews its tokens one request at a time.
 
 use core::{error::Error as StdError, fmt, time::Duration};
 use std::{collections::HashMap, sync::Arc, time::Instant};
@@ -24,7 +24,7 @@ pub enum Error {
     OAuth(oauth::Error),
     /// No password exists for the configured reference.
     Missing,
-    /// Invalid account/auth configuration or exhausted bounded credential slots.
+    /// Invalid account/auth configuration or exhausted credential slots.
     Configuration,
 }
 impl fmt::Display for Error {
@@ -239,7 +239,7 @@ impl Session {
     /// Persist an explicitly authorized offline grant.
     ///
     /// This operation finishes its
-    /// bounded encrypted write once a provider issued new tokens; do not cancel it
+    /// encrypted write once a provider issued new tokens; do not cancel it
     /// between rotation and persistence. No access token is written to disk.
     ///
     /// # Errors

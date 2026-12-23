@@ -1,4 +1,4 @@
-//! Cancellable and reaped parent-side lifecycle for the RFC grouping helper.
+//! Runs the child process that groups messages.
 
 use core::time::Duration;
 use std::{path::Path, process::Stdio};
@@ -14,7 +14,7 @@ use super::{Error, Groups, MAX_INPUT_BYTES, MAX_OUTPUT_BYTES, Message};
 /// Wall-time ceiling for input/output and child exit, in addition to CPU limits.
 pub const TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Project metadata in this application's bounded child, never on the SQLite/UI owner.
+/// Project metadata in this application's child, never on the SQLite/UI owner.
 ///
 /// # Errors
 /// Returns static errors; cancellation/timeout/failure kill and reap the child.

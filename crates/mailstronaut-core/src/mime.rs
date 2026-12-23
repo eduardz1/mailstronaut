@@ -1,4 +1,4 @@
-//! Bounded, untrusted MIME projections. HTML requires sanitization before rendering.
+//! What is in a message, within limits. Its HTML is not safe to show before it is sanitized.
 
 mod prose;
 
@@ -59,7 +59,7 @@ pub struct Headers {
     pub date: Option<i64>,
     /// Sender mailboxes.
     pub from: Vec<Mailbox>,
-    /// Explicit reply routing, defaulting empty for older cached projections.
+    /// Explicit reply routing, empty in messages cached before it was kept.
     #[serde(default)]
     pub reply_to: Vec<Mailbox>,
     /// Reply identifiers in order.
@@ -74,7 +74,7 @@ pub struct Headers {
     pub to: Vec<Mailbox>,
 }
 
-/// A descriptor into this projection's original raw message, never decoded attachment data.
+/// A descriptor into the raw message, without its decoded content.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Attachment {
@@ -139,7 +139,7 @@ pub struct InlineRaster {
 pub enum PreviewSource {
     /// Deterministically extracted from the original message.
     Extracted,
-    /// Reserved provenance for a future generated preview.
+    /// Reserved for a future generated preview.
     Generated {
         /// Identifier of the model used to generate the text.
         model_revision: String,
@@ -184,7 +184,7 @@ pub struct Status {
     pub parts_truncated: bool,
 }
 
-/// An owned projection of one message. Neither HTML nor attachment contents are trusted.
+/// What was read from one message. Neither HTML nor attachment contents are trusted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Projection {
@@ -215,7 +215,7 @@ impl Projection {
     /// Decode the root-message parts which the HTML body refers to, using the MIME library.
     ///
     /// This is blocking work for the message/render worker. It reparses the
-    /// bounded original with the same parser limits and checks its revision.
+    /// original with the same parser limits and checks its revision.
     /// Image formats, dimensions and decoded pixel budgets are checked by the renderer.
     ///
     /// # Errors
@@ -378,7 +378,7 @@ impl Projection {
         }
     }
 
-    /// Native text-reader content. HTML is converted to inert Unicode text by
+    /// Text-reader content. HTML is converted to inert Unicode text by
     /// the existing MIME library; no browser or remote resource is invoked.
     #[must_use]
     pub fn readable_text(&self) -> Option<std::borrow::Cow<'_, str>> {
@@ -511,7 +511,7 @@ fn inspect(part: MessagePart<'_>, status: &mut Status) {
     }
 }
 
-/// Decode one bounded text alternative.
+/// Decode one text alternative.
 fn body(part: MessagePart<'_>, status: &mut Status) -> Option<String> {
     // Limit work before decoding. Charset conversion can expand the result.
     if part.raw_body().len() > MAX_BODY_BYTES {
@@ -604,11 +604,10 @@ pub(crate) fn preview(text: &str) -> String {
     prose(&mailstronaut_mail::page::written(text), PREVIEW_BYTES)
 }
 
-/// Parse a bounded RFC 5322 message without fetching resources or executing HTML.
+/// Parse an RFC 5322 message without fetching resources or executing HTML.
 ///
 /// # Errors
 /// Returns an error if the input exceeds the hard limit or cannot be parsed.
-#[inline]
 pub fn project(raw: &[u8]) -> Result<Projection, Error> {
     if raw.len() > MAX_INPUT_BYTES {
         return Err(Error::InputTooLarge);

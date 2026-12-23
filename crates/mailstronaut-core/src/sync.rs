@@ -1,4 +1,4 @@
-//! Read-only, resumable work units. No scheduler, credential prompt or UI lives here.
+//! Fetches new mail, one step at a time. What to do and when is decided elsewhere.
 
 mod folders;
 mod history;
@@ -93,7 +93,7 @@ pub enum Error {
     Transport(imap::Error),
     /// Reading this one message failed, and with it the connection.
     Message(NonZeroU32, imap::Error),
-    /// Durable cache operation failed.
+    /// Cache operation failed.
     Storage(worker::Error),
 }
 
@@ -129,7 +129,7 @@ impl From<worker::Error> for Error {
     }
 }
 
-/// Reconcile one closed UID window and fetch bounded PEEK originals serially.
+/// Reconcile one closed UID window and fetch PEEK originals serially.
 ///
 /// No local/network transaction spans an await. A disconnected/cancelled page
 /// can be retried: cached UID bindings make repeated originals idempotent.

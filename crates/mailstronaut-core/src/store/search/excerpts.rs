@@ -1,4 +1,4 @@
-//! Bounded literal context from the same canonical originals that a search opens.
+//! The words of a message around what was searched for.
 
 use std::collections::BTreeMap;
 

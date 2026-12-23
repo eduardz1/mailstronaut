@@ -1,4 +1,4 @@
-//! Standard native snapshot dialog; exporting never writes the active source.
+//! Saves the configuration as Nix to a file of your choice.
 
 use std::{io::Write as _, sync::Arc};
 

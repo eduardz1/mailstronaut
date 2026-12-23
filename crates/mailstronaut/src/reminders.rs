@@ -1,6 +1,6 @@
 //! Remind me: scheduling, desktop delivery and the in-app list of reminders.
 //!
-//! The store owns durable state and every transition. This loop only wakes at the
+//! The store owns state and every transition. This loop only wakes at the
 //! earliest due instant. A muted or missing notification service leaves the reminder
 //! visible here, so a reminder is never silently lost to the desktop.
 
@@ -44,7 +44,7 @@ pub enum Event {
 }
 
 /// Application-owned reminder state. Unlike the picker, this entity is not tied
-/// to a native window and can retain the scheduler across view replacement.
+/// to a window and can retain the scheduler across view replacement.
 pub struct Session {
     runtime: Arc<Runtime>,
     lifetime: CancellationToken,

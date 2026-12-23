@@ -1,4 +1,4 @@
-//! Explicit age-based eviction of server-backed mail from one local account cache.
+//! Drops cached mail older than the account keeps. The server still has it.
 
 use rusqlite::{TransactionBehavior, params};
 

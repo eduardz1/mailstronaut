@@ -1,4 +1,4 @@
-//! Native composer over the durable draft and outbox store.
+//! Writing a message.
 
 mod draft;
 pub mod files;
@@ -285,7 +285,7 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Accepted operations finish recording their durable result. Only the
+        // Accepted operations finish recording their result. Only the
         // current declaration can publish it into this editor or start SMTP.
         self.declaration.cancel();
         self.declaration = self.lifetime.child_token();

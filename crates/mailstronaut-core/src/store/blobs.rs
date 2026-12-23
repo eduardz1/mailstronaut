@@ -47,7 +47,7 @@ pub(super) fn blob_start(blobs: &Path, hash: &str) -> Result<Vec<u8>, Error> {
     Ok(start)
 }
 
-/// Read and verify a bounded original.
+/// Read and verify an original.
 pub(super) fn read_blob(blobs: &Path, hash: &str) -> Result<Vec<u8>, Error> {
     let file = open_blob(blobs, hash)?;
     let mut original = Vec::new();

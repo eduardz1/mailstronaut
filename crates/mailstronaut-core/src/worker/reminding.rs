@@ -72,7 +72,7 @@ impl Handle {
             .await
     }
 
-    /// Commit a fenced due notification claim before desktop I/O.
+    /// Claim a due reminder before showing its notification.
     /// # Errors
     /// Returns request/storage failures.
     pub async fn claim_reminder(
@@ -104,7 +104,7 @@ impl Handle {
             .await
     }
 
-    /// Read bounded crash-safe withdrawal work, including cancelled records.
+    /// Read crash-safe withdrawal work, including cancelled records.
     /// # Errors
     /// Returns request/storage failures.
     pub async fn reminder_withdrawals(

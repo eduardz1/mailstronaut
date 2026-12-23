@@ -1,4 +1,4 @@
-//! Owned, bounded projections of library-parsed IMAP responses.
+//! Lists folders and fetches messages.
 
 use core::{
     num::{NonZeroU32, NonZeroU64},
@@ -34,7 +34,7 @@ pub struct Folder {
     pub attributes: Vec<String>,
 }
 
-/// Bounded server metadata, keyed exclusively by UID.
+/// Server metadata, keyed exclusively by UID.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Metadata {
     /// Nonzero UID in the selected mailbox's UIDVALIDITY namespace.
@@ -57,7 +57,7 @@ pub struct Metadata {
 pub struct MessageData {
     /// Fresh metadata from the same response as the body.
     pub metadata: Metadata,
-    /// Untrusted RFC message bytes, ready for the bounded MIME/store boundary.
+    /// Untrusted RFC message bytes, ready for the MIME/store boundary.
     pub original: Vec<u8>,
 }
 
@@ -65,7 +65,7 @@ impl Connection {
     /// List up to 4096 folders without decoding or normalizing their identities.
     ///
     /// # Errors
-    /// Returns a redacted protocol/limit error and retires a failed session.
+    /// Returns a redacted protocol/limit error and drops the connection.
     pub async fn folders(&mut self, cancel: &CancellationToken) -> Result<Vec<Folder>, Error> {
         let mut session = self.session.take().ok_or(Error::Disconnected)?;
         let folders = limited(cancel, async {
@@ -98,7 +98,7 @@ impl Connection {
     ///
     /// # Errors
     /// Invalid spans are rejected before I/O. Malformed responses, cancellation and
-    /// timeouts retire the stream; UIDs nobody asked about are ignored.
+    /// timeouts drop the connection; UIDs nobody asked about are ignored.
     pub async fn search(
         &mut self,
         first: NonZeroU32,
@@ -138,7 +138,7 @@ impl Connection {
     /// metadata is unusable is left out rather than failing its whole batch.
     ///
     /// # Errors
-    /// Rejects invalid batches or malformed responses; retires failed streams.
+    /// Rejects invalid batches or malformed responses, which also drop the connection.
     pub async fn metadata(
         &mut self,
         uids: &[NonZeroU32],
