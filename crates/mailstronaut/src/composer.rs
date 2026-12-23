@@ -1304,6 +1304,8 @@ impl Composer {
                 .label("Cc Bcc")
                 .accessibility_label("Show Cc and Bcc")
                 .tooltip("Cc/Bcc · Ctrl+Shift+B")
+                // Tab goes from one field to the next; here a space would press the button.
+                .tab_stop(false)
                 .disabled(busy)
                 .on_click(cx.listener(|this, _, window, cx| this.toggle_copies(window, cx)))
         });

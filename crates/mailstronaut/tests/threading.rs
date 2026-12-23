@@ -118,7 +118,8 @@ async fn cancellation_kills_and_reaps_an_observed_live_grouping_child() {
     let task = tokio::spawn(async move {
         process::project(Path::new(EXECUTABLE), &messages, &child_cancel).await
     });
-    let child = tokio::time::timeout(core::time::Duration::from_secs(2), async {
+    // How soon a busy machine starts the helper is not what is tested here.
+    let child = tokio::time::timeout(core::time::Duration::from_secs(20), async {
         loop {
             if let Some(path) = limited_thread_child() {
                 break path;

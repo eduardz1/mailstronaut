@@ -71,6 +71,7 @@ time from the newest on.
 | Every message had to be archived by itself | Ctrl+click, Shift+click, Shift+arrows and Ctrl+A choose several; a bar below the list archives, trashes, moves, marks or stars them, with one Undo. |
 | "Mark read" on a conversation read only its newest message | From the list it reads the whole conversation. |
 | Opening a reply and leaving it kept an empty draft | Only a draft that was written in is kept. |
+| Tab after a recipient stopped at "Cc Bcc", and a space there opened them | Tab goes to the subject. |
 
 The bar was first above the list, where it pushed the next row to choose away from the
 pointer. Moving to a folder needs messages of one account, because folders differ between
