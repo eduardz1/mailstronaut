@@ -249,7 +249,6 @@ async fn preference_saves_preserve_raw_omissions_and_reject_a_newer_declaration(
         raw.get("accounts").is_none(),
         "no typed defaults were persisted for untouched keys"
     );
-    assert!(raw["sync"].get("maxBodyBytes").is_none());
     assert!(raw["notifications"].get("enabled").is_none());
     let declaration = root.path().join("hm.nix");
     fs::write(

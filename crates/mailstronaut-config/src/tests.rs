@@ -1,3 +1,4 @@
+use super::validate::{valid_https, valid_time};
 use super::*;
 
 #[test]
@@ -141,4 +142,28 @@ fn incoming_provider_presets_preserve_explicit_institutional_endpoints() {
 fn rejects_unsupported_version_and_oversize_source() {
     assert!(evaluate_unisolated("{ schemaVersion = 2; }").is_err());
     assert!(evaluate_unisolated(&" ".repeat(MAX_SOURCE_BYTES + 1)).is_err());
+}
+
+#[test]
+fn history_is_complete_unless_an_age_limit_is_declared() {
+    assert_eq!(Sync::default().initial_days, None);
+    let absent: Sync = serde_json::from_str("{}").expect("absent limit");
+    assert_eq!(absent.initial_days, None);
+    let cleared: Sync = serde_json::from_str(r#"{"initialDays":null}"#).expect("null limit");
+    assert_eq!(cleared.initial_days, None);
+    // A configuration that declared the earlier 30-day cap keeps it exactly.
+    let explicit: Sync = serde_json::from_str(r#"{"initialDays":30}"#).expect("explicit limit");
+    assert_eq!(explicit.initial_days, Some(30));
+}
+
+#[test]
+fn only_a_declared_age_limit_is_written_out() {
+    let written = serde_json::to_value(Sync::default()).expect("serialized sync");
+    assert!(written.get("initialDays").is_none());
+    let limited = Sync {
+        initial_days: Some(7),
+        ..Sync::default()
+    };
+    let written = serde_json::to_value(limited).expect("serialized sync");
+    assert_eq!(written["initialDays"], 7);
 }

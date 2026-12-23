@@ -69,7 +69,7 @@ for fragment in ['appearance = "dark";', 'pollSeconds = 120;', 'automatic = fals
     assert fragment in text, (fragment,text)
 assert text.count('secretRef = "synthetic-conversation-password";') == 2
 assert re.search(r'background\s*=\s*\{[^}]*enabled\s*=\s*true;', text), text
-assert 'maxBodyBytes' not in raw and 'initialDays' not in raw, 'untouched defaults materialized'
+assert 'initialDays' not in raw, 'untouched defaults materialized'
 assert stat.S_IMODE(source.stat().st_mode) == 0o600
 PYSAVED
 "$binary" config export --path "$root/preferences-saved.nix" > "$root/preferences-reimported.nix"

@@ -1,10 +1,14 @@
-# Example composition, not a Mailstronaut HM module or a config-format adapter.
-# Requires the user's flake to supply inputs.mailstronaut through extraSpecialArgs.
-# The application evaluates config.nix directly with its bounded native evaluator.
-# The optional programs.mailstronaut module and mutable native settings/export are
-# described in docs/CONFIGURATION.md; this direct-file route needs no module.
-{ inputs, pkgs, ... }:
+# Installs Mailstronaut and declares its settings. Needs the flake's `inputs` in extraSpecialArgs.
+{ inputs, ... }:
 {
-  home.packages = [ inputs.mailstronaut.packages.${pkgs.stdenv.hostPlatform.system}.default ];
-  xdg.configFile."mailstronaut/config.nix".source = ./config.nix;
+  imports = [ inputs.mailstronaut.homeManagerModules.default ];
+  programs.mailstronaut = {
+    enable = true;
+    # Let Settings change what is not declared here.
+    mutableSettings = true;
+    settings = {
+      timeZone = "Europe/Paris";
+      background.enabled = true;
+    };
+  };
 }
