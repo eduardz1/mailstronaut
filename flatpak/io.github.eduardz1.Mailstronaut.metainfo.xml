@@ -3,16 +3,21 @@
   <id>io.github.eduardz1.Mailstronaut</id>
   <launchable type="desktop-id">io.github.eduardz1.Mailstronaut.desktop</launchable>
   <name>Mailstronaut</name>
-  <summary>A local-first email client</summary>
+  <summary>Email that stays on your computer</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-only</project_license>
   <developer id="io.github.eduardz1">
     <name>Mailstronaut contributors</name>
   </developer>
   <description>
-    <p>Mailstronaut reads and organizes your mail on this computer. Accounts come from a
-    native Nix configuration, passwords stay in the system keyring, and mail is cached
-    locally so it can be read while offline.</p>
+    <p>Mailstronaut keeps your mail, and everything it works out about it, on your computer.</p>
+    <ul>
+      <li>One inbox for Gmail, iCloud and any server with IMAP and SMTP, which also works offline</li>
+      <li>Mail that wants something from you comes first, with the date it is due</li>
+      <li>Search that forgives typos and finds mail by its meaning</li>
+      <li>Translation, spelling in several languages, and reminders</li>
+      <li>Nothing is loaded from the web until you ask, and mail follows the dark theme</li>
+    </ul>
   </description>
   <url type="homepage">https://github.com/eduardz1/mailstronaut</url>
   <url type="bugtracker">https://github.com/eduardz1/mailstronaut/issues</url>

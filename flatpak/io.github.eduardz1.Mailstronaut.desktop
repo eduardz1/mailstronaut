@@ -2,7 +2,7 @@
 Type=Application
 Name=Mailstronaut
 GenericName=Email Client
-Comment=A local-first email client
+Comment=Email that stays on your computer
 Exec=mailstronaut %u
 Icon=io.github.eduardz1.Mailstronaut
 Terminal=false
