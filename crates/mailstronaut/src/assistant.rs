@@ -248,7 +248,7 @@ impl Desk {
             return Err("Mailstronaut does not let assistants read mail. The user can allow it in Settings, under Assistants.".into());
         }
         let desk = Work {
-            zone: crate::mailbox::local_zone(config.time_zone.as_deref())
+            zone: crate::mailbox::dates::local_zone(config.time_zone.as_deref())
                 .parse()
                 .unwrap_or(Tz::UTC),
             config,

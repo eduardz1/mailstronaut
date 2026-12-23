@@ -1,0 +1,214 @@
+//! Sending, and what became of a message sent.
+
+use crate::account_actions::Sent;
+use gpui::{Context, SharedString, Window};
+use mailstronaut_core::{
+    store::outbox::Summary,
+    worker::{self},
+};
+use mailstronaut_mail::smtp::Outcome;
+
+use super::{Activity, Composer, Event, draft::joined};
+
+pub fn outcome_text(result: &Result<Outcome, String>) -> String {
+    match result {
+        Ok(Outcome::Accepted) => "Message accepted by the server.".into(),
+        Ok(Outcome::DeliveryUnknown) => {
+            "Delivery unknown. Check Sent before deciding whether to send again.".into()
+        }
+        Ok(Outcome::AuthenticationRequired) => {
+            "The server refused the sign-in. Update the account's credentials in Settings, then retry from the outbox.".into()
+        }
+        Ok(Outcome::TlsFailed) => {
+            "The server's certificate could not be verified, so nothing was sent.".into()
+        }
+        Ok(Outcome::CapabilityUnavailable) => {
+            "The server lacks a required security or message capability, so nothing was sent.".into()
+        }
+        Ok(Outcome::CancelledBeforeSubmission) => {
+            "Cancelled before anything was sent. The draft was restored.".into()
+        }
+        Ok(Outcome::Unreachable) => {
+            "Could not reach the mail server, so nothing was sent. Retry it from the outbox.".into()
+        }
+        Ok(Outcome::Rejected { temporary: true }) => {
+            "The server temporarily rejected this message. Retry it from the outbox.".into()
+        }
+        Ok(Outcome::Rejected { temporary: false }) => {
+            "The server rejected this message. Edit it as a new draft from the outbox.".into()
+        }
+        Err(error) => error.clone(),
+    }
+}
+
+impl Composer {
+    pub(super) fn send(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.busy() {
+            return;
+        }
+        let Some(draft) = self.draft.clone() else {
+            return;
+        };
+        if let Err(error) = draft.content.validate() {
+            self.error = Some(format!("Not sent: {error}. Check the recipients.").into());
+            cx.notify();
+            return;
+        }
+        let (Some(store), Some(account)) = (self.store.clone(), self.account(&draft.account))
+        else {
+            self.error = Some("This draft's account is not enabled.".into());
+            cx.notify();
+            return;
+        };
+        self.autosave.cancel();
+        self.activity = Activity::SendingDraft;
+        self.error = None;
+        self.status = "Sending…".into();
+        self.send_cancel = self.declaration.child_token();
+        let declaration = self.declaration.clone();
+        let (access, cancel) = (self.access.clone(), self.send_cancel.clone());
+        let job = self
+            .runtime
+            .spawn(async move { access.send_draft(&store, &account, draft, &cancel).await });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = job.await;
+            _ = this.update_in(cx, |this, window, cx| {
+                if declaration.is_cancelled() {
+                    this.refresh_lists(cx);
+                    return;
+                }
+                this.activity = Activity::Idle;
+                match result {
+                    Ok(Sent::NotQueued(error)) => {
+                        this.status = "Draft kept.".into();
+                        this.error = Some(error.into());
+                    }
+                    Ok(Sent::Queued(outcome)) => {
+                        this.saved_revision = this.draft.as_ref().map_or(0, |draft| draft.revision);
+                        this.close_editor(window, cx);
+                        this.report(&outcome, cx);
+                    }
+                    Err(_) => {
+                        this.error = Some("Sending was interrupted. Check the outbox.".into());
+                    }
+                }
+                this.refresh_lists(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn report(&mut self, outcome: &Result<Outcome, String>, cx: &mut Context<Self>) {
+        let text: SharedString = outcome_text(outcome).into();
+        self.status = "".into();
+        if matches!(outcome, Ok(Outcome::Accepted)) {
+            cx.emit(Event::Closed(text));
+        } else {
+            self.error = Some(text.clone());
+            cx.emit(Event::NotSent(text));
+        }
+    }
+
+    pub(super) fn submit(&mut self, entry: &Summary, retry: Option<bool>, cx: &mut Context<Self>) {
+        if self.busy() {
+            return;
+        }
+        let (Some(store), Some(account)) = (self.store.clone(), self.account(&entry.account))
+        else {
+            self.error = Some("This message's account is not enabled.".into());
+            cx.notify();
+            return;
+        };
+        self.activity = Activity::SubmittingQueued;
+        self.error = None;
+        self.status = "Sending…".into();
+        self.send_cancel = self.declaration.child_token();
+        let declaration = self.declaration.clone();
+        let (access, cancel, id) = (
+            self.access.clone(),
+            self.send_cancel.clone(),
+            entry.id.clone(),
+        );
+        let job = self.runtime.spawn(async move {
+            access
+                .submit_queued(&store, &account, id, retry, &cancel)
+                .await
+        });
+        cx.spawn(async move |this, cx| {
+            let result = job.await;
+            _ = this.update(cx, |this, cx| {
+                if declaration.is_cancelled() {
+                    this.refresh_lists(cx);
+                    return;
+                }
+                this.activity = Activity::Idle;
+                let outcome = result
+                    .unwrap_or_else(|_| Err("Sending was interrupted. Check the outbox.".into()));
+                this.report(&outcome, cx);
+                this.refresh_lists(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(super) fn cancel_queued(&self, entry: &Summary, cx: &Context<Self>) {
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        let (account, id) = (entry.account.clone(), entry.id.clone());
+        let job = self
+            .runtime
+            .spawn(async move { store.cancel_submission(account, id).await });
+        self.after_store_change(job, "Queued message cancelled. Its draft was restored.", cx);
+    }
+
+    pub(super) fn after_store_change(
+        &self,
+        job: tokio::task::JoinHandle<Result<(), worker::Error>>,
+        success: &'static str,
+        cx: &Context<Self>,
+    ) {
+        let declaration = self.declaration.clone();
+        cx.spawn(async move |this, cx| {
+            let result = job.await;
+            _ = this.update(cx, |this, cx| {
+                if declaration.is_cancelled() {
+                    return;
+                }
+                match joined(result, "The change was interrupted.") {
+                    Ok(()) => this.status = success.into(),
+                    Err(error) => this.error = Some(error.into()),
+                }
+                this.refresh_lists(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Outcome, outcome_text};
+
+    #[test]
+    fn only_acceptance_claims_delivery_and_unknown_never_suggests_a_blind_retry() {
+        assert!(outcome_text(&Ok(Outcome::Accepted)).contains("accepted"));
+        let unknown = outcome_text(&Ok(Outcome::DeliveryUnknown));
+        assert!(unknown.contains("Check Sent"));
+        assert!(!unknown.to_lowercase().contains("retry"));
+        for refused in [
+            Outcome::TlsFailed,
+            Outcome::CapabilityUnavailable,
+            Outcome::CancelledBeforeSubmission,
+            Outcome::Unreachable,
+        ] {
+            assert!(!outcome_text(&Ok(refused)).contains("accepted"));
+        }
+        assert_eq!(outcome_text(&Err("static".into())), "static");
+    }
+}

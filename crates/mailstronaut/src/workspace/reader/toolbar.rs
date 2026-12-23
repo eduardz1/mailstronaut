@@ -1,0 +1,289 @@
+//! What can be done with the open conversation.
+
+use crate::mailbox::Row;
+use gpui::assets::IconName as AssetIcon;
+use gpui::component::{
+    ActiveTheme as _, Disableable as _, IconName, Selectable as _, Sizable as _,
+    button::{Button, ButtonVariants as _},
+    menu::{DropdownMenu as _, PopupMenuItem},
+    toolbar::{Toolbar, ToolbarGroup},
+};
+use gpui::{
+    Context, IntoElement, ParentElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
+};
+use mailstronaut_core::{reminders::When, reply::Kind, store::mailbox::FolderRole};
+use mailstronaut_mail::imap::FlagChange;
+
+use super::super::{Panes, ReaderMode, Workspace};
+
+impl Workspace {
+    fn command(
+        &self,
+        id: &'static str,
+        icon: AssetIcon,
+        name: &'static str,
+        hint: &'static str,
+        run: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        cx: &Context<Self>,
+    ) -> Button {
+        Button::new(id)
+            .ghost()
+            .icon(icon)
+            .accessibility_label(name)
+            .tooltip(hint)
+            .disabled(self.demo)
+            .on_click(cx.listener(move |this, _, window, cx| run(this, window, cx)))
+    }
+
+    fn star_control(&self, starred: bool, cx: &Context<Self>) -> Button {
+        Button::new("toggle-star")
+            .ghost()
+            .map(|button| {
+                if starred {
+                    button.icon(
+                        gpui::component::Icon::new(IconName::StarFill)
+                            .text_color(cx.theme().warning),
+                    )
+                } else {
+                    button.icon(AssetIcon::Star)
+                }
+            })
+            .accessibility_label(if starred { "Unstar" } else { "Star" })
+            .tooltip(if starred {
+                "Unstar · Alt+S"
+            } else {
+                "Star · Alt+S"
+            })
+            .disabled(self.demo)
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.toggle_flag(FlagChange::Starred, window, cx);
+            }))
+    }
+
+    fn state_controls(&self, row: &Row, cx: &Context<Self>) -> ToolbarGroup {
+        let flag = |change: FlagChange| {
+            move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                this.toggle_flag(change, window, cx);
+            }
+        };
+        ToolbarGroup::new("message-state")
+            .label("Message state")
+            .with_size(gpui::component::Size::Medium)
+            .content(self.remind_control(row, cx))
+            .child(if row.seen {
+                self.command(
+                    "toggle-read",
+                    AssetIcon::Mail,
+                    "Mark unread",
+                    "Mark unread · Alt+U",
+                    flag(FlagChange::Seen),
+                    cx,
+                )
+            } else {
+                self.command(
+                    "toggle-read",
+                    AssetIcon::MailOpen,
+                    "Mark read",
+                    "Mark read · Alt+U",
+                    flag(FlagChange::Seen),
+                    cx,
+                )
+            })
+            .child(self.star_control(row.starred, cx))
+    }
+
+    pub(super) fn reader_toolbar(
+        &self,
+        row: &Row,
+        panes: Panes,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let unavailable = self.opened_message.is_none() || self.demo;
+        let respond = |kind: Kind| {
+            move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                this.respond(kind, window, cx);
+            }
+        };
+        let relocate = |role: FolderRole| {
+            move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                let rows = this.selected.clone().into_iter().collect();
+                this.move_to_role(rows, role, window, cx);
+            }
+        };
+        Toolbar::new("message-actions")
+            .flex_none()
+            .px_4()
+            .py_2()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .when(panes == Panes::One, |bar| {
+                bar.content(Self::back_button(cx))
+            })
+            .content(
+                ToolbarGroup::new("message-respond")
+                    .label("Respond")
+                    .with_size(gpui::component::Size::Medium)
+                    .child(
+                        self.command(
+                            "reply",
+                            AssetIcon::Reply,
+                            "Reply",
+                            "Reply · Alt+R",
+                            respond(Kind::Reply),
+                            cx,
+                        )
+                        .disabled(unavailable),
+                    )
+                    .child(
+                        self.command(
+                            "reply-all",
+                            AssetIcon::ReplyAll,
+                            "Reply all",
+                            "Reply all · Alt+A",
+                            respond(Kind::ReplyAll),
+                            cx,
+                        )
+                        .disabled(unavailable),
+                    )
+                    .child(
+                        self.command(
+                            "forward",
+                            AssetIcon::Forward,
+                            "Forward",
+                            "Forward · Alt+F",
+                            respond(Kind::Forward),
+                            cx,
+                        )
+                        .disabled(unavailable),
+                    ),
+            )
+            .content(
+                ToolbarGroup::new("message-move")
+                    .label("Move")
+                    .with_size(gpui::component::Size::Medium)
+                    .child(self.command(
+                        "archive",
+                        AssetIcon::Archive,
+                        "Archive",
+                        "Archive the conversation · Alt+E",
+                        relocate(FolderRole::Archive),
+                        cx,
+                    ))
+                    .child(self.command(
+                        "trash",
+                        AssetIcon::Trash,
+                        "Trash",
+                        "Move the conversation to Trash · Alt+D",
+                        relocate(FolderRole::Trash),
+                        cx,
+                    ))
+                    .content(self.move_picker_control()),
+            )
+            .content(self.state_controls(row, cx))
+            .content(div().flex_1())
+            .content(
+                ToolbarGroup::new("message-more")
+                    .label("More")
+                    .with_size(gpui::component::Size::Medium)
+                    .content(self.web_images_button(cx))
+                    .content(div().children(self.link_menu(cx)))
+                    .content(self.more_menu(cx)),
+            )
+    }
+
+    fn remind_control(&self, row: &Row, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let scheduled = self.reminders.read(cx).is_scheduled(&row.account, row.id);
+        let name = if scheduled {
+            "Reminder set"
+        } else {
+            "Remind me"
+        };
+        let button = Button::new("remind-me")
+            .ghost()
+            .icon(if scheduled {
+                AssetIcon::AlarmClockCheck
+            } else {
+                AssetIcon::AlarmClock
+            })
+            .selected(scheduled)
+            .accessibility_label(name)
+            .tooltip(name);
+        self.remind_menu(button, cx)
+    }
+
+    /// When to be reminded of the open message, under any button.
+    pub(in crate::workspace) fn remind_menu(
+        &self,
+        button: Button,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let workspace = cx.entity().downgrade();
+        button.disabled(self.demo).dropdown_menu(move |menu, _, _| {
+            let preset =
+                |menu: gpui::component::menu::PopupMenu, label: &'static str, when: When| {
+                    let workspace = workspace.clone();
+                    menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                        _ = workspace.update(cx, |this, cx| this.remind_open(&when, window, cx));
+                    }))
+                };
+            let menu = preset(menu, "In one hour", When::Hour);
+            let menu = preset(menu, "This evening", When::Evening);
+            let menu = preset(menu, "Tomorrow morning", When::Tomorrow);
+            let workspace = workspace.clone();
+            menu.item(
+                PopupMenuItem::new("Pick a time…").on_click(move |_, window, cx| {
+                    _ = workspace.update(cx, |this, cx| {
+                        if let Some(row) = &this.selected {
+                            let (account, id) = (row.account.clone(), row.id);
+                            this.reminders.update(cx, |reminders, cx| {
+                                reminders.ask_custom(account, id, window, cx);
+                            });
+                        }
+                    });
+                }),
+            )
+        })
+    }
+
+    /// Commands few people need often enough for a button of their own.
+    fn more_menu(&self, cx: &Context<Self>) -> impl IntoElement {
+        let workspace = cx.entity().downgrade();
+        let plain = self.reader_mode == ReaderMode::Text;
+        let formatted = self.has_page();
+        // Mail in the reader's own language has no line that offers this.
+        let languages = if self.offers_translation() {
+            Vec::new()
+        } else {
+            self.readable_in().map_or_else(Vec::new, |(_, to)| to)
+        };
+        Button::new("message-more-menu")
+            .ghost()
+            .icon(AssetIcon::Ellipsis)
+            .accessibility_label("More")
+            .tooltip("More")
+            .disabled(!formatted)
+            .dropdown_menu(move |menu, _, _| {
+                let menu = languages.iter().fold(menu, |menu, to| {
+                    let (workspace, to) = (workspace.clone(), to.clone());
+                    let label = format!("Translate to {}", crate::languages::name(&to));
+                    menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                        _ = workspace.update(cx, |this, cx| this.translate_to(&to, window, cx));
+                    }))
+                });
+                let workspace = workspace.clone();
+                menu.item(
+                    PopupMenuItem::new("View as plain text")
+                        .checked(plain)
+                        .on_click(move |_, window, cx| {
+                            _ = workspace.update(cx, |this, cx| {
+                                if plain {
+                                    this.present_html(cx);
+                                } else {
+                                    this.focus_reader(window, cx);
+                                }
+                            });
+                        }),
+                )
+            })
+    }
+}

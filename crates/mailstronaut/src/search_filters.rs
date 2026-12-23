@@ -58,7 +58,7 @@ impl Filters {
         Self {
             sender: cx.new(|cx| InputState::new(window, cx).placeholder("Sender name or address")),
             dates: cx.new(|cx| DatePickerState::range(window, cx)),
-            zone: crate::mailbox::local_zone(None),
+            zone: crate::mailbox::dates::local_zone(None),
             error: None,
             applied_dates: (None, None),
             applied_sender: String::new(),

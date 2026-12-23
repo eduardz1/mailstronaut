@@ -65,7 +65,7 @@ impl Rules {
                 .map(|account| account.id.clone())
                 .collect(),
             own,
-            zone: crate::mailbox::local_zone(config.time_zone.as_deref())
+            zone: crate::mailbox::dates::local_zone(config.time_zone.as_deref())
                 .parse()
                 .unwrap_or(chrono_tz::UTC),
             max_ttl_hours: config.priority.max_ttl_hours,
@@ -220,7 +220,7 @@ fn due_on(
     today: chrono::NaiveDate,
 ) -> String {
     let verb = if date < today { "Was due" } else { verb };
-    let day = crate::mailbox::due_day(date, today);
+    let day = crate::mailbox::dates::due_day(date, today);
     time.map_or_else(
         || format!("{verb} {day}"),
         |time| format!("{verb} {day}, {}", time.format("%H:%M")),

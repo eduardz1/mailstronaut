@@ -118,7 +118,8 @@ impl Workspace {
                                     this.scope = Scope::Inbox;
                                 }
                                 this.browse = crate::mailbox::Browse::default();
-                                let zone = crate::mailbox::local_zone(config.time_zone.as_deref());
+                                let zone =
+                                    crate::mailbox::dates::local_zone(config.time_zone.as_deref());
                                 this.filters.update(cx, |filters, cx| {
                                     filters.set_zone(zone.clone(), window, cx);
                                 });
@@ -147,7 +148,7 @@ impl Workspace {
                         } else {
                             this.refresh(window, cx);
                         }
-                        let snapshot = crate::preferences::Snapshot {
+                        let snapshot = crate::preferences::values::Snapshot {
                             path: this.config_path.clone(),
                             config: this.declaration.active().cloned(),
                             revision: this.declaration.revision(),

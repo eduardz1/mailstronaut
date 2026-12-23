@@ -125,7 +125,7 @@ impl Workspace {
                             this.opened_analysis = analysis;
                             this.corrected_deadline = corrected;
                             let text = message.readable_text().unwrap_or_default();
-                            let text = crate::mailbox::display_text(&text);
+                            let text = crate::mailbox::cells::display_text(&text);
                             this.reading = translate::Reading::of(&text);
                             this.text_reader
                                 .update(cx, |reader, cx| reader.set_value(text, window, cx));

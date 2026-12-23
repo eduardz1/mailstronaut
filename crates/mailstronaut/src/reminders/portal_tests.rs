@@ -1,11 +1,14 @@
 //! Synthetic private-bus acceptance; never contacts the user's notification server.
-use super::*;
+use super::{
+    service::{handle_action, step},
+    *,
+};
 use mailstronaut_core::{
     store::Store,
     worker::{self, Worker},
 };
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::{collections::HashMap, sync::Mutex};
+use std::{collections::HashMap, sync::Mutex, time::Duration};
 use zbus::OwnedVariant;
 
 #[derive(Default)]

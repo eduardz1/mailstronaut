@@ -1,4 +1,5 @@
-use super::{Duration, MAX_SLEEP, sleep_for};
+use super::service::{MAX_SLEEP, sleep_for};
+use std::time::Duration;
 
 #[test]
 fn the_loop_wakes_for_the_earliest_reminder_and_never_sleeps_unbounded() {
@@ -68,7 +69,7 @@ async fn reminder_engine_stops_when_its_update_consumer_stalls() {
         .await
         .expect("fill channel");
     let cancel = CancellationToken::new();
-    let task = tokio::spawn(super::engine(
+    let task = tokio::spawn(super::service::engine(
         owner.handle(),
         Arc::new(config),
         Arc::new(Notify::new()),
@@ -92,7 +93,10 @@ async fn reminder_engine_stops_when_its_update_consumer_stalls() {
 
 #[tokio::test]
 async fn notification_actions_are_fenced_and_do_not_need_a_window() {
-    use super::{Schedule, State, desktop, handle_action, now};
+    use super::{
+        Schedule, State, desktop,
+        service::{handle_action, now},
+    };
     use mailstronaut_core::{store::Store, worker::Worker};
     let root = tempfile::tempdir().expect("private profile");
     let mut store = Store::open(root.path()).expect("store");
