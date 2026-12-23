@@ -7,7 +7,7 @@ use gpui::component::{
     notification::{Notification, NotificationDelivery},
 };
 use gpui::{Context, Window};
-use mailstronaut_core::store::{self, browse::Scope, mailbox::FolderRole, moves::Source};
+use mailstronaut_core::store::{self, browse::Scope, folders::FolderRole, moves::Source};
 
 use super::super::{UNDO_GRACE, View, Workspace, say};
 use super::conversations;

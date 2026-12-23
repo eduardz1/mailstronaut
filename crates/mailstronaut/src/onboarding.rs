@@ -1,5 +1,6 @@
 //! The form that adds an account.
 
+mod inputs;
 mod model;
 
 use gpui::component::{
@@ -10,99 +11,19 @@ use gpui::component::{
     form::{Field, Form},
     input::{
         Input, InputGroup, InputGroupAddon, InputGroupAddonAlignment, InputGroupButton, InputState,
-        NumberInput, Textarea, TextareaState,
+        NumberInput, Textarea,
     },
-    searchable_list::SearchableListItem,
     select::{Select, SelectEvent, SelectState},
     setting::{SettingGroup, SettingItem, SettingPage},
     switch::Switch,
 };
 use gpui::{
     App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, PathPromptOptions,
-    Render, SharedString, Styled as _, Subscription, Window, div, prelude::FluentBuilder as _,
+    Render, Styled as _, Subscription, Window, div, prelude::FluentBuilder as _,
 };
 
 use crate::preferences::{Event, Preferences};
-
-#[derive(Clone)]
-struct Choice {
-    id: &'static str,
-    label: &'static str,
-}
-impl SearchableListItem for Choice {
-    type Value = &'static str;
-    fn title(&self) -> SharedString {
-        self.label.into()
-    }
-    fn value(&self) -> &Self::Value {
-        &self.id
-    }
-}
-type Menu = Entity<SelectState<Vec<Choice>>>;
-
-struct Inputs {
-    id: Entity<InputState>,
-    name: Entity<InputState>,
-    address: Entity<InputState>,
-    login: Entity<InputState>,
-    smtp_login: Entity<InputState>,
-    imap_host: Entity<InputState>,
-    imap_port: Entity<InputState>,
-    smtp_host: Entity<InputState>,
-    smtp_port: Entity<InputState>,
-    client: Entity<InputState>,
-    client_secret: Entity<InputState>,
-    authorization: Entity<InputState>,
-    token: Entity<InputState>,
-    scopes: Entity<InputState>,
-    aliases: Entity<TextareaState>,
-    ca: Entity<InputState>,
-    sent: Entity<InputState>,
-    archive: Entity<InputState>,
-    trash: Entity<InputState>,
-}
-impl Inputs {
-    fn new(window: &mut Window, cx: &mut Context<Onboarding>) -> Self {
-        let line =
-            |placeholder: &'static str, window: &mut Window, cx: &mut Context<Onboarding>| {
-                cx.new(|cx| InputState::new(window, cx).placeholder(placeholder))
-            };
-        let port = |default: &'static str, window: &mut Window, cx: &mut Context<Onboarding>| {
-            cx.new(|cx| {
-                InputState::new(window, cx)
-                    .default_value(default)
-                    .step(1.)
-                    .min(1.)
-                    .max(65535.)
-            })
-        };
-        Self {
-            id: line("personal, work, university…", window, cx),
-            name: line("Your name", window, cx),
-            address: line("you@example.org", window, cx),
-            login: line("Defaults to your email address", window, cx),
-            smtp_login: line("Uses the provider default", window, cx),
-            imap_host: line("imap.example.org", window, cx),
-            imap_port: port("993", window, cx),
-            smtp_host: line("smtp.example.org", window, cx),
-            smtp_port: port("587", window, cx),
-            client: line("Registered public desktop client ID", window, cx),
-            client_secret: cx.new(|cx| {
-                InputState::new(window, cx)
-                    .masked(true)
-                    .placeholder("Only if the provider issued one")
-            }),
-            authorization: line("https://identity.example.org/authorize", window, cx),
-            token: line("https://identity.example.org/token", window, cx),
-            scopes: line("Space-separated mail scopes", window, cx),
-            aliases: cx.new(|cx| TextareaState::new(window, cx)),
-            ca: line("System trust store", window, cx),
-            sent: line("Discovered from the server", window, cx),
-            archive: line("Discovered from the server", window, cx),
-            trash: line("Discovered from the server", window, cx),
-        }
-    }
-}
+use inputs::{Choice, Inputs, Menu};
 
 pub struct Onboarding {
     editor: Entity<Preferences>,

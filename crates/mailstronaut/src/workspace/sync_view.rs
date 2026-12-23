@@ -275,7 +275,7 @@ impl Workspace {
 }
 
 fn history_label(account: &str, fetch: &Fetch) -> (String, f32) {
-    let folder = mailstronaut_core::store::mailbox::folder_title(&fetch.folder);
+    let folder = mailstronaut_core::store::folders::folder_title(&fetch.folder);
     let Some(total) = fetch.total.filter(|total| *total > 0) else {
         return (format!("Downloading older mail · {account} · {folder}"), 0.);
     };

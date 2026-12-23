@@ -162,7 +162,7 @@ fn list_dates_say_only_what_tells_them_apart() {
     ] {
         let timestamp = chrono::DateTime::parse_from_rfc3339(date).expect("time");
         assert_eq!(
-            super::short_date(timestamp.timestamp(), "Europe/Paris", today),
+            super::dates::short_date(timestamp.timestamp(), "Europe/Paris", today),
             expected
         );
     }

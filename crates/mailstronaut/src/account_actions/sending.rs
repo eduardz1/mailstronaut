@@ -1,7 +1,7 @@
 //! Handing messages to the submission server.
 
 use mailstronaut_config::{Account, Provider};
-use mailstronaut_core::{actions, store::outbox::Draft, worker::Handle};
+use mailstronaut_core::{actions, store::drafts::Draft, worker::Handle};
 use mailstronaut_mail::{
     auth, imap,
     smtp::{Outcome, Transport},

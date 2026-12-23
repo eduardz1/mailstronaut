@@ -9,7 +9,7 @@ use std::{
 use mailstronaut_config::{Account, Config};
 use mailstronaut_core::{
     actions,
-    store::{flags, mailbox::FolderRole},
+    store::{flags, folders::FolderRole},
     sync,
     worker::Handle,
 };

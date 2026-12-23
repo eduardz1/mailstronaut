@@ -12,7 +12,7 @@ use gpui::{
     App, HighlightStyle, IntoElement, ParentElement as _, Styled as _, StyledText, div,
     prelude::FluentBuilder as _,
 };
-use mailstronaut_core::store::mailbox::FolderRole;
+use mailstronaut_core::store::folders::FolderRole;
 use mailstronaut_mail::imap::FlagChange;
 use mailstronaut_search::excerpt::BodyExcerpt;
 

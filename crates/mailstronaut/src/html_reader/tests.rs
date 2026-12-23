@@ -1,3 +1,5 @@
+use gpui::Bounds;
+
 use super::*;
 
 fn visible(width: f32, height: f32, scale: f32, x: f32, y: f32) -> Visible {

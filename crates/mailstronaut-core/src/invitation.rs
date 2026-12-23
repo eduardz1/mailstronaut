@@ -20,7 +20,7 @@ use mailstronaut_mail::compose::{self, Answer, Choice, Content};
 use crate::{
     mime::Projection,
     reply::{self, Kind},
-    store::outbox::Draft,
+    store::drafts::Draft,
 };
 
 /// More than any invitation needs, and little enough to read while a message opens.

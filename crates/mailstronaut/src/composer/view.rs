@@ -14,7 +14,7 @@ use gpui::{
     Context, Focusable as _, IntoElement, ParentElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use mailstronaut_core::store::outbox::Draft;
+use mailstronaut_core::store::drafts::Draft;
 
 use super::{Activity, Composer, Event, recipients};
 

@@ -1,10 +1,7 @@
 //! Synthetic submission states. No SMTP server or user mail is contacted.
 
 use mailstronaut_core::{
-    store::{
-        Error, Store,
-        outbox::{Draft, Phase},
-    },
+    store::{Error, Store, drafts::Draft, outbox::Phase},
     worker::Worker,
 };
 use mailstronaut_mail::{compose::Content, smtp::Outcome};

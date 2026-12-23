@@ -1,11 +1,9 @@
 //! Messages archived, deleted or moved here, until the server knows.
 
 use core::num::NonZeroU32;
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use rusqlite::{OptionalExtension as _, Row, TransactionBehavior, params};
 
-use super::{Error, Store};
+use super::{Error, Store, now};
 
 /// Destination of a message archived in an account without an Archive folder. The next
 /// connection creates the folder and gives these moves its name.
@@ -24,14 +22,6 @@ pub struct MoveAttempt {
     pub uid: NonZeroU32,
     /// Destination folder wire name.
     pub destination: String,
-}
-
-fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| {
-            i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX)
-        })
 }
 
 fn read_attempt(row: &Row<'_>) -> rusqlite::Result<MoveAttempt> {

@@ -6,7 +6,8 @@ use mailstronaut_core::{
     store::{
         browse::{PAGE, PageRequest},
         conversations::Summary,
-        mailbox::{Cursor, Folder},
+        folders::Folder,
+        mailbox::Cursor,
     },
     worker::Handle,
 };

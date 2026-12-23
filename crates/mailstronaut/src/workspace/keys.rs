@@ -1,7 +1,7 @@
 //! Keyboard shortcuts, and what each of them does.
 
 use gpui::{Context, InteractiveElement as _, KeyBinding};
-use mailstronaut_core::{reply::Kind, store::browse::Scope, store::mailbox::FolderRole};
+use mailstronaut_core::{reply::Kind, store::browse::Scope, store::folders::FolderRole};
 use mailstronaut_mail::imap::FlagChange;
 
 use super::{

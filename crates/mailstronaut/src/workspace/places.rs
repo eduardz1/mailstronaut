@@ -9,7 +9,7 @@ use gpui::component::{
 use gpui::{App, Context, IntoElement, ParentElement as _, Styled as _, Window, div};
 use mailstronaut_core::{
     store::browse::Scope,
-    store::mailbox::{Folder, FolderRole},
+    store::folders::{Folder, FolderRole},
 };
 use std::collections::HashSet;
 

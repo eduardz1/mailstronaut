@@ -1,9 +1,6 @@
 //! Pages of conversations in an inbox, account or folder, and those that match a search.
 
-use super::{
-    Error, Store,
-    mailbox::{Cursor, Folder},
-};
+use super::{Error, Store, folders::Folder, mailbox::Cursor};
 use rusqlite::params;
 use std::collections::BTreeMap;
 
@@ -348,7 +345,7 @@ impl Store {
         let rows = query
             .query_map(
                 [serde_json::to_string(accounts)?],
-                super::mailbox::read_folder,
+                super::folders::read_folder,
             )?
             .collect::<Result<Vec<_>, _>>()?;
         if rows.len() > 4096 {

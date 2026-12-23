@@ -7,7 +7,7 @@
 use mailstronaut_config::Account;
 use mailstronaut_mail::compose::{self, Content};
 
-use crate::{reply::with_signature, store::outbox::Draft};
+use crate::{reply::with_signature, store::drafts::Draft};
 
 /// Longest link accepted from another application.
 pub const MAX_BYTES: usize = 64 * 1024;

@@ -13,7 +13,8 @@ use sha2::{Digest as _, Sha256};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    store::mailbox::{Flags, Folder, GmailId, Membership, UidSnapshot},
+    store::folders::Folder,
+    store::mailbox::{Flags, GmailId, Membership, UidSnapshot},
     worker,
 };
 

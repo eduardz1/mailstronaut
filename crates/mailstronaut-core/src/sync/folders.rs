@@ -1,6 +1,6 @@
 //! Finding the folders of an account, and what each is for.
 
-use crate::{store::mailbox::FolderRole, worker};
+use crate::{store::folders::FolderRole, worker};
 use mailstronaut_mail::imap::{self, Connection};
 use tokio_util::sync::CancellationToken;
 

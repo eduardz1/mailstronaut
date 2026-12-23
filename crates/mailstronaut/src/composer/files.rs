@@ -12,7 +12,7 @@ use gpui::{
     Context, IntoElement, ParentElement as _, PathPromptOptions, SharedString, Window,
     prelude::FluentBuilder as _,
 };
-use mailstronaut_core::{attachments::read_files, store::outbox::Draft};
+use mailstronaut_core::{attachments::read_files, store::drafts::Draft};
 use mailstronaut_mail::compose;
 
 use super::{Activity, Composer, draft::save_snapshot};
