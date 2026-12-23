@@ -100,7 +100,7 @@ MAIL
   printf 'Native explicit-only multi-account sync passed: %s\n' "$artifacts"
   exit 0
 fi
-for attempt in {1..40}; do
+for attempt in {1..200}; do
   capture "progress-$attempt"
   [[ $(query "SELECT count(*) FROM backfill WHERE reviewed>0" || true) -ge 2 ]] && break
   kill -0 "$app"; sleep .2

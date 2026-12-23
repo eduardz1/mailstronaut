@@ -89,6 +89,15 @@ type_query() {
   wtype -M ctrl k -m ctrl -M ctrl a -m ctrl -k BackSpace -s 150
   wtype "$1" -s "${2:-2000}"
 }
+# Exactly one result: the avatar of a first row and none below it.
+shown() {
+  for _ in {1..75}; do
+    capture waiting
+    [[ $(magick "$artifacts/waiting.png" -format '%[fx:(p{250,95}.b<0.995||p{250,95}.r<0.98)&&p{250,185}.r>0.995&&p{250,185}.b>0.995]' info:) == 1 ]] && return 0
+    sleep .2
+  done
+  printf '%s\n' 'No result was shown' >&2; return 1
+}
 seen() { query 'SELECT count(*) FROM memberships WHERE seen=1'; }
 export MAILSTRONAUT_MODEL_DIR=$model CANDLE_NUM_THREADS=1
 start initial
@@ -103,24 +112,26 @@ capture attention
 # None of these words is in the French notice. Retired queries must leave nothing behind.
 type_query 'conference trip' 400
 type_query 'grocery delivery' 400
-type_query 'reminder about doctoral school re-enrollment' 3000
+type_query 'reminder about doctoral school re-enrollment' 300
+capture looking
+shown
 capture related
 # Passive keyboard selection and model work never mark mail as read.
 wtype -k Down -k Up -s 500
 [[ $(seen) == 0 ]]
-click 350 150
+click 350 110
 await 'an English query opens the French notice first' 1 "SELECT count(*) FROM memberships s JOIN messages m ON m.id=s.message_id WHERE s.seen=1 AND m.subject='Réinscription en école doctorale'"
 [[ $(seen) == 1 ]]
 capture related-opened
 # Quotes ask for exactly these words, and get nothing else.
 type_query '"reminder about doctoral school re-enrollment"' 3000
-click 350 150
+click 350 110
 [[ $(seen) == 1 ]]
 capture exact-words-only
 # Mail with the words comes before mail that is only about them, misspelt or not.
 type_query 'budegt' 3000
 capture words-first
-click 350 120
+click 350 110
 await 'word search still finds budget' 1 "SELECT count(*) FROM memberships s JOIN messages m ON m.id=s.message_id WHERE s.seen=1 AND m.subject='Quarterly budget review'"
 [[ $(seen) == 2 ]]
 wtype -M ctrl , -m ctrl -s 500
@@ -132,7 +143,7 @@ close_window
 unset MAILSTRONAUT_MODEL_DIR
 start without-model
 type_query 'budegt' 2000
-click 350 120
+click 350 110
 capture words-without-model
 wtype -M ctrl , -m ctrl -s 500
 click 310 126

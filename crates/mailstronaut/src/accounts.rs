@@ -98,9 +98,9 @@ impl AccountPane {
                 .placeholder("Use provider default")
         });
         let status = if config.sync.automatic {
-            "Ready · automatic synchronization is enabled."
+            "Mail is checked automatically."
         } else {
-            "Ready · sync starts only when requested."
+            "Mail is checked only when you ask."
         }
         .into();
         Self {

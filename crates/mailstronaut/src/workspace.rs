@@ -228,7 +228,8 @@ pub struct Workspace {
     /// Why the opened message was or was not flagged, if it has been analyzed.
     opened_analysis: Option<mailstronaut_priority::Analysis>,
     corrected_deadline: Option<mailstronaut_core::store::analysis::DeadlineCorrection>,
-    reader_notice: String,
+    /// The opening whose message could not be formatted, and is plain text instead.
+    unformatted: Option<u64>,
     headers_open: bool,
     link_cancel: Option<CancellationToken>,
     preview_cancel: Option<CancellationToken>,
@@ -306,6 +307,21 @@ enum WebImages {
 
 /// Identifies the progress notification, so that the result replaces it.
 struct AttachmentDownload;
+
+/// A passing message about what the reader did, one at a time.
+struct ReaderNotice;
+
+/// Say something that passes in the corner. On the page it would push the message away from
+/// the pointer.
+fn say(notice: impl Into<gpui::SharedString>, window: &mut Window, cx: &mut App) {
+    window.push_notification(
+        Notification::new()
+            .id::<ReaderNotice>()
+            .message(notice)
+            .delivery(NotificationDelivery::InApp),
+        cx,
+    );
+}
 /// Folders, unread counts, a new page, priority rows and aliases for retired row identities.
 type ListPage = (
     Vec<Folder>,
@@ -835,7 +851,7 @@ impl Workspace {
             opened_omitted: None,
             opened_analysis: None,
             corrected_deadline: None,
-            reader_notice: String::new(),
+            unformatted: None,
             headers_open: false,
             link_cancel: None,
             preview_cancel: None,
@@ -1196,7 +1212,6 @@ impl Workspace {
         self.opened_analysis = None;
         self.corrected_deadline = None;
         self.headers_open = false;
-        self.reader_notice.clear();
         self.read_gate
             .suppress(self.declaration.revision(), self.reading_generation);
         self.selected = None;
@@ -1414,11 +1429,14 @@ impl Workspace {
 
     fn page_status(&self, count: usize, cx: &App) -> String {
         let more = if self.browse.more { "+" } else { "" };
-        let related = self.list.read(cx).delegate().related.len();
+        let rows = self.list.read(cx).delegate();
+        let related = rows.related.len();
         if self.query.trim().is_empty() && self.filter.is_empty() {
             String::new()
         } else if count == 0 && related > 0 {
             format!("No mail with these words, {related} related")
+        } else if count == 0 && rows.relating {
+            "Searching…".into()
         } else {
             let matches = if count == 1 { "match" } else { "matches" };
             format!("{count}{more} {matches}")
@@ -1614,12 +1632,14 @@ impl Workspace {
                 }
                 this.list.update(cx, |list, cx| {
                     list.delegate_mut().loading = false;
+                    list.delegate_mut().relating &= matches!(result, Ok(Ok(_)));
                     cx.notify();
                 });
                 match result {
                     Ok(Ok(page)) => {
-                        this.show_page(page, window, cx);
+                        // This decides whether anything is left to look up, so it goes first.
                         this.find_related(window, cx);
+                        this.show_page(page, window, cx);
                     }
                     Ok(Err(error)) => this.status = error,
                     Err(_) => this.status = "Local query interrupted.".into(),
@@ -1637,8 +1657,10 @@ impl Workspace {
             self.handle(),
             self.meaning.clone().filter(|_| related_intent(&self.query)),
         ) else {
-            self.list
-                .update(cx, |list, _| list.delegate_mut().related.clear());
+            self.list.update(cx, |list, _| {
+                list.delegate_mut().related.clear();
+                list.delegate_mut().relating = false;
+            });
             return;
         };
         let generation = self.query_generation;
@@ -1659,6 +1681,7 @@ impl Workspace {
             _ = this.update(cx, |this, cx| {
                 if generation == this.query_generation {
                     this.list.update(cx, |list, cx| {
+                        list.delegate_mut().relating = false;
                         list.delegate_mut().relate(rows);
                         cx.notify();
                     });
@@ -1691,7 +1714,6 @@ impl Workspace {
         self.selected = Some(row.clone());
         self.reset_move_picker(window, cx);
         self.opened_message = None;
-        self.reader_notice.clear();
         self.html_reader
             .update(cx, crate::html_reader::HtmlReader::leave);
         self.body.clear();
@@ -1802,7 +1824,7 @@ impl Workspace {
     fn html_event(
         &mut self,
         event: &crate::html_reader::Event,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let crate::html_reader::Event::Link(epoch, link) = event {
@@ -1822,8 +1844,7 @@ impl Workspace {
         }
         if matches!(event, crate::html_reader::Event::Failed(_)) {
             self.reader_mode = ReaderMode::Text;
-            self.reader_notice =
-                "This message could not be formatted, so this is its plain text.".into();
+            self.unformatted = Some(self.reading_generation);
             self.html_reader
                 .update(cx, crate::html_reader::HtmlReader::hide);
         }
@@ -1834,11 +1855,9 @@ impl Workspace {
     fn cancel_reader_requests(&mut self) {
         if let Some(cancel) = self.preview_cancel.take() {
             cancel.cancel();
-            self.reader_notice.clear();
         }
         if let Some(cancel) = self.link_cancel.take() {
             cancel.cancel();
-            self.reader_notice.clear();
         }
         if let WebImages::Loading(cancel) = &self.web_images {
             cancel.cancel();
@@ -1865,13 +1884,13 @@ impl Workspace {
             }));
         cx.spawn_in(window, async move |this, cx| {
             let images = job.await.ok().flatten().unwrap_or_default();
-            _ = this.update(cx, |this, cx| {
+            _ = this.update_in(cx, |this, window, cx| {
                 if epoch != this.reading_generation {
                     return;
                 }
                 if images.is_empty() {
                     this.web_images = WebImages::Left;
-                    this.reader_notice = "The images could not be loaded.".into();
+                    say("The images could not be loaded.", window, cx);
                 } else {
                     let content =
                         Arc::new(crate::html_worker::Content::WithWebImages(message, images));
@@ -1892,7 +1911,7 @@ impl Workspace {
         &mut self,
         epoch: u64,
         link: mailstronaut_render::Link,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if epoch != self.reading_generation
@@ -1908,22 +1927,20 @@ impl Workspace {
             if let Some(link) = Mailto::parse(link.as_str()) {
                 self.compose_link(link, account.as_deref(), window, cx);
             } else {
-                self.reader_notice = "This address cannot be used for a message.".into();
-                cx.notify();
+                say("This address cannot be used for a message.", window, cx);
             }
             return;
         }
         let revision = self.declaration.revision();
         let cancel = self.lifetime.child_token();
         self.link_cancel = Some(cancel.clone());
-        self.reader_notice = "Opening link in your browser…".into();
         let work_cancel = cancel.clone();
         let job = self
             .runtime
             .spawn(async move { crate::link_portal::open(link, &work_cancel).await });
         cx.spawn_in(window, async move |this, cx| {
             let result = job.await;
-            _ = this.update_in(cx, |this, _, cx| {
+            _ = this.update_in(cx, |this, window, cx| {
                 if cancel.is_cancelled()
                     || epoch != this.reading_generation
                     || revision != this.declaration.revision()
@@ -1931,13 +1948,12 @@ impl Workspace {
                     return;
                 }
                 this.link_cancel = None;
-                this.reader_notice = match result {
-                    Ok(Ok(())) => "Link sent to your browser.",
-                    Ok(Err(error)) => error,
-                    Err(_) => "Browser request was interrupted.",
+                // A link that opens speaks for itself.
+                match result {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => say(error, window, cx),
+                    Err(_) => say("Browser request was interrupted.", window, cx),
                 }
-                .into();
-                cx.notify();
             });
         })
         .detach();
@@ -2386,10 +2402,13 @@ impl Workspace {
         cx.notify();
     }
 
-    fn respond(&mut self, kind: Kind, window: &Window, cx: &mut Context<Self>) {
+    fn respond(&mut self, kind: Kind, window: &mut Window, cx: &mut Context<Self>) {
         if self.composer.read(cx).busy() {
-            self.reader_notice = "Another message is still being sent. Answer after that.".into();
-            cx.notify();
+            say(
+                "Another message is still being sent. Answer after that.",
+                window,
+                cx,
+            );
             return;
         }
         let (Some(row), Some(message), Some(config)) = (
@@ -2425,8 +2444,7 @@ impl Workspace {
                 cx.notify();
             }
             Err(error) => {
-                self.reader_notice = error.to_string();
-                cx.notify();
+                say(error.to_string(), window, cx);
             }
         }
     }
@@ -2482,6 +2500,7 @@ impl Workspace {
         self.retire_open(window, cx);
         self.list.update(cx, |list, cx| {
             list.delegate_mut().related.clear();
+            list.delegate_mut().relating = true;
             crate::mailbox::replace(list, Vec::new(), window, cx);
             list.scroll_to_item(IndexPath::new(0), gpui::ScrollStrategy::Top, window, cx);
         });
@@ -3323,10 +3342,7 @@ impl Workspace {
                 _ => Some("The file chooser is unavailable. Nothing was saved.".to_owned()),
             };
             if let Some(notice) = notice {
-                _ = this.update(cx, |this, cx| {
-                    this.reader_notice = notice;
-                    cx.notify();
-                });
+                _ = this.update_in(cx, |_, window, cx| say(notice, window, cx));
             }
         })
         .detach();

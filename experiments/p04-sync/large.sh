@@ -150,7 +150,7 @@ await_file() {
 }
 
 # The oldest row is the large one. Opening it shows its text and its attachment.
-click 350 380
+click 350 280
 sleep 1.5
 capture large-opened
 [[ ! -e $artifacts/opened-bytes ]]
@@ -161,15 +161,15 @@ await 'opening it marked it read' 1 "SELECT count(*) FROM effective_memberships 
 # legitimately sign in while the application chooser is open.
 large_transfers() { grep -Ec 'body_bytes=[1-9][0-9]{7,}' "$dovecot_root/dovecot.log" || true; }
 [[ $(large_transfers) == 0 ]]
-choose cancel 708 412
+choose cancel 828 285
 sleep 2
 [[ $(large_transfers) == 0 ]]
 printf '%s\n' 'OK: a cancelled save asked the server for nothing'
-choose deny 708 412
+choose deny 828 285
 sleep 2
 capture save-denied
 saved="$artifacts/saved-huge.pdf"
-choose "file://$saved" 708 412
+choose "file://$saved" 828 285
 sleep 1
 capture downloading
 await_file 'saving downloaded the 30 MiB attachment byte for byte' "$saved" "$large_digest"
@@ -187,7 +187,7 @@ capture saved
 # hand off the sender's path or implicitly open a file when it is merely listed.
 preview_count() { find "$XDG_RUNTIME_DIR" -maxdepth 1 -type f -name 'mailstronaut-attachment-*' | wc -l; }
 [[ $(preview_count) == 0 ]]
-choose "file://$saved" 1200 412
+choose "file://$saved" 864 285
 await_file 'Open handed the exact on-demand part to the application chooser' "$artifacts/opened-bytes" "$large_digest"
 [[ $(preview_count) == 1 ]]
 swaymsg seat seat0 cursor set 562 650 > /dev/null
@@ -195,34 +195,38 @@ sleep 1
 capture opened-remote-attachment
 
 # The middle row keeps its attachment on this device, listed the ordinary way.
-click 350 260
+click 350 200
 sleep 1.5
 capture medium-opened
+sleep 3
+capture medium-later
 kept="$artifacts/saved-medium.pdf"
-choose "file://$kept" 708 365
+choose "file://$kept" 828 258
 await_file 'saving the kept attachment wrote it byte for byte' "$kept" "$medium_digest"
-choose deny 1200 365
+sleep 1
+capture medium-saved
+choose deny 864 258
 await_file 'the refused chooser received only the selected local content' "$artifacts/opened-bytes" "$medium_digest"
 for _ in {1..50}; do [[ $(preview_count) == 1 ]] && break; sleep .1; done
 [[ $(preview_count) == 1 ]]
-choose "file://$kept" 1200 365
+choose "file://$kept" 864 258
 sleep .4
 [[ $(preview_count) == 2 ]]
-choose "file://$kept" 1200 365
+choose "file://$kept" 864 258
 sleep .4
 [[ $(preview_count) == 2 ]]
 capture opened-cached-attachment
 
 # Hold the private chooser before it can answer Save. Remove the account and
 # observe the new theme before releasing the old chooser's successful response.
-click 350 380
+click 350 280
 sleep 1
 before=$(requests)
 stale="$artifacts/retired-save.pdf"
 printf '%s\n' sentinel > "$stale"
 printf 'file://%s\n' "$stale" > "$artifacts/chooser-answer"
 kill -STOP "$chooser"
-click 708 412
+click 828 285
 printf '%s\n' '{ schemaVersion = 1; appearance = "dark"; accounts = []; }' > "$config"
 wtype -M ctrl -M shift r -m shift -m ctrl
 for _ in {1..60}; do

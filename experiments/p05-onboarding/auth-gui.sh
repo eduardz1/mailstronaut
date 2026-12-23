@@ -75,11 +75,12 @@ if secret-tool lookup application "$(cat assets/app-id)" account onboarding-synt
   exit 1
 fi
 wtype -M ctrl , -m ctrl -s 400
-click 300 203
+click 303 155
+sleep .5
 capture missing
-click 700 712
+click 700 685
 wtype -s 200 "$imap_password" -s 200
-click 1190 712
+click 1199 685
 for _ in {1..100}; do
   if python3 - "$database" <<'PYSYNC'
 import sqlite3,sys
