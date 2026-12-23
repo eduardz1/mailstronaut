@@ -101,6 +101,7 @@ in
     # Hunspell dictionaries to use, by name. Omit it, or write null, to use every installed one.
     dictionaries = [ "en_GB" "fr-moderne" "it_IT" ];
   };
+  pictures.enabled = true; # look up pictures of the people who write; false unless set
   assistants.enabled = true; # let assistants on this computer read mail; false unless set
   translation.into = "en"; # the language to read mail in; omit it to follow the desktop
   priority = {
@@ -164,8 +165,8 @@ and explicit tagged enums. Fields omitted above take these defaults: aliases `[]
 smtpUserName defaults to userName except for iCloud, where it defaults to the address; notifications enabled with private previews,
 background disabled/autostart false, theme system, privacy ask, complete history (no age
 limit) for sync, five-minute polling, spelling checked with every installed dictionary,
-mail translated to the language of the desktop, assistants kept out, priority mail on, and at most 168 hours in the priority group
-without a deadline. The local model comes with the package and needs no configuration; the application
+mail translated to the language of the desktop, no pictures looked up, assistants kept out, priority mail on, and at
+most 168 hours in the priority group without a deadline. The local model comes with the package and needs no configuration; the application
 never downloads one. `schemaVersion` is mandatory; reject future versions with a
 clear supported range. Do not rewrite a managed file during migrations.
 
@@ -204,6 +205,19 @@ another of the [OPUS-MT models](https://huggingface.co/Helsinki-NLP), pin it wit
 A message in another language then has a line above it with a button to translate it (Alt+T), and
 the composer has one that translates what you wrote, or what you selected. Nothing is translated
 unasked.
+
+### Pictures of people
+
+People stand in the list with their initials. With `pictures.enabled = true`, or the switch in Settings,
+the picture they chose for their address stands there instead, if they have one at
+[Libravatar](https://www.libravatar.org) or Gravatar.
+
+Libravatar is asked, and asks Gravatar itself, so only one party sees your network address. It is sent
+the SHA-256 of each address in the lists you look at. That hides an address it does not know, but not
+one it does: it can tell which of its members write to you. Answers are kept next to the mail for a
+month, so it does not learn when mail arrives. Turning the switch off deletes them.
+
+A picture proves nothing about who sent a message, no more than the name beside it.
 
 ### Assistants
 

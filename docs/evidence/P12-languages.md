@@ -49,3 +49,15 @@ literally, through English even oddly: "l'espressione dei nostri illustri saluti
   so delivery was not part of this. With the window closed and the application in the background it still
   answered, and the draft opened the window.
   ![An answer written by an assistant](artifacts/p12-languages/assistant.png)
+
+## Pictures of people (23 December 2026)
+
+- `cargo test -p mailstronaut faces` checks that nobody is asked about and nothing kept unless the user
+  wants pictures, that a kept answer is used without asking, that turning them off deletes them, and
+  that anything but a picture is refused.
+- `cargo test -p mailstronaut-mail faces -- --include-ignored` asks the public directory for one public
+  address that has a picture and one that has none.
+- In a private native Wayland session with synthetic mail, the switch in Settings filled the list and
+  the open conversation. One picture came from the public directory; the ones below are drawings put
+  where answers are kept. Turning the switch off brought the initials back and removed the folder.
+  ![Pictures in the list and a conversation](artifacts/p12-languages/pictures.png)

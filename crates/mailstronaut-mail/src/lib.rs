@@ -27,3 +27,6 @@ pub mod auth;
 
 /// Images from the web that the reader of a message explicitly asked for.
 pub mod web_images;
+
+/// Pictures that people chose for their address, looked up only if the user wants that.
+pub mod faces;

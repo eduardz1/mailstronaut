@@ -9,7 +9,6 @@ use std::{
 use gpui::base::{SelectionKey, StyledExt};
 use gpui::component::{
     ActiveTheme as _, Icon, IconName, IndexPath, Sizable as _,
-    avatar::Avatar,
     button::{Button, ButtonVariants as _},
     empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle},
     label::Label,
@@ -26,6 +25,8 @@ use mailstronaut_core::store::{analysis::PriorityItem, mailbox::FolderRole};
 use mailstronaut_mail::imap::FlagChange;
 use mailstronaut_search::excerpt::BodyExcerpt;
 
+use crate::faces::{self, Faces};
+
 const ROW_HEIGHT: Pixels = px(78.);
 const SECTION_HEIGHT: Pixels = px(32.);
 
@@ -35,6 +36,8 @@ pub struct Row {
     pub id: i64,
     pub conversation: Option<i64>,
     pub sender: String,
+    /// Whose picture stands beside the row.
+    pub address: Option<String>,
     /// Whom the mail is for, in a folder of mail the reader wrote.
     pub recipients: Option<String>,
     pub subject: String,
@@ -59,6 +62,7 @@ impl From<mailstronaut_core::store::conversations::Summary> for Row {
             account: row.latest.account,
             id: row.latest.id,
             sender: row.latest.sender,
+            address: row.latest.address,
             recipients: row.recipients,
             subject: row.latest.subject,
             preview: row.latest.preview,
@@ -80,8 +84,8 @@ impl Row {
     }
 
     /// The name on the picture beside the row.
-    fn face(&self) -> String {
-        face(self.recipients.as_deref().unwrap_or(&self.sender))
+    fn face(&self) -> &str {
+        self.recipients.as_deref().unwrap_or(&self.sender)
     }
 
     fn accessibility_label(&self, received: &str, priority: bool, due: Option<&str>) -> String {
@@ -329,6 +333,8 @@ pub struct Priority {
 )]
 pub struct Rows {
     pub items: Vec<Row>,
+    /// Pictures of the people in them.
+    pub faces: Option<Faces>,
     /// Headings over runs of `items`, unless those are matches of a search.
     pub dates: Vec<(String, Range<usize>)>,
     /// The priority group, shown above the mailbox only when it has something in it.
@@ -762,7 +768,10 @@ impl ListDelegate for Rows {
                             })
                         })
                         .child(unread_mark(row.unread > 0, cx))
-                        .child(Avatar::new().with_size(px(32.)).name(row.face()))
+                        .child(
+                            faces::avatar(self.faces.as_ref(), row.face(), row.address.as_deref())
+                                .with_size(px(32.)),
+                        )
                         .child(
                             div()
                                 .flex_1()
@@ -987,6 +996,7 @@ mod tests {
             id,
             conversation,
             sender: String::new(),
+            address: None,
             recipients: None,
             subject: String::new(),
             preview: String::new(),

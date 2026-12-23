@@ -171,6 +171,7 @@ async fn scenario(cx: &mut AsyncApp, root: PathBuf, environment: GraphicalEnviro
         previews: crate::attachment_portal::Previews::default(),
         indexes,
         desk,
+        faces: crate::faces::Faces::new(runtime.handle().clone(), None),
     };
     cx.update(|cx| {
         cx.on_window_closed(move |cx, _| {

@@ -8,7 +8,6 @@ use gpui::component::{
         Attachment, AttachmentContent, AttachmentDescription, AttachmentGroup, AttachmentMedia,
         AttachmentTitle,
     },
-    avatar::Avatar,
     button::{Button, ButtonVariants as _},
     description_list::DescriptionList,
     empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle},
@@ -189,9 +188,12 @@ impl Workspace {
                     .gap_3()
                     .text_sm()
                     .child(
-                        Avatar::new()
-                            .small()
-                            .name(crate::mailbox::face(&member.sender)),
+                        crate::faces::avatar(
+                            Some(&self.faces),
+                            &member.sender,
+                            member.address.as_deref(),
+                        )
+                        .small(),
                     )
                     .child(
                         Label::new(member.sender.clone())
@@ -387,9 +389,12 @@ impl Workspace {
                     .items_center()
                     .gap_3()
                     .child(
-                        Avatar::new()
-                            .small()
-                            .name(crate::mailbox::face(&row.sender)),
+                        crate::faces::avatar(
+                            Some(&self.faces),
+                            &row.sender,
+                            row.address.as_deref(),
+                        )
+                        .small(),
                     )
                     .child(
                         div()

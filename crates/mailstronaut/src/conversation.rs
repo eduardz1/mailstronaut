@@ -156,6 +156,7 @@ impl Conversation {
             id: member.id,
             conversation: self.group.as_ref().and_then(|group| group.conversation),
             sender: member.sender.clone(),
+            address: member.address.clone(),
             recipients: None,
             subject: member.subject.clone(),
             preview: member.preview.clone(),

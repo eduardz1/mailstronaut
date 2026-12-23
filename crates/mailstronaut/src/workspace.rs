@@ -263,6 +263,9 @@ pub struct Workspace {
     meaning: Option<crate::mail_semantic::Meaning>,
     indexes: crate::indexes::Indexes,
     desk: crate::assistant::Desk,
+    faces: crate::faces::Faces,
+    /// Shows pictures as they arrive.
+    _faces: Task<()>,
     search_pause: Task<()>,
     /// Only while `priority.enabled` is set in the configuration.
     priority: Option<crate::mail_priority::PriorityEngine>,
@@ -570,6 +573,7 @@ impl Workspace {
             on_open: Some(Rc::new(move |row, window, cx| {
                 _ = open_workspace.update(cx, |this, cx| this.open(row.clone(), window, cx));
             })),
+            faces: Some(services.faces.clone()),
             ..Rows::default()
         };
         let list = cx.new(|cx| {
@@ -577,6 +581,7 @@ impl Workspace {
                 .searchable(false)
                 .multiple(true)
         });
+        let follow_faces = Self::follow_faces(&services.faces, &list, window, cx);
         let selection = list.read(cx).selection_events().clone();
         let list_selection = cx.subscribe_in(&selection, window, |this, _, _, window, cx| {
             this.selection_changed(window, cx);
@@ -760,6 +765,8 @@ impl Workspace {
             previews: services.previews,
             indexes: services.indexes,
             desk: services.desk,
+            _faces: follow_faces,
+            faces: services.faces,
             search,
             filters,
             filter: SearchFilter::default(),
@@ -822,6 +829,7 @@ impl Workspace {
             id: i64::try_from(id).unwrap_or_default(),
             conversation: None,
             sender: sender.into(),
+            address: None,
             recipients: None,
             subject: subject.into(),
             preview: preview.into(),
@@ -1902,11 +1910,36 @@ impl Workspace {
         self.sync = sync_view::Status::default();
         let handle = self.handle();
         self.desk.configure(config, handle.clone());
+        self.faces.configure(config.pictures.enabled);
         self.sync_session.update(cx, |session, cx| {
             session.set_window_active(window.is_window_active());
             session.configure(config, handle, cx);
         });
         self.announcer = self.sync_session.read(cx).announcer();
+    }
+
+    fn follow_faces(
+        faces: &crate::faces::Faces,
+        list: &Entity<ListState<Rows>>,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Task<()> {
+        let mut arrivals = faces.arrivals();
+        let list = list.downgrade();
+        cx.spawn_in(window, async move |this, cx| {
+            while arrivals.changed().await.is_ok() {
+                // Several usually arrive together.
+                cx.background_executor()
+                    .timer(Duration::from_millis(100))
+                    .await;
+                arrivals.mark_unchanged();
+                let shown = list.update(cx, |_, cx| cx.notify()).is_ok()
+                    && this.update(cx, |_, cx| cx.notify()).is_ok();
+                if !shown {
+                    return;
+                }
+            }
+        })
     }
 
     fn wake_cache_indexes(&self) {
@@ -2161,6 +2194,7 @@ impl Workspace {
                 id: mail.id,
                 conversation: None,
                 sender: mail.sender.clone(),
+                address: None,
                 recipients: None,
                 subject: mail.subject.clone(),
                 preview: String::new(),
@@ -2191,6 +2225,7 @@ impl Workspace {
                 id: record.message,
                 conversation: None,
                 sender: record.account.clone(),
+                address: None,
                 recipients: None,
                 subject: record.title.clone(),
                 preview: String::new(),
@@ -2583,6 +2618,10 @@ impl Workspace {
                 .group(crate::preferences::Preferences::translation(
                     &self.preferences,
                     crate::translation::Translation::installed(self.runtime.handle()).as_deref(),
+                    cx,
+                ))
+                .group(crate::preferences::Preferences::pictures(
+                    &self.preferences,
                     cx,
                 ))
                 .group(crate::preferences::Preferences::assistants(
