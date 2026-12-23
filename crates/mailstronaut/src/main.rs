@@ -248,9 +248,6 @@ struct Startup {
 
 impl Startup {
     async fn load(path: Option<PathBuf>) -> Result<Self, &'static str> {
-        if ashpd::is_sandboxed() {
-            return Err("Background startup is unavailable in the sandbox.");
-        }
         let path = path.ok_or("Unable to find the folder for the configuration.")?;
         let executable =
             env::current_exe().map_err(|_| "Unable to locate configuration helper.")?;

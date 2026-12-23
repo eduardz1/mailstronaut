@@ -9,7 +9,7 @@ from ui import ENTRY, NOTE, ROW, App, key, pointer, run, say, wait, write
 
 with App() as app:
     app.arrived()
-    row = next(name for name in app.rows() if "Doctoral Office" in name)
+    row = wait("what the model says", lambda: next((name for name in app.rows() if "Doctoral Office" in name and "Needs" in name), None))
     assert "Thesis committee form due soon" in row and "unread" in row and "Needs attention" in row, row
     app.find("Dismiss priority for Thesis committee form due soon")
 

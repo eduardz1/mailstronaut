@@ -8,8 +8,9 @@ import os
 import pathlib
 import subprocess
 import tempfile
+import time
 
-from ui import BUTTON, App, folder, key, query, run, say, unread, wait, write
+from ui import BUTTON, App, config, deliver, folder, key, query, run, say, unread, wait, write
 
 home = pathlib.Path(os.environ["HOME"])
 share, received = folder / "share", folder / "received"
@@ -48,8 +49,10 @@ def press(name):
             app.bus.ask([(node.place, "org.a11y.atspi.Action", "DoAction", "i", (0,))])
 
 
+config.write_text(config.read_text().replace("priority.enabled", "background.enabled = true; priority.enabled"))
 try:
     with App() as app:
+        app.ended = True
         if os.environ["APP"].endswith("in-sandbox.sh"):
             app.click("Settings")
             app.click("work", 91)
@@ -81,6 +84,17 @@ try:
         run("wtype", "-s", "500", "-d", "30", str(saved))
         wait("the attachment", lambda: query("SELECT count(*) FROM draft_attachments") == [(1,)] or press("Attach"))
         say("a file is attached to a message")
+
+        run("swaymsg", '[app_id="io.github.eduardz1.Mailstronaut"] kill')
+        shown = lambda: "io.github.eduardz1.Mailstronaut" in run("swaymsg", "-t", "get_tree")
+        wait("the window to close", lambda: not shown())
+        deliver("work", "Ada Rossi <ada@example.test>", "While it was closed", "Nobody was looking.")
+        wait("mail without a window", lambda: "While it was closed" in unread(), 20)
+        app.use_keyboard()
+        time.sleep(0.5)
+        assert subprocess.run([os.environ["APP"], "--config", str(config)], timeout=20).returncode == 0
+        wait("the window again", shown)
+        say("mail arrives while the window is closed, and starting it again opens one")
 finally:
     for process in reversed(running):
         process.terminate()

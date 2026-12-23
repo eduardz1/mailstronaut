@@ -144,12 +144,8 @@ impl Preferences {
             )
             .item(
                 SettingItem::new("Keep running after closing", SettingField::switch(get_background, set_background))
-                    .description(if ashpd::is_sandboxed() {
-                        "Background permission for Flatpak is not available yet."
-                    } else {
-                        "Keep syncing and reminders active after the window closes. Press Ctrl+Q to quit completely."
-                    })
-                    .disabled(disabled || ashpd::is_sandboxed()),
+                    .description("Keep syncing and reminders active after the window closes. Press Ctrl+Q to quit completely.")
+                    .disabled(disabled),
             )
             .item(
                 SettingItem::new(

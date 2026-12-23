@@ -2,6 +2,7 @@
 
 use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc};
 
+use ashpd::desktop::background::Background;
 use gpui::{
     AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, GraphicalEnvironment, Task,
     WeakEntity, WindowBounds, WindowOptions, WindowingRequest, px, size,
@@ -48,6 +49,23 @@ impl Bell {
             pending.target = target;
         }
     }
+}
+
+/// Whether the desktop lets the application go on without a window. It only asks about a sandbox.
+async fn may_stay() -> bool {
+    if !ashpd::is_sandboxed() {
+        return true;
+    }
+    let answer = Background::request()
+        .reason("Check for mail and show reminders while the window is closed")
+        .send()
+        .await
+        .and_then(|request| request.response());
+    // Some desktops have no opinion about it, and then nobody stops the application.
+    answer.map_or_else(
+        |error| !matches!(error, ashpd::Error::Response(_)),
+        |answer| answer.run_in_background(),
+    )
 }
 
 type Window = (AnyWindowHandle, WeakEntity<Workspace>);
@@ -254,7 +272,11 @@ impl Application {
                 self.window = None;
                 let enabled =
                     cx.update(|cx| self.launch.services.sync.read(cx).background_enabled());
-                if !enabled || self.launch.demo || ashpd::is_sandboxed() {
+                if !enabled || self.launch.demo {
+                    break;
+                }
+                let allowed = self.launch.runtime.spawn(may_stay());
+                if !allowed.await.unwrap_or(false) {
                     break;
                 }
                 self.leave_display(cx).await?;

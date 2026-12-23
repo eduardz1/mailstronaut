@@ -1,7 +1,12 @@
 //! Dictionaries as every Hunspell program on the system finds them: `hunspell` folders in the
 //! data directories. On `NixOS` those come from `pkgs.hunspellDicts`.
 
-use std::{collections::HashMap, env, fs, path::PathBuf, sync::LazyLock};
+use std::{
+    collections::{HashMap, hash_map::Entry},
+    env, fs,
+    path::PathBuf,
+    sync::LazyLock,
+};
 
 use spellbook::Dictionary;
 
@@ -60,7 +65,8 @@ pub fn data_directories() -> Vec<PathBuf> {
     own.into_iter().chain(env::split_paths(&shared)).collect()
 }
 
-/// The dictionaries in `directories`, by name. The same one under two names counts once.
+/// The dictionaries in `directories`, by name. The same one under many names counts
+/// once, by its own: `en_BS` often leads to `en_GB`.
 pub fn installed_in(directories: &[PathBuf]) -> Vec<Installed> {
     let mut found: HashMap<PathBuf, Installed> = HashMap::new();
     let mut names = Vec::new();
@@ -86,10 +92,16 @@ pub fn installed_in(directories: &[PathBuf]) -> Vec<Installed> {
                 continue;
             };
             names.push(name.to_owned());
-            found.entry(real).or_insert_with(|| Installed {
+            let own_name = real.file_stem().is_some_and(|own| own == name);
+            let installed = Installed {
                 name: name.to_owned(),
                 path: path.clone(),
-            });
+            };
+            match found.entry(real) {
+                Entry::Vacant(entry) => _ = entry.insert(installed),
+                Entry::Occupied(mut entry) if own_name => _ = entry.insert(installed),
+                Entry::Occupied(_) => {}
+            }
         }
     }
     let mut found: Vec<Installed> = found.into_values().collect();

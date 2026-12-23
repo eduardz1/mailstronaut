@@ -47,3 +47,15 @@ bash flatpak/check.sh mailbox/recovery     # any other check written in Python
 This runs [checks in a window](../docs/DELIVERY.md#checks-in-a-window) with the installed Flatpak in the
 place of the application. `package/portals` uses the portals and dialogs of a real desktop; for the others a
 stand-in answers.
+
+## Languages for the spelling
+
+The dictionaries come with the runtime, for English and the language of the desktop. For others, tell Flatpak
+once and update:
+
+```sh
+flatpak config --user --set languages "en;fr;it"
+flatpak update --user
+```
+
+Without `--user` for a Flatpak that is installed for the whole system.

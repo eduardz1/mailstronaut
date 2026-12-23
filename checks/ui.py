@@ -243,8 +243,8 @@ class App:
         if os.environ["APP"].endswith("in-sandbox.sh") and "MAILSTRONAUT_SANDBOX_RUNTIME" not in os.environ:
             Portal()
         self.log = folder / f"app-{App.count}.log"
-        # A keyboard which stays, or the first key of a new window would come without its layout.
-        self.keyboard = subprocess.Popen(["wtype", "-k", "Escape", "-s", "600000"])
+        self.keyboard = None
+        self.use_keyboard()
         self.bus, session = Bus(os.environ["A11Y_ADDRESS"]), Bus(os.environ["DBUS_SESSION_BUS_ADDRESS"])
         reader = ("org.a11y.Bus", "/org/a11y/bus"), "org.freedesktop.DBus.Properties", "Set", "ssv"
         enable = lambda on: session.ask([(*reader, ("org.a11y.Status", "IsEnabled", ("b", on)))])
@@ -254,6 +254,12 @@ class App:
         time.sleep(0.5)
         enable(True)
         wait("the names of what is on the screen", lambda: key("Escape") or len(self.nodes()) > 5)
+
+    def use_keyboard(self):
+        """A keyboard which stays. Without it, a new window gets a key before the layout, and GPUI ends."""
+        if self.keyboard:
+            self.keyboard.kill()
+        self.keyboard = subprocess.Popen(["wtype", "-k", "Escape", "-s", "600000"])
 
     def __enter__(self):
         return self
