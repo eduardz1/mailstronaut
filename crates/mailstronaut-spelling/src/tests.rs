@@ -111,16 +111,21 @@ fn an_old_encoding_is_read_and_a_second_name_counts_once() {
     let root = tempfile::tempdir().expect("directory");
     fs::write(root.path().join("it.aff"), "SET ISO8859-1\n").expect("rules");
     fs::write(root.path().join("it.dic"), b"1\nperch\xe9\n").expect("words");
-    for ending in ["aff", "dic"] {
+    for (name, ending) in [
+        ("ab", "aff"),
+        ("ab", "dic"),
+        ("it_IT", "aff"),
+        ("it_IT", "dic"),
+    ] {
         std::os::unix::fs::symlink(
             format!("it.{ending}"),
-            root.path().join(format!("it_IT.{ending}")),
+            root.path().join(format!("{name}.{ending}")),
         )
         .expect("link");
     }
     let found = installed_in(&[root.path().to_owned(), root.path().join("absent")]);
     assert_eq!(found.len(), 1);
-    assert_eq!(found[0].language(), "it");
+    assert_eq!(found[0].name, "it");
     let mut speller = Speller::load(&found, None);
     assert_eq!(marked(&mut speller, "perché perche"), ["perche"]);
 }
