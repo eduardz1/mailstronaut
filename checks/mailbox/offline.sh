@@ -320,52 +320,16 @@ if [[ $mode == login ]]; then
   printf 'LOGIN_GUI_OK: %s\n' "$root"
   exit 0
 fi
-if [[ $mode == continuous ]]; then
-  # shellcheck source-path=SCRIPTDIR
-  # shellcheck source=continuous.sh
-  source "$(dirname "${BASH_SOURCE[0]}")/continuous.sh"
-  exit 0
-fi
-if [[ $mode == appearance ]]; then
-  # shellcheck source-path=SCRIPTDIR
-  # shellcheck source=appearance.sh
-  source "$(dirname "${BASH_SOURCE[0]}")/appearance.sh"
-  exit 0
-fi
 if [[ $mode == instance ]]; then
   # shellcheck source-path=SCRIPTDIR
   # shellcheck source=../background/instance-gui.sh
   source "$(dirname "${BASH_SOURCE[0]}")/../background/instance-gui.sh"
   exit 0
 fi
-if [[ $mode == reminders ]]; then
-  # shellcheck source-path=SCRIPTDIR
-  # shellcheck source=../reminders/gui.sh
-  source "$(dirname "${BASH_SOURCE[0]}")/../reminders/gui.sh"
-  exit 0
-fi
 if [[ $mode == onboarding ]]; then
   # shellcheck source-path=SCRIPTDIR
   # shellcheck source=../onboarding/gui.sh
   source "$(dirname "${BASH_SOURCE[0]}")/../onboarding/gui.sh"
-  exit 0
-fi
-if [[ $mode == preferences ]]; then
-  # shellcheck source-path=SCRIPTDIR
-  # shellcheck source=../settings/preferences-gui.sh
-  source "$(dirname "${BASH_SOURCE[0]}")/../settings/preferences-gui.sh"
-  exit 0
-fi
-if [[ $mode == export ]]; then
-  # shellcheck source-path=SCRIPTDIR
-  # shellcheck source=../settings/export-gui.sh
-  source "$(dirname "${BASH_SOURCE[0]}")/../settings/export-gui.sh"
-  exit 0
-fi
-if [[ $mode == navigation ]]; then
-  # shellcheck source-path=SCRIPTDIR
-  # shellcheck source=navigation.sh
-  source "$(dirname "${BASH_SOURCE[0]}")/navigation.sh"
   exit 0
 fi
 # Arrow selection, refresh and page return are passive, never a content open.
