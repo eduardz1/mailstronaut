@@ -84,18 +84,6 @@ fn time(value: &str) -> Result<NaiveTime, TimeError> {
     NaiveTime::parse_from_str(value, "%H:%M").map_err(|_| TimeError::Invalid)
 }
 
-/// Display a stored UTC instant in its original IANA zone, including the offset.
-/// # Errors
-/// Rejects invalid timestamps and unknown zones.
-pub fn display(at: i64, zone: &str) -> Result<String, TimeError> {
-    let at = DateTime::from_timestamp(at, 0).ok_or(TimeError::Invalid)?;
-    let zone = zone.parse::<Tz>().map_err(|_| TimeError::Invalid)?;
-    Ok(at
-        .with_timezone(&zone)
-        .format("%Y-%m-%d %H:%M %Z (%:z)")
-        .to_string())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

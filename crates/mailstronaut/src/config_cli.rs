@@ -64,6 +64,7 @@ pub fn launch(arguments: &[OsString]) -> Result<Launch, ExitCode> {
         ["--demo"] => {
             return Ok(Launch {
                 demo: true,
+                config: default_path(),
                 ..Launch::default()
             });
         }
