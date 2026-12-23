@@ -183,7 +183,7 @@ impl Access {
         if value.is_empty() || value.len() > mailstronaut_mail::credentials::MAX_SECRET_BYTES {
             return Err("Enter a nonempty password within the supported size limit.".into());
         }
-        let Auth::Password { secret_ref } = selected_auth(account, outgoing) else {
+        let Auth::Password { secret_ref } = account.auth_for(outgoing) else {
             return Err("This connection uses browser sign-in.".into());
         };
         let key = Key::new(&account.id, secret_ref, Purpose::Password)
@@ -207,12 +207,12 @@ impl Access {
         outgoing: bool,
         cancel: &CancellationToken,
     ) -> Result<(), String> {
-        if matches!(selected_auth(account, outgoing), Auth::Password { .. }) {
+        if matches!(account.auth_for(outgoing), Auth::Password { .. }) {
             return Err("This connection uses a password, not browser sign-in.".into());
         }
         let provider = cancel
             .run_until_cancelled(oauth::Provider::prepare(
-                selected_auth(account, outgoing),
+                account.auth_for(outgoing),
                 &account.tls,
             ))
             .await
@@ -322,14 +322,6 @@ pub fn history_floor(config: &Config, now: i64) -> i64 {
     config.sync.initial_days.map_or(i64::MIN, |days| {
         now.saturating_sub(i64::from(days) * 86_400)
     })
-}
-
-pub fn selected_auth(account: &Account, outgoing: bool) -> &Auth {
-    if outgoing {
-        account.smtp_auth.as_ref().unwrap_or(&account.auth)
-    } else {
-        &account.auth
-    }
 }
 
 #[cfg(test)]

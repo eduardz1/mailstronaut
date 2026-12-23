@@ -47,7 +47,7 @@ impl Workspace {
             // Only Settings shows this, and a number that races upwards helps nobody.
             while changed.changed().await.is_ok() {
                 let shown = this.update(cx, |this, cx| {
-                    if this.view != View::Inbox {
+                    if this.view != View::Mail {
                         cx.notify();
                     }
                 });
@@ -90,7 +90,7 @@ impl Workspace {
                             }
                         });
                         if ready
-                            && this.view == View::Inbox
+                            && this.view == View::Mail
                             && (!this.query.trim().is_empty() || !this.filter.is_empty())
                         {
                             this.refresh_rows(window, cx);
@@ -175,7 +175,7 @@ impl Workspace {
         self.list.update(cx, |list, cx| {
             list.delegate_mut().on_row_action = Some(Rc::new(move |target, action, window, cx| {
                 _ = workspace.update(cx, |this, cx| {
-                    if this.view == View::Inbox
+                    if this.view == View::Mail
                         && this.declaration.revision() == revision
                         && this.scope == scope
                     {

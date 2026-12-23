@@ -17,7 +17,7 @@ pub enum State {
     Failed,
     /// Explicitly cancelled/dismissed.
     Cancelled,
-    /// Legacy state or a missing target requires manual resolution.
+    /// Its message is gone, so somebody has to decide.
     Unavailable,
 }
 impl State {
@@ -104,7 +104,7 @@ fn read(row: &rusqlite::Row<'_>) -> rusqlite::Result<Reminder> {
     })
 }
 impl Store {
-    /// Return a visible page. Disabled/unbound legacy accounts are excluded.
+    /// The next reminders of these accounts.
     /// # Errors
     /// Rejects excess account selections and storage errors.
     pub fn reminders(&self, accounts: &[String]) -> Result<Vec<Reminder>, Error> {

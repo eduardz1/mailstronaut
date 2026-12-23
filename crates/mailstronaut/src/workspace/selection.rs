@@ -86,7 +86,7 @@ impl Workspace {
     /// What a key acts on: every chosen row, the highlighted row while the list has the
     /// keyboard, and the open message otherwise.
     pub(super) fn commanded(&self, window: &Window, cx: &App) -> Vec<Row> {
-        if self.view != View::Inbox || self.composer.read(cx).is_focused(window, cx) {
+        if self.view != View::Mail || self.composer.read(cx).is_focused(window, cx) {
             return Vec::new();
         }
         let chosen = self.chosen(cx);

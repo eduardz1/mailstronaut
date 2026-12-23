@@ -20,7 +20,7 @@ pub(super) enum WebImages {
 
 impl Workspace {
     pub(super) fn focus_reader(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.selected.is_some() && self.view == View::Inbox {
+        if self.selected.is_some() && self.view == View::Mail {
             self.cancel_reader_requests();
             self.reader_mode = ReaderMode::Text;
             self.html_reader
@@ -47,8 +47,7 @@ impl Workspace {
         self.meeting = None;
         self.corrected_deadline = None;
         self.headers_open = false;
-        self.read_gate
-            .suppress(self.declaration.revision(), self.reading_generation);
+        self.read_gate.suppress();
         self.selected = None;
         self.body.clear();
     }
@@ -166,7 +165,7 @@ impl Workspace {
     }
 
     pub(super) fn present_html(&mut self, cx: &mut Context<Self>) {
-        if self.selected.is_none() || !self.has_page() || self.view != View::Inbox {
+        if self.selected.is_none() || !self.has_page() || self.view != View::Mail {
             return;
         }
         self.reader_mode = ReaderMode::Html;
@@ -203,7 +202,7 @@ impl Workspace {
         };
         if *epoch != self.reading_generation
             || self.reader_mode == ReaderMode::Text
-            || self.view != View::Inbox
+            || self.view != View::Mail
         {
             return;
         }
@@ -261,7 +260,7 @@ impl Workspace {
                     let content =
                         Arc::new(crate::html_worker::Content::WithWebImages(message, images));
                     this.web_images = WebImages::Loaded(content.clone());
-                    if this.reader_mode == ReaderMode::Html && this.view == View::Inbox {
+                    if this.reader_mode == ReaderMode::Html && this.view == View::Mail {
                         this.html_reader
                             .update(cx, |reader, cx| reader.complete(content, cx));
                     }
@@ -281,7 +280,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if epoch != self.reading_generation
-            || self.view != View::Inbox
+            || self.view != View::Mail
             || self.reader_mode != ReaderMode::Html
             || self.link_cancel.is_some()
             || self.selected.is_none()

@@ -1,6 +1,6 @@
 //! Keyboard shortcuts, and what each of them does.
 
-use gpui::{Context, InteractiveElement as _, KeyBinding};
+use gpui::{Context, InteractiveElement as _, KeyBinding, Window};
 use mailstronaut_core::{reply::Kind, store::browse::Scope, store::folders::FolderRole};
 use mailstronaut_mail::imap::FlagChange;
 
@@ -54,44 +54,31 @@ impl Workspace {
             this.show_compose(cx);
         }))
         .on_action(cx.listener(|this, _: &ShowReminders, window, cx| {
-            this.show_reminders(window, cx);
+            this.show_view(View::Reminders, window, cx);
         }))
         .on_action(cx.listener(|this, _: &Reply, window, cx| {
-            if this.view == View::Inbox {
+            if this.view == View::Mail {
                 this.respond(Kind::Reply, window, cx);
             }
         }))
         .on_action(cx.listener(|this, _: &ReplyAll, window, cx| {
-            if this.view == View::Inbox {
+            if this.view == View::Mail {
                 this.respond(Kind::ReplyAll, window, cx);
             }
         }))
         .on_action(cx.listener(|this, _: &Forward, window, cx| {
-            if this.view == View::Inbox {
+            if this.view == View::Mail {
                 this.respond(Kind::Forward, window, cx);
             }
         }))
-        .on_action(cx.listener(|this, _: &LeaveSearch, window, cx| {
-            if this.view == View::Inbox && this.composer.read(cx).is_focused(window, cx) {
-                this.leave_reply(window, cx);
-            } else if this.view == View::Inbox && this.leave_choice(window, cx) {
-                cx.notify();
-            } else if this.view == View::Inbox && this.covers_list(Panes::of(window), cx) {
-                this.back_to_list(window, cx);
-            } else if this.view == View::Inbox && this.leave_search(window, cx) {
-                this.refresh(window, cx);
-                this.list.update(cx, |list, cx| list.focus(window, cx));
-            } else {
-                cx.propagate();
-            }
-        }))
+        .on_action(cx.listener(Self::step_back))
         .on_action(cx.listener(|this, _: &ToggleRead, window, cx| {
-            if this.view == View::Inbox {
+            if this.view == View::Mail {
                 this.toggle_commanded(FlagChange::Seen, window, cx);
             }
         }))
         .on_action(cx.listener(|this, _: &ToggleStar, window, cx| {
-            if this.view == View::Inbox {
+            if this.view == View::Mail {
                 this.toggle_commanded(FlagChange::Starred, window, cx);
             }
         }))
@@ -105,7 +92,7 @@ impl Workspace {
             this.move_to_role(rows, FolderRole::Trash, window, cx);
         }))
         .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
-            if this.view != View::Inbox {
+            if this.view != View::Mail {
                 this.show_inbox(window, cx);
             }
             this.search.update(cx, |input, cx| input.focus(window, cx));
@@ -115,7 +102,7 @@ impl Workspace {
             this.toggle_appearance(window, cx);
         }))
         .on_action(cx.listener(|this, _: &FocusMessages, window, cx| {
-            if this.view != View::Inbox {
+            if this.view != View::Mail {
                 this.show_inbox(window, cx);
             }
             this.uncover_list(window, cx);
@@ -125,7 +112,7 @@ impl Workspace {
             this.focus_reader(window, cx);
         }))
         .on_action(cx.listener(|this, _: &FocusLinks, window, cx| {
-            if this.view == View::Inbox
+            if this.view == View::Mail
                 && this.reader_mode == ReaderMode::Html
                 && this.link_cancel.is_none()
                 && !this.html_reader.read(cx).links().is_empty()
@@ -133,7 +120,9 @@ impl Workspace {
                 window.focus(&this.link_focus, cx);
             }
         }))
-        .on_action(cx.listener(|this, _: &ShowAccounts, window, cx| this.show_accounts(window, cx)))
+        .on_action(cx.listener(|this, _: &ShowAccounts, window, cx| {
+            this.show_view(View::Settings, window, cx);
+        }))
         .on_action(cx.listener(|this, _: &ShowInbox, window, cx| {
             this.go_to(Scope::Inbox, window, cx);
         }))
@@ -141,9 +130,26 @@ impl Workspace {
             this.load_configuration(window, cx);
         }))
         .on_action(cx.listener(|this, _: &ExportConfiguration, window, cx| {
-            if this.view == View::Accounts {
+            if this.view == View::Settings {
                 this.export_configuration(window, cx);
             }
         }))
+    }
+    /// Escape: out of the answer, the choice, the message or the search, whichever is innermost.
+    fn step_back(&mut self, _: &LeaveSearch, window: &mut Window, cx: &mut Context<Self>) {
+        if self.view != View::Mail {
+            cx.propagate();
+        } else if self.composer.read(cx).is_focused(window, cx) {
+            self.leave_reply(window, cx);
+        } else if self.leave_choice(window, cx) {
+            cx.notify();
+        } else if self.covers_list(Panes::of(window), cx) {
+            self.back_to_list(window, cx);
+        } else if self.leave_search(window, cx) {
+            self.refresh(window, cx);
+            self.list.update(cx, |list, cx| list.focus(window, cx));
+        } else {
+            cx.propagate();
+        }
     }
 }

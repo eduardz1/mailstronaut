@@ -47,14 +47,14 @@ impl Workspace {
         match (&self.view, &self.scope) {
             (View::Compose, _) => "Drafts & outbox".into(),
             (View::Reminders, _) => "Reminders".into(),
-            (View::Accounts, _) => "Settings".into(),
-            (View::Inbox, Scope::Inbox | Scope::Kept) => "Inbox".into(),
-            (View::Inbox, Scope::Account(id)) => self
+            (View::Settings, _) => "Settings".into(),
+            (View::Mail, Scope::Inbox | Scope::Kept) => "Inbox".into(),
+            (View::Mail, Scope::Account(id)) => self
                 .declaration
                 .active()
                 .and_then(|config| config.account(id))
                 .map_or_else(|| id.clone(), |account| self.account_label(account)),
-            (View::Inbox, Scope::Folder { folder, .. }) => self
+            (View::Mail, Scope::Folder { folder, .. }) => self
                 .folders
                 .iter()
                 .find(|other| other.id == *folder)

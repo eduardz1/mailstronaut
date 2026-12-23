@@ -155,7 +155,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.preview_cancel.is_some() || self.view != View::Inbox {
+        if self.preview_cancel.is_some() || self.view != View::Mail {
             return;
         }
         let cancel = self.account_lifetime.child_token();

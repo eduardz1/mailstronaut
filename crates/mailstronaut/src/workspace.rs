@@ -141,8 +141,8 @@ gpui::actions!(
 
 #[derive(Eq, PartialEq)]
 enum View {
-    Inbox,
-    Accounts,
+    Mail,
+    Settings,
     Compose,
     Reminders,
 }
@@ -348,7 +348,7 @@ impl Workspace {
             loading_config: false,
             startup_error: None,
             pending_open: None,
-            view: View::Inbox,
+            view: View::Mail,
             account_access,
             composer,
             reminders,
@@ -523,7 +523,7 @@ impl Workspace {
             }
             // A query is cheap, but several keystrokes are still one search.
             InputEvent::Change => {
-                if self.view != View::Inbox {
+                if self.view != View::Mail {
                     self.show_inbox(window, cx);
                     self.search.update(cx, |input, cx| input.focus(window, cx));
                 }
@@ -538,8 +538,7 @@ impl Workspace {
 
     fn activation_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let active = window.is_window_active();
-        self.read_gate
-            .visibility(active && self.view == View::Inbox);
+        self.read_gate.visibility(active && self.view == View::Mail);
         // A message opened while the window was away, such as from a notification, is
         // marked read now that it is in front, if its body had already loaded.
         self.mark_loaded(window, cx);

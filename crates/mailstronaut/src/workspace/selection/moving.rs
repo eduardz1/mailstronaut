@@ -157,7 +157,7 @@ impl Workspace {
         }
         if open {
             self.retire_open(window, cx);
-            if let Some(row) = row.filter(|_| moved.len() == 1 && self.view == View::Inbox) {
+            if let Some(row) = row.filter(|_| moved.len() == 1 && self.view == View::Mail) {
                 self.open(row, window, cx);
             }
         }

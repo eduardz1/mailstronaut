@@ -34,26 +34,21 @@ impl Workspace {
             .filter(move |folder| folder.account == account)
     }
 
-    pub(super) fn show_accounts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Put a page in the place of the mail, which then no longer counts as being read.
+    pub(super) fn leave_mail(&mut self, page: View, cx: &mut Context<Self>) {
         self.cancel_reader_requests();
-        self.view = View::Accounts;
+        self.view = page;
         self.read_gate.visibility(false);
         self.html_reader
             .update(cx, crate::html_reader::HtmlReader::hide);
-        self.composer.update(cx, |composer, cx| composer.flush(cx));
-        window.focus(&self.focus, cx);
         cx.notify();
     }
 
-    pub(super) fn show_reminders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.cancel_reader_requests();
-        self.view = View::Reminders;
-        self.read_gate.visibility(false);
-        self.html_reader
-            .update(cx, crate::html_reader::HtmlReader::hide);
+    /// Show a page other than the mail and the composer.
+    pub(super) fn show_view(&mut self, page: View, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_mail(page, cx);
         self.composer.update(cx, |composer, cx| composer.flush(cx));
         window.focus(&self.focus, cx);
-        cx.notify();
     }
 
     pub(super) fn show_inbox(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -73,7 +68,7 @@ impl Workspace {
             self.browse = crate::mailbox::Browse::default();
             self.clear_page(window, cx);
         }
-        self.view = View::Inbox;
+        self.view = View::Mail;
         self.composer.update(cx, |composer, cx| composer.flush(cx));
         self.read_gate.visibility(window.is_window_active());
         window.focus(&self.focus, cx);
@@ -117,7 +112,7 @@ impl Workspace {
             .child(
                 SidebarMenuItem::new("Inbox")
                     .icon(IconName::Inbox)
-                    .active(self.view == View::Inbox && self.scope == Scope::Inbox)
+                    .active(self.view == View::Mail && self.scope == Scope::Inbox)
                     .suffix(move |_, cx| Self::count_label(unread, cx))
                     .on_click(cx.listener(|this, _, window, cx| {
                         Self::hide_places(window, cx);
@@ -141,7 +136,7 @@ impl Workspace {
                     .suffix(move |_, cx| Self::count_label(overdue, cx))
                     .on_click(cx.listener(|this, _, window, cx| {
                         Self::hide_places(window, cx);
-                        this.show_reminders(window, cx);
+                        this.show_view(View::Reminders, window, cx);
                     })),
             )
     }
@@ -196,7 +191,7 @@ impl Workspace {
                                         "All mail · {} · {}",
                                         account.display_name, account.id
                                     ))
-                                    .active(self.view == View::Inbox && self.scope == scope)
+                                    .active(self.view == View::Mail && self.scope == scope)
                                     .default_open(false)
                                     .click_to_open(true)
                                     .click_to_toggle(false)
@@ -226,7 +221,7 @@ impl Workspace {
                                                         folder.label()
                                                     ))
                                                     .active(
-                                                        self.view == View::Inbox
+                                                        self.view == View::Mail
                                                             && self.scope == scope,
                                                     )
                                                     .on_click(cx.listener(
@@ -258,10 +253,10 @@ impl Workspace {
                 div().w_full().p_2().child(
                     SidebarMenuItem::new("Settings")
                         .icon(IconName::Settings)
-                        .active(self.view == View::Accounts)
+                        .active(self.view == View::Settings)
                         .on_click(cx.listener(|this, _, window, cx| {
                             Self::hide_places(window, cx);
-                            this.show_accounts(window, cx);
+                            this.show_view(View::Settings, window, cx);
                         }))
                         .render("settings-navigation", window, cx),
                 ),

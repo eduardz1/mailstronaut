@@ -203,7 +203,7 @@ impl Workspace {
             .text_xs()
             .left(Label::new(status))
             .when(
-                queued > 0 && self.view == View::Inbox && !self.query.trim().is_empty(),
+                queued > 0 && self.view == View::Mail && !self.query.trim().is_empty(),
                 |bar| {
                     bar.left(Label::new(format!(
                         "Search is still reading {queued} messages"

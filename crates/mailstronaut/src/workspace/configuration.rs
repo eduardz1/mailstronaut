@@ -136,7 +136,7 @@ impl Workspace {
             preferences.configure(snapshot, window, cx);
         });
         if self.declaration.active().is_none() {
-            self.view = View::Accounts;
+            self.view = View::Settings;
             self.read_gate.visibility(false);
         } else if let Some(target) = self.pending_open.take() {
             self.open_pending(target, window, cx);
@@ -417,7 +417,7 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             let result = job.await;
             _ = this.update_in(cx, |this, window, cx| {
-                if revision != this.declaration.revision() || this.view != View::Accounts {
+                if revision != this.declaration.revision() || this.view != View::Settings {
                     return;
                 }
                 match result {
