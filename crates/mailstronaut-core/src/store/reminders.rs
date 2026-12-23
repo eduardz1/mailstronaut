@@ -4,19 +4,6 @@ use super::{Error, Store};
 use rusqlite::{OptionalExtension as _, params};
 use uuid::Uuid;
 
-pub(super) const SCHEMA:&str="
-ALTER TABLE reminders ADD COLUMN account_id TEXT REFERENCES accounts(id);
-ALTER TABLE reminders ADD COLUMN time_zone TEXT NOT NULL DEFAULT 'UTC';
-ALTER TABLE reminders ADD COLUMN generation INTEGER NOT NULL DEFAULT 1 CHECK(generation>0);
-ALTER TABLE reminders ADD COLUMN notification_id TEXT;
-ALTER TABLE reminders ADD COLUMN attempt TEXT;
-ALTER TABLE reminders ADD COLUMN delivered_at INTEGER;
-ALTER TABLE reminders ADD COLUMN withdraw_pending INTEGER NOT NULL DEFAULT 0;
-UPDATE reminders SET account_id=(SELECT account_id FROM messages WHERE messages.id=reminders.message_id)
- WHERE rowid=(SELECT MIN(r.rowid) FROM reminders r WHERE r.message_id=reminders.message_id);
-CREATE UNIQUE INDEX one_message_reminder ON reminders(account_id,message_id) WHERE account_id IS NOT NULL;
-CREATE INDEX reminder_due ON reminders(account_id,state,due_at,id);
-";
 /// Reminder lifecycle. Desktop acceptance is not proof of user presentation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum State {

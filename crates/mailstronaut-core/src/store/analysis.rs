@@ -12,23 +12,6 @@ use serde::{Deserialize, Serialize};
 
 use super::{Error, Store};
 
-pub(super) const SCHEMA: &str = "
-ALTER TABLE analysis ADD COLUMN policy INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE analysis ADD COLUMN expires_at INTEGER;
-ALTER TABLE analysis ADD COLUMN due TEXT;
-ALTER TABLE analysis ADD COLUMN dismissed INTEGER NOT NULL DEFAULT 0 CHECK(dismissed IN (0, 1));
-CREATE INDEX analysis_expiry ON analysis(expires_at) WHERE expires_at IS NOT NULL;
-";
-
-pub(super) const DEADLINE_CORRECTIONS_SCHEMA: &str = "
-CREATE TABLE deadline_corrections (
- message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
- data TEXT NOT NULL,
- due TEXT NOT NULL,
- priority_until INTEGER
-);
-";
-
 /// A deadline explicitly entered by the reader.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct DeadlineCorrection {
@@ -906,7 +889,10 @@ mod tests {
                 .is_err()
         );
 
-        fixture.store.clear_cache("a").expect("clear cache");
+        fixture
+            .store
+            .evict_cached_before("a", CONTEXT, i64::MAX)
+            .expect("remove old mail");
         assert_eq!(
             fixture
                 .store

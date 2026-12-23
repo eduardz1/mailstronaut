@@ -13,34 +13,6 @@ use serde::{Deserialize, Serialize};
 
 use super::{Error, Store, write_blob};
 
-pub(super) const SCHEMA:&str="
-ALTER TABLE drafts ADD COLUMN account_id TEXT REFERENCES accounts(id);
-ALTER TABLE drafts ADD COLUMN revision INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE drafts ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE drafts ADD COLUMN closed INTEGER NOT NULL DEFAULT 0 CHECK(closed IN (0,1));
-ALTER TABLE outbox ADD COLUMN account_id TEXT REFERENCES accounts(id);
-ALTER TABLE outbox ADD COLUMN draft_id TEXT REFERENCES drafts(id);
-ALTER TABLE outbox ADD COLUMN envelope TEXT;
-ALTER TABLE outbox ADD COLUMN message_id TEXT;
-ALTER TABLE outbox ADD COLUMN blob_hash TEXT;
-ALTER TABLE outbox ADD COLUMN attempt_id TEXT;
-ALTER TABLE outbox ADD COLUMN last_error TEXT;
-ALTER TABLE outbox ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE outbox ADD COLUMN sent_copy TEXT NOT NULL DEFAULT 'pending';
-ALTER TABLE outbox ADD COLUMN subject TEXT NOT NULL DEFAULT '';
-ALTER TABLE outbox ADD COLUMN uncertain INTEGER NOT NULL DEFAULT 0 CHECK(uncertain IN (0,1));
-UPDATE outbox SET uncertain=1 WHERE phase='delivery_unknown';
-CREATE INDEX editable_drafts ON drafts(account_id,closed,updated_at DESC);
-CREATE INDEX account_outbox ON outbox(account_id,updated_at DESC);
-CREATE UNIQUE INDEX one_live_draft_submission ON outbox(draft_id) WHERE phase IN ('pending','submitting','delivery_unknown','accepted');
-";
-
-/// Which event a sent draft answers for. The answer itself is part of the content.
-pub(super) const ANSWER_SCHEMA: &str = "
-ALTER TABLE drafts ADD COLUMN event TEXT;
-CREATE INDEX answered_events ON drafts(account_id,event) WHERE event IS NOT NULL;
-";
-
 /// Maximum encoded draft JSON, separate from the original MIME byte budget.
 pub const MAX_DRAFT_BYTES: usize = 1024 * 1024;
 

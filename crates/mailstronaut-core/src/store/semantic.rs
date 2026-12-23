@@ -15,14 +15,6 @@ use std::collections::BTreeMap;
 pub const PROJECTION_REVISION: &str = "readable-subject-body-16k-v2";
 const TEXT_BYTES: usize = 16 * 1024;
 
-pub(super) const SCHEMA: &str = "
-CREATE TABLE semantic_pending (seq INTEGER PRIMARY KEY AUTOINCREMENT, message_id INTEGER NOT NULL UNIQUE);
-INSERT INTO semantic_pending(message_id) SELECT id FROM messages;
-CREATE TRIGGER semantic_queued AFTER INSERT ON search_pending BEGIN
- INSERT OR REPLACE INTO semantic_pending(message_id) VALUES (new.message_id);
-END;
-";
-
 /// Readable content for one bounded inference job, without opening/marking it Seen.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Source {
@@ -234,7 +226,12 @@ mod tests {
         store
             .semantic_indexed(&changes)
             .expect("durable vector acknowledged");
-        store.clear_cache("a").expect("remove unowned mail");
+        store
+            .connection
+            .execute_batch(
+                "DELETE FROM memberships; DELETE FROM message_search; DELETE FROM messages;",
+            )
+            .expect("remove mail");
         assert_eq!(
             store
                 .semantic_pending(1)
@@ -245,38 +242,6 @@ mod tests {
         assert!(store.semantic_pending(0).is_err());
         assert!(store.semantic_pending(33).is_err());
     }
-    #[test]
-    fn upgrading_schema_fourteen_seeds_semantic_work_without_requeueing_lexical_mail() {
-        let (root, mut store, inbox) = fixture();
-        let id = cache(&mut store, "a", inbox, 1, "\r\nExisting readable mail.");
-        let lexical = store.search_pending(1).expect("lexical batch");
-        store
-            .search_indexed(lexical.through.expect("cursor"))
-            .expect("lexical already indexed");
-        let unread = store.unread_counts(&["a".into()]).expect("unread");
-        store.connection.execute_batch("ALTER TABLE accounts DROP COLUMN move_unavailable; DROP TABLE deadline_corrections; DROP TRIGGER semantic_queued; DROP TABLE semantic_pending; DROP INDEX answered_events; ALTER TABLE drafts DROP COLUMN event; DROP INDEX files_unknown; ALTER TABLE messages DROP COLUMN files; PRAGMA user_version=14;").expect("previous schema");
-        drop(store);
-        let upgraded = Store::open(root.path()).expect("upgrade with backup");
-        assert_eq!(
-            upgraded
-                .search_pending(1)
-                .expect("lexical unchanged")
-                .queued,
-            0
-        );
-        let batch = upgraded.semantic_pending(1).expect("new frontier");
-        assert_eq!(batch.queued, 1);
-        assert_eq!(batch.items[0].id, id);
-        assert_eq!(
-            batch.items[0].source.as_ref().expect("readable").body,
-            "Existing readable mail."
-        );
-        assert_eq!(
-            upgraded.unread_counts(&["a".into()]).expect("still unread"),
-            unread
-        );
-    }
-
     #[test]
     fn scope_and_sender_dates_are_canonical_and_do_not_change_seen() {
         let (_root, mut store, inbox) = fixture();

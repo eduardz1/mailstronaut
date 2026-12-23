@@ -7,39 +7,6 @@ use rusqlite::{OptionalExtension as _, Row, TransactionBehavior, params};
 
 use super::{Error, Store};
 
-pub(super) const WARNING_SCHEMA: &str = "ALTER TABLE accounts ADD COLUMN move_unavailable INTEGER NOT NULL DEFAULT 0 CHECK(move_unavailable IN (0,1));";
-
-/// Hide a message as soon as its move is queued, and show it again if the move fails.
-pub(super) const SCHEMA: &str = "
-CREATE TABLE pending_moves (
- id TEXT PRIMARY KEY,
- account_id TEXT NOT NULL REFERENCES accounts(id),
- message_id INTEGER NOT NULL,
- folder_id INTEGER NOT NULL,
- uidvalidity INTEGER NOT NULL,
- uid INTEGER NOT NULL,
- destination TEXT NOT NULL,
- context TEXT NOT NULL,
- state TEXT NOT NULL CHECK(state IN ('pending','submitted','failed')),
- attempted INTEGER NOT NULL DEFAULT 0 CHECK(attempted IN (0,1)),
- attempt_id TEXT,
- UNIQUE(account_id,folder_id,uidvalidity,uid)
-);
-CREATE INDEX message_moves ON pending_moves(account_id,message_id,state);
-DROP VIEW effective_memberships;
-CREATE VIEW effective_memberships AS
- SELECT s.account_id,s.folder_id,s.uidvalidity,s.uid,s.message_id,
-  COALESCE(seen.desired,s.seen) AS seen,COALESCE(starred.desired,s.starred) AS starred
- FROM memberships s
- LEFT JOIN pending_operations seen ON seen.account_id=s.account_id AND seen.folder_id=s.folder_id AND seen.uidvalidity=s.uidvalidity AND seen.uid=s.uid AND seen.message_id=s.message_id AND seen.kind='seen' AND seen.state IN ('pending','submitted','failed')
- LEFT JOIN pending_operations starred ON starred.account_id=s.account_id AND starred.folder_id=s.folder_id AND starred.uidvalidity=s.uidvalidity AND starred.uid=s.uid AND starred.message_id=s.message_id AND starred.kind='starred' AND starred.state IN ('pending','submitted','failed')
- WHERE NOT EXISTS(SELECT 1 FROM pending_moves m WHERE m.account_id=s.account_id AND m.folder_id=s.folder_id AND m.uidvalidity=s.uidvalidity AND m.uid=s.uid AND m.state IN ('pending','submitted'));
-";
-
-/// Holds a move back for its Undo window, whatever starts a sync pass during it.
-pub(super) const HOLD_SCHEMA: &str =
-    "ALTER TABLE pending_moves ADD COLUMN not_before INTEGER NOT NULL DEFAULT 0;";
-
 /// Destination of a message archived in an account without an Archive folder. The next
 /// connection creates the folder and gives these moves its name.
 pub const NEW_ARCHIVE: &str = "";

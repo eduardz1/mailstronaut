@@ -85,7 +85,7 @@ fn autosave_rejects_older_revisions_and_closed_drafts_do_not_reappear() {
 }
 
 #[test]
-fn frozen_outbox_blobs_survive_index_clear_collection_and_exact_retry() {
+fn frozen_outbox_blobs_survive_collection_and_exact_retry() {
     let root = tempfile::tempdir().expect("fixture");
     let mut store = store(root.path());
     let draft = draft();
@@ -93,9 +93,6 @@ fn frozen_outbox_blobs_survive_index_clear_collection_and_exact_retry() {
     let queued = store
         .queue_draft("a", &draft.id, draft.revision, false)
         .expect("queue");
-    store
-        .clear_rebuildable_indexes()
-        .expect("clear cache indexes");
     store
         .collect_orphan_blobs()
         .expect("outbox is a durable blob owner");

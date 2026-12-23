@@ -7,22 +7,6 @@ use rusqlite::{OptionalExtension as _, params};
 
 use super::{Error, Store};
 
-/// Cursor of one folder's history pass, which walks from newest to oldest UID.
-pub(super) const SCHEMA: &str = "
-CREATE TABLE backfill (
- account_id TEXT NOT NULL,
- folder_id INTEGER NOT NULL,
- uidvalidity INTEGER NOT NULL,
- context BLOB NOT NULL CHECK(length(context) = 32),
- cap_days INTEGER,
- next_before INTEGER,
- total INTEGER,
- reviewed INTEGER NOT NULL DEFAULT 0,
- finished_at INTEGER,
- PRIMARY KEY(account_id, folder_id),
- FOREIGN KEY(account_id, folder_id) REFERENCES folders(account_id, id) ON DELETE CASCADE
-);";
-
 /// Progress of one folder's pass, as last committed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Pass {

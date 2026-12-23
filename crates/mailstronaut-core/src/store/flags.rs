@@ -9,23 +9,6 @@ use sha2::{Digest as _, Sha256};
 
 use super::{Error, Store};
 
-pub(super) const SCHEMA: &str = "
-ALTER TABLE accounts ADD COLUMN imap_context TEXT;
-ALTER TABLE pending_operations ADD COLUMN message_id INTEGER;
-ALTER TABLE pending_operations ADD COLUMN kind TEXT CHECK(kind IN ('seen','starred'));
-ALTER TABLE pending_operations ADD COLUMN desired INTEGER CHECK(desired IN (0,1));
-ALTER TABLE pending_operations ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;
-ALTER TABLE pending_operations ADD COLUMN attempt_id TEXT;
-ALTER TABLE pending_operations ADD COLUMN attempt_revision INTEGER;
-ALTER TABLE pending_operations ADD COLUMN attempt_desired INTEGER CHECK(attempt_desired IN (0,1));
-ALTER TABLE pending_operations ADD COLUMN context TEXT;
-ALTER TABLE pending_operations ADD COLUMN error TEXT;
-ALTER TABLE pending_operations ADD COLUMN attempted INTEGER NOT NULL DEFAULT 0 CHECK(attempted IN (0,1));
-CREATE UNIQUE INDEX one_flag_intent ON pending_operations(account_id,folder_id,uidvalidity,uid,kind);
-CREATE UNIQUE INDEX one_flag_attempt ON pending_operations(account_id) WHERE kind IS NOT NULL AND state='submitted';
-CREATE INDEX message_flag_intents ON pending_operations(account_id,message_id,state);
-";
-
 /// A claimed idempotent flag operation. The attempt token fences late callbacks.
 #[derive(Clone, Debug)]
 pub struct Attempt {

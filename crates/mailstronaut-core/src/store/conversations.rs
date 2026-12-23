@@ -10,51 +10,6 @@ use crate::{
     threads::{self, Groups, Message},
 };
 
-pub(super) const SCHEMA:&str="
-ALTER TABLE accounts ADD COLUMN thread_revision INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE accounts ADD COLUMN projected_thread_revision INTEGER;
-ALTER TABLE messages ADD COLUMN thread_references TEXT NOT NULL DEFAULT '[]';
-ALTER TABLE messages ADD COLUMN thread_parent TEXT;
-ALTER TABLE messages ADD COLUMN thread_routing_valid INTEGER NOT NULL DEFAULT 1 CHECK(thread_routing_valid IN (0,1));
-UPDATE messages SET
- thread_references=CASE WHEN json_valid(metadata) THEN COALESCE(json_extract(metadata,'$.headers.references'),'[]') ELSE '[]' END,
- thread_parent=CASE WHEN json_valid(metadata) THEN CASE WHEN json_array_length(metadata,'$.headers.in_reply_to')=1 THEN json_extract(metadata,'$.headers.in_reply_to[0]') ELSE NULL END ELSE NULL END,
- thread_routing_valid=CASE WHEN json_valid(metadata) THEN NOT COALESCE(json_extract(metadata,'$.status.headers_truncated'),0) ELSE 1 END;
-CREATE TRIGGER thread_message_insert AFTER INSERT ON messages BEGIN
- UPDATE accounts SET thread_revision=thread_revision+1 WHERE id=NEW.account_id;
-END;
-CREATE TRIGGER thread_message_change AFTER UPDATE OF message_id,thread_references,thread_parent,thread_routing_valid,received_at ON messages
-WHEN OLD.message_id IS NOT NEW.message_id OR OLD.thread_references IS NOT NEW.thread_references OR OLD.thread_parent IS NOT NEW.thread_parent OR OLD.thread_routing_valid IS NOT NEW.thread_routing_valid OR OLD.received_at IS NOT NEW.received_at BEGIN
- UPDATE accounts SET thread_revision=thread_revision+1 WHERE id=NEW.account_id;
-END;
-CREATE TRIGGER thread_message_delete AFTER DELETE ON messages BEGIN
- UPDATE accounts SET thread_revision=thread_revision+1 WHERE id=OLD.account_id;
-END;
-CREATE VIEW effective_memberships AS
- SELECT s.account_id,s.folder_id,s.uidvalidity,s.uid,s.message_id,
-  COALESCE(seen.desired,s.seen) AS seen,COALESCE(starred.desired,s.starred) AS starred
- FROM memberships s
- LEFT JOIN pending_operations seen ON seen.account_id=s.account_id AND seen.folder_id=s.folder_id AND seen.uidvalidity=s.uidvalidity AND seen.uid=s.uid AND seen.message_id=s.message_id AND seen.kind='seen' AND seen.state IN ('pending','submitted','failed')
- LEFT JOIN pending_operations starred ON starred.account_id=s.account_id AND starred.folder_id=s.folder_id AND starred.uidvalidity=s.uidvalidity AND starred.uid=s.uid AND starred.message_id=s.message_id AND starred.kind='starred' AND starred.state IN ('pending','submitted','failed');
-CREATE TABLE conversations (
- id INTEGER PRIMARY KEY AUTOINCREMENT,
- account_id TEXT NOT NULL REFERENCES accounts(id),
- merged_into INTEGER,
- UNIQUE(account_id,id),
- CHECK(merged_into IS NULL OR merged_into<id),
- FOREIGN KEY(account_id,merged_into) REFERENCES conversations(account_id,id)
-);
-CREATE TABLE conversation_members (
- account_id TEXT NOT NULL,
- message_id INTEGER NOT NULL,
- conversation_id INTEGER NOT NULL,
- PRIMARY KEY(account_id,message_id),
- FOREIGN KEY(account_id,message_id) REFERENCES messages(account_id,id) ON DELETE CASCADE,
- FOREIGN KEY(account_id,conversation_id) REFERENCES conversations(account_id,id)
-);
-CREATE INDEX conversation_messages ON conversation_members(account_id,conversation_id,message_id);
-";
-
 /// One immutable metadata snapshot. It contains no bodies, recipients or subjects.
 #[derive(Clone, Debug)]
 pub struct Snapshot {

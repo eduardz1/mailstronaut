@@ -12,14 +12,6 @@ pub(super) const SENDER_TEXT: &str = "m.sender || ' ' || COALESCE((
  COALESCE(json_extract(sender.value,'$.address'),''),' ')
  FROM json_each(m.metadata,'$.headers.from') sender), '')";
 
-pub(super) const SCHEMA: &str = "
-CREATE TABLE search_pending (seq INTEGER PRIMARY KEY AUTOINCREMENT, message_id INTEGER NOT NULL UNIQUE);
-INSERT INTO search_pending(message_id) SELECT id FROM messages;
-CREATE TRIGGER search_message_removed AFTER DELETE ON messages BEGIN
- INSERT OR REPLACE INTO search_pending(message_id) VALUES (old.id);
-END;
-";
-
 /// A message's searchable text.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SearchText {
@@ -321,10 +313,10 @@ mod tests {
     }
 
     #[test]
-    fn deleted_mail_and_cleared_indexes_are_queued_for_removal() {
+    fn deleted_mail_is_queued_for_removal() {
         let (_root, mut store, folder) = fixture();
         let first = cache(&mut store, folder, 1, "One.");
-        let second = cache(&mut store, folder, 2, "Two.");
+        cache(&mut store, folder, 2, "Two.");
         let through = store.search_pending(10).expect("batch").through;
         store
             .search_indexed(through.expect("position"))
@@ -340,17 +332,6 @@ mod tests {
             batch.items,
             [SearchItem {
                 id: first,
-                text: None
-            }]
-        );
-        store
-            .search_indexed(batch.through.expect("position"))
-            .expect("acknowledge");
-        store.clear_rebuildable_indexes().expect("clear");
-        assert_eq!(
-            store.search_pending(10).expect("cleared").items,
-            [SearchItem {
-                id: second,
                 text: None
             }]
         );

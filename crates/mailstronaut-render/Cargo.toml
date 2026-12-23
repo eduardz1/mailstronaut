@@ -23,8 +23,5 @@ peniko.workspace = true
 image.workspace = true
 uuid.workspace = true
 
-[dev-dependencies]
-tempfile.workspace = true
-
 [lints]
 workspace = true

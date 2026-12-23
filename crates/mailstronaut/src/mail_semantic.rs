@@ -360,8 +360,14 @@ mod tests {
         worker::Worker,
     };
 
+    const CONTEXT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
     async fn seed(store: &Handle, account: &str, uid: u32, body: &str) -> i64 {
         store.ensure_account(account.into()).await.expect("account");
+        store
+            .bind_mailbox_context(account.into(), CONTEXT.into())
+            .await
+            .expect("context");
         let folder = store
             .ensure_folder(account.into(), "INBOX".into(), true)
             .await
@@ -524,7 +530,7 @@ mod tests {
         tokio::task::spawn_blocking(move || {
             mailstronaut_core::store::Store::open(&mail)
                 .expect("independent cache owner")
-                .clear_cache("a")
+                .evict_cached_before("a", CONTEXT, i64::MAX)
                 .expect("canonical removal")
         })
         .await

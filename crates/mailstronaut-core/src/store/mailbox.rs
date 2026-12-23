@@ -8,47 +8,6 @@ use serde::{Deserialize, Serialize};
 use super::{Error, Store, write_blob};
 use crate::mime::{self, Headers, Projection, Status};
 
-/// Forward migration: remember which folder serves each standard mail role.
-pub(super) const ROLE_SCHEMA: &str = "
-ALTER TABLE folders ADD COLUMN role TEXT CHECK(role IN ('sent','drafts','trash','archive','junk'));
-CREATE UNIQUE INDEX one_folder_per_role ON folders(account_id,role) WHERE role IS NOT NULL;
-";
-
-/// Forward migration: never recycle message IDs and retain decoded metadata.
-pub(super) const SCHEMA: &str = "
-CREATE TABLE messages_next (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  account_id TEXT NOT NULL REFERENCES accounts(id),
-  message_id TEXT,
-  subject TEXT NOT NULL DEFAULT '',
-  preview TEXT NOT NULL DEFAULT '',
-  blob_hash TEXT NOT NULL,
-  received_at INTEGER NOT NULL DEFAULT 0,
-  sender TEXT NOT NULL DEFAULT '',
-  metadata TEXT,
-  read_cleared INTEGER NOT NULL DEFAULT 0 CHECK(read_cleared IN (0, 1)),
-  UNIQUE(account_id, id)
-);
-INSERT INTO messages_next (id, account_id, message_id, subject, preview, blob_hash)
-  SELECT id, account_id, message_id, subject, preview, blob_hash FROM messages;
-DROP TABLE messages;
-ALTER TABLE messages_next RENAME TO messages;
-ALTER TABLE memberships ADD COLUMN starred INTEGER NOT NULL DEFAULT 0 CHECK(starred IN (0, 1));
-CREATE INDEX exact_message_copy ON messages(account_id, message_id, blob_hash);
-CREATE INDEX inbox_order ON messages(received_at DESC, id DESC);
-CREATE INDEX message_memberships ON memberships(message_id);
-CREATE INDEX inbox_folders ON folders(account_id, is_inbox);
-";
-
-/// Messages too large to keep record what stayed on the server.
-pub(super) const OUTLINE_SCHEMA: &str = "ALTER TABLE messages ADD COLUMN omitted TEXT;";
-
-/// Whether a message has files to save, for lists. NULL until its original was looked at.
-pub(super) const FILES_SCHEMA: &str = "
-ALTER TABLE messages ADD COLUMN files INTEGER CHECK(files IN (0,1));
-CREATE INDEX files_unknown ON messages(received_at) WHERE files IS NULL;
-";
-
 /// A discovered mailbox and its current server generation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Folder {
@@ -241,7 +200,7 @@ pub(super) struct Metadata {
 }
 
 /// Previews extracted before links and other furniture were left out of them.
-pub(super) fn renew_previews(tx: &rusqlite::Transaction<'_>) -> rusqlite_migration::HookResult {
+pub(super) fn renew_previews(tx: &rusqlite::Transaction<'_>) -> rusqlite::Result<()> {
     let mut read = tx.prepare(
         "SELECT m.id,substr(t.body,1,4096) FROM messages m JOIN message_search t ON t.rowid=m.id
          WHERE m.preview<>''",
