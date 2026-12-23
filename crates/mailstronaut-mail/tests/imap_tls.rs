@@ -11,7 +11,7 @@ use std::{
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use mailstronaut_config::{Endpoint, Sasl, Tls};
 use mailstronaut_core::store::browse::{PageRequest, Scope};
-use mailstronaut_mail::imap::{Authentication, Connection, Error};
+use mailstronaut_mail::imap::{Authentication, Connection, Error, FlagChange};
 use secrecy::SecretString;
 use tokio::{
     io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader},
@@ -975,13 +975,13 @@ async fn durable_uid_flag_batches_confirm_refuse_retire_and_explicitly_recover_l
         let result = actions::apply(&store, &mut connection, &request, &cancel).await;
         if validity != 42 {
             assert!(result.is_err());
+            let next = store
+                .begin_flag("synthetic".into(), CONTEXT.into())
+                .await
+                .expect("queue");
             assert!(
-                store
-                    .begin_flag("synthetic".into(), CONTEXT.into())
-                    .await
-                    .expect("queue")
-                    .is_none(),
-                "nothing is left for messages the server renumbered"
+                next.is_some_and(|attempt| attempt.flag == FlagChange::Starred),
+                "the refused change is not tried again, and the other one waits"
             );
         } else if reject || drop_ack {
             assert!(result.is_err());
@@ -1059,7 +1059,6 @@ async fn flag_profile(context: &str) -> (tempfile::TempDir, mailstronaut_core::w
         store::mailbox::{Flags, Membership},
         worker::Worker,
     };
-    use mailstronaut_mail::imap::FlagChange;
     let root = tempfile::tempdir().expect("profile");
     let owner = Worker::open(root.path().to_owned()).await.expect("owner");
     let store = owner.handle();
