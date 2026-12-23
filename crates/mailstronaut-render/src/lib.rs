@@ -5,6 +5,7 @@ mod links;
 mod night;
 #[cfg(test)]
 mod privacy;
+mod quotes;
 mod resources;
 mod viewport;
 pub use links::{Link, MAX_LINK_BYTES, MAX_LINKS};
@@ -81,6 +82,8 @@ pub struct Frame {
     pub remote_images: Arc<[String]>,
     /// Bounded canonical web links for explicit native actions; never auto-opened.
     pub links: Arc<[Link]>,
+    /// Whether earlier mail is quoted below a reply. [`View::quote`] says if it is laid out.
+    pub has_quote: bool,
 }
 impl fmt::Debug for Frame {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -135,6 +138,7 @@ fn sanitize(input: &str, images: Arc<resources::Images>) -> Result<String, Error
             "cellspacing",
         ])
         .add_tag_attributes("font", &["color", "face", "size"])
+        .add_tag_attributes("blockquote", &["type"])
         .add_tag_attributes("td", &["colspan", "rowspan"])
         .add_tag_attributes("th", &["colspan", "rowspan"])
         .add_url_schemes(&["cid", "mailstronaut-resource", "mailstronaut-blocked"])
@@ -225,6 +229,7 @@ pub fn render_with_images(
         scale: 1.0,
         dark,
         paper: if dark { [10, 10, 10] } else { [255; 3] },
+        quote: true,
         scroll_x: 0.0,
         scroll_y: 0.0,
     };

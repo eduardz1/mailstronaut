@@ -241,10 +241,7 @@ pub(super) fn renew_previews(tx: &rusqlite::Transaction<'_>) -> rusqlite_migrati
     let mut rows = read.query([])?;
     while let Some(row) = rows.next()? {
         let (id, body): (i64, String) = (row.get(0)?, row.get(1)?);
-        write.execute(params![
-            id,
-            crate::mime::prose(&body, crate::mime::PREVIEW_BYTES)
-        ])?;
+        write.execute(params![id, crate::mime::preview(&body)])?;
     }
     Ok(())
 }

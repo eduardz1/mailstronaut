@@ -15,6 +15,8 @@ use gpui::component::{
     input::Textarea,
     label::Label,
     menu::{DropdownMenu as _, PopupMenuItem},
+    resizable::{resizable_panel, v_resizable},
+    scroll::ScrollableElement as _,
     toolbar::{Toolbar, ToolbarGroup},
 };
 use gpui::{
@@ -25,12 +27,12 @@ use mailstronaut_core::{
     mime::{Mailbox, Projection},
     reminders::When,
     reply::Kind,
-    store::mailbox::FolderRole,
+    store::mailbox::{FolderRole, Summary},
 };
 use mailstronaut_mail::imap::FlagChange;
 
 use super::{ReaderMode, View, WebImages, Workspace};
-use crate::mailbox::Row;
+use crate::{conversation::Line, mailbox::Row};
 
 impl Workspace {
     pub(super) fn reader(&self, cx: &Context<Self>) -> AnyElement {
@@ -47,22 +49,17 @@ impl Workspace {
                 .into_any_element();
         };
         let muted = cx.theme().muted_foreground;
+        let page = self.conversation_page(row, cx);
         div()
             .id("reader-pane")
             .size_full()
             .flex()
             .flex_col()
             .child(self.reader_toolbar(row, cx))
-            .child(self.reader_header(row, cx))
-            .child(self.thread_reader.clone())
-            .when_some(self.opened_message.as_ref(), |view, message| {
-                view.child(self.received_attachments(message, cx))
-                    .child(self.remote_attachments(cx))
-                    .children(self.attention(cx))
-            })
             .when(!self.reader_notice.is_empty(), |view| {
                 view.child(
                     Label::new(self.reader_notice.clone())
+                        .flex_none()
                         .px_6()
                         .py_2()
                         .text_sm()
@@ -70,6 +67,174 @@ impl Workspace {
                 )
             })
             .child(div().flex_1().min_h_0().map(|view| {
+                if self.answering(cx) {
+                    view.child(
+                        v_resizable("reader-reply")
+                            .child(resizable_panel().child(page))
+                            .child(
+                                resizable_panel()
+                                    .size(px(340.))
+                                    .size_range(px(200.)..px(900.))
+                                    .child(
+                                        div()
+                                            .size_full()
+                                            .border_t_1()
+                                            .border_color(cx.theme().border)
+                                            .child(self.composer.clone()),
+                                    ),
+                            ),
+                    )
+                } else {
+                    view.child(page)
+                }
+            }))
+            .into_any_element()
+    }
+
+    /// The whole conversation as one page: its subject, earlier messages as lines, the open
+    /// message, later ones as lines, and ways to answer.
+    fn conversation_page(&self, row: &Row, cx: &Context<Self>) -> impl IntoElement {
+        let (earlier, later) = self.conversation.read(cx).around(row.id);
+        let border = cx.theme().border;
+        div()
+            .relative()
+            .size_full()
+            .child(
+                div()
+                    .id("conversation-page")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.page)
+                    .child(
+                        Label::new(if row.subject.trim().is_empty() {
+                            "(no subject)".to_owned()
+                        } else {
+                            row.subject.clone()
+                        })
+                        .px_6()
+                        .pt_4()
+                        .pb_3()
+                        .text_xl()
+                        .font_semibold(),
+                    )
+                    .children(earlier.into_iter().map(|line| match line {
+                        Line::Message(member) => self.member_line(member, cx).into_any_element(),
+                        Line::Folded(count) => Self::folded_line(count, cx).into_any_element(),
+                    }))
+                    .child(self.open_message(row, cx))
+                    .children(
+                        later
+                            .into_iter()
+                            .map(|member| self.member_line(member, cx).into_any_element()),
+                    )
+                    .when(!self.answering(cx) && !self.demo, |view| {
+                        view.child(
+                            div()
+                                .border_t_1()
+                                .border_color(border)
+                                .px_6()
+                                .py_4()
+                                .child(self.answers(cx)),
+                        )
+                    }),
+            )
+            .vertical_scrollbar(&self.page)
+    }
+
+    /// Where the open message is among the page's children, below the subject.
+    pub(super) fn open_place(&self, open: i64, cx: &gpui::App) -> usize {
+        1 + self.conversation.read(cx).around(open).0.len()
+    }
+
+    /// Another message of the conversation. Choosing it opens it in place of this one.
+    fn member_line(&self, member: &Summary, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let target = self.conversation.read(cx).row(member);
+        let zone = &self.list.read(cx).delegate().time_zone;
+        let today = crate::mailbox::mailbox_today(zone);
+        let muted = cx.theme().muted_foreground;
+        Button::new(("conversation-message", member.id.cast_unsigned()))
+            .ghost()
+            .w_full()
+            .h(px(44.))
+            .px_6()
+            .rounded(px(0.))
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .accessibility_label(format!(
+                "{} · {} · {}",
+                member.sender,
+                member.preview,
+                if member.seen { "Read" } else { "Unread" }
+            ))
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .text_sm()
+                    .child(Avatar::new().small().name(member.sender.clone()))
+                    .child(
+                        Label::new(member.sender.clone())
+                            .w(px(130.))
+                            .flex_none()
+                            .truncate()
+                            .when(!member.seen, gpui::base::StyledExt::font_semibold),
+                    )
+                    .child(
+                        Label::new(member.preview.clone())
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(muted),
+                    )
+                    .child(
+                        Label::new(crate::mailbox::short_date(member.received_at, zone, today))
+                            .flex_none()
+                            .text_xs()
+                            .text_color(muted),
+                    ),
+            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.open(target.clone(), window, cx);
+            }))
+    }
+
+    fn folded_line(count: usize, cx: &Context<Self>) -> impl IntoElement + use<> {
+        Button::new("unfold-conversation")
+            .ghost()
+            .w_full()
+            .h(px(32.))
+            .rounded(px(0.))
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .label(match count {
+                1 => "1 more message".to_owned(),
+                count => format!("{count} more messages"),
+            })
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.conversation
+                    .update(cx, crate::conversation::Conversation::unfold);
+            }))
+    }
+
+    fn open_message(&self, row: &Row, cx: &Context<Self>) -> impl IntoElement {
+        let muted = cx.theme().muted_foreground;
+        let quote = (self.reader_mode == ReaderMode::Html)
+            .then(|| self.html_reader.read(cx).quote())
+            .flatten();
+        div()
+            .w_full()
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .child(self.reader_header(row, cx))
+            .when_some(self.opened_message.as_ref(), |view, message| {
+                view.children(self.attention(cx))
+                    .child(self.received_attachments(message, cx))
+                    .child(self.remote_attachments(cx))
+            })
+            .map(|view| {
                 if !self.body.is_empty() {
                     view.child(
                         Label::new(self.body.clone())
@@ -80,19 +245,100 @@ impl Workspace {
                 } else if self.reader_mode == ReaderMode::Html {
                     view.child(self.html_reader.clone())
                 } else {
-                    view.px_4().child(
-                        Textarea::new(&self.text_reader)
-                            .readonly(true)
-                            .appearance(false)
-                            .bordered(false)
-                            .aria_label("Message text")
-                            .accessibility_id("message-text")
-                            .h_full()
-                            .w_full(),
+                    // Plain text scrolls by itself, inside most of the window.
+                    let height = (self.page.bounds().size.height - px(140.)).max(px(240.));
+                    view.child(
+                        div().px_4().h(height).child(
+                            Textarea::new(&self.text_reader)
+                                .readonly(true)
+                                .appearance(false)
+                                .bordered(false)
+                                .aria_label("Message text")
+                                .accessibility_id("message-text")
+                                .h_full()
+                                .w_full(),
+                        ),
                     )
                 }
-            }))
-            .into_any_element()
+            })
+            .when_some(quote, |view, shown| {
+                let name = if shown {
+                    "Hide the quoted messages"
+                } else {
+                    "Show the quoted messages"
+                };
+                view.child(
+                    div().px_6().pb_4().child(
+                        Button::new("toggle-quote")
+                            .outline()
+                            .xsmall()
+                            .icon(AssetIcon::Ellipsis)
+                            .selected(shown)
+                            .accessibility_label(name)
+                            .tooltip(name)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.html_reader
+                                    .update(cx, crate::html_reader::HtmlReader::toggle_quote);
+                                cx.notify();
+                            })),
+                    ),
+                )
+            })
+    }
+
+    /// Ways to answer at the end of the conversation, or to go on with an answer begun before.
+    fn answers(&self, cx: &Context<Self>) -> impl IntoElement {
+        let headers = self.opened_message.as_ref().map(|message| &message.headers);
+        let several = headers.is_some_and(|headers| headers.to.len() + headers.cc.len() > 1);
+        let unfinished = self
+            .selected
+            .as_ref()
+            .zip(headers.and_then(|headers| headers.message_id.as_deref()))
+            .and_then(|(row, id)| self.composer.read(cx).unfinished_reply(&row.account, id));
+        let unavailable = self.opened_message.is_none();
+        let answer = |id: &'static str, icon: AssetIcon, label: &'static str, kind: Kind| {
+            Button::new(id)
+                .outline()
+                .icon(icon)
+                .label(label)
+                .disabled(unavailable)
+                .on_click(cx.listener(move |this, _, window, cx| this.respond(kind, window, cx)))
+        };
+        div()
+            .flex()
+            .flex_wrap()
+            .gap_2()
+            .when_some(unfinished, |view, draft| {
+                view.child(
+                    Button::new("continue-reply")
+                        .primary()
+                        .icon(AssetIcon::FilePen)
+                        .label("Continue your reply")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.continue_reply(draft.clone(), window, cx);
+                        })),
+                )
+            })
+            .child(answer(
+                "answer-reply",
+                AssetIcon::Reply,
+                "Reply",
+                Kind::Reply,
+            ))
+            .when(several, |view| {
+                view.child(answer(
+                    "answer-all",
+                    AssetIcon::ReplyAll,
+                    "Reply all",
+                    Kind::ReplyAll,
+                ))
+            })
+            .child(answer(
+                "answer-forward",
+                AssetIcon::Forward,
+                "Forward",
+                Kind::Forward,
+            ))
     }
 
     /// Whether the message can be shown formatted; otherwise `body` says why not.
@@ -114,23 +360,10 @@ impl Workspace {
             .filter(|address| *address != row.sender);
         let recipients = headers.map(|headers| recipients(&headers.to, &headers.cc));
         div()
-            .flex_none()
             .px_6()
-            .py_4()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(
-                Label::new(if row.subject.trim().is_empty() {
-                    "(no subject)".to_owned()
-                } else {
-                    row.subject.clone()
-                })
-                .text_xl()
-                .font_semibold(),
-            )
+            .py_3()
             .child(
                 div()
-                    .mt_3()
                     .flex()
                     .items_center()
                     .gap_3()

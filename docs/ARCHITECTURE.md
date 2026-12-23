@@ -140,8 +140,15 @@ The native Sidebar routes unified, account and known-folder queries through the
 same canonical store. The mailbox loads metadata in 100-row keyset batches as the
 virtualized list approaches its end. Refreshes preserve the loaded boundary and
 visible row, while changing scope/query retires and clears the previous original.
-The thread's Collapsible List also loads original metadata in bounded batches and
-reads a body only after an original is confirmed.
+A conversation is one scrolling page. It loads the metadata of its messages, shows each as a
+line and has exactly one open: the newest, or the one that was chosen. A line's body is read
+only when it is chosen, which opens it in place of the other. The middle of a long
+conversation is folded to one line. An earlier message quoted below a reply is folded inside
+the rendered page by its known markers, never when it was answered line by line or forwarded.
+
+An answer is written in a panel under its conversation. Drafts keep the quoted message apart
+from the text, so the panel starts empty; it is joined on sending, or on request. Escape puts
+the panel away and keeps the draft, which the conversation then offers to continue.
 Parsed From/To/Cc and sent/received dates use DescriptionList, with Chrono formatting
 in the declared timezone (explicit UTC fallback). None of these controls starts
 folder synchronization or implicitly opens another message.

@@ -82,6 +82,9 @@ pub struct Content {
     pub subject: String,
     /// Plain UTF-8 body, encoded by lettre.
     pub body: String,
+    /// The earlier message sent below the body. The editor keeps it folded until asked.
+    #[serde(default)]
+    pub quote: String,
     /// Parent identifier without angle brackets, if replying.
     pub in_reply_to: Option<String>,
     /// Ancestors without angle brackets, in original order.
@@ -141,6 +144,17 @@ pub fn sender(address: &str, name: &str) -> Result<String, Error> {
 }
 
 impl Content {
+    /// Everything the message says: what was written, then the earlier message.
+    #[must_use]
+    pub fn text(&self) -> String {
+        let written = self.body.trim_end();
+        match (written.is_empty(), self.quote.is_empty()) {
+            (_, true) => self.body.clone(),
+            (true, false) => self.quote.clone(),
+            (false, false) => format!("{written}\n\n{}", self.quote),
+        }
+    }
+
     /// Validate editable fields without generating a Message-ID or contacting a server.
     ///
     /// # Errors
@@ -151,7 +165,7 @@ impl Content {
                 return Err(Error::Invalid);
             }
         }
-        if self.body.len() > MAX_BODY_BYTES || self.references.len() > 256 {
+        if self.body.len() + self.quote.len() > MAX_BODY_BYTES || self.references.len() > 256 {
             return Err(Error::TooLarge);
         }
         self.from.parse::<Mailbox>().map_err(|_| Error::Invalid)?;
@@ -218,11 +232,9 @@ impl Content {
             );
         }
         let message = if files.is_empty() {
-            builder
-                .header(ContentType::TEXT_PLAIN)
-                .body(self.body.clone())
+            builder.header(ContentType::TEXT_PLAIN).body(self.text())
         } else {
-            let mut multipart = MultiPart::mixed().singlepart(SinglePart::plain(self.body.clone()));
+            let mut multipart = MultiPart::mixed().singlepart(SinglePart::plain(self.text()));
             for file in files {
                 // Base64 keeps every byte. A text file sent as text would have its line endings
                 // changed on the way, or be refused by a server.

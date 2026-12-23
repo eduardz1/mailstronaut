@@ -10,9 +10,22 @@ fn draft() -> Content {
         bcc: "blind@example.test".into(),
         subject: "Café — 日本語".into(),
         body: "Plain body.\nCafé — 日本語\n.line starting with a dot\n".into(),
+        quote: String::new(),
         in_reply_to: Some("parent@example.test".into()),
         references: vec!["ancestor@example.test".into(), "parent@example.test".into()],
     }
+}
+
+#[test]
+fn the_earlier_message_is_sent_below_what_was_written() {
+    let mut content = draft();
+    content.quote = "> earlier".into();
+    content.body = "Mine.\n\n".into();
+    assert_eq!(content.text(), "Mine.\n\n> earlier");
+    content.body = "\n".into();
+    assert_eq!(content.text(), "> earlier");
+    let frozen = content.freeze().expect("message");
+    assert!(String::from_utf8_lossy(frozen.original()).contains("> earlier"));
 }
 
 #[test]

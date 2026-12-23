@@ -38,7 +38,8 @@ fn reply_prefers_reply_to_and_the_receiving_alias_and_preserves_thread_headers()
         parsed.headers.references,
         vec!["root@example.test", "child@example.test"]
     );
-    assert!(draft.content.body.contains("> Café body."));
+    assert!(draft.content.quote.contains("> Café body."));
+    assert_eq!(draft.content.body, "", "there is nothing of ours yet");
     assert!(!String::from_utf8_lossy(frozen.original()).contains("hidden@example.test"));
 }
 #[test]
@@ -120,8 +121,8 @@ fn a_forward_is_a_new_thread_and_does_not_leak_bcc() {
     assert_eq!(draft.content.bcc, "");
     assert!(draft.content.in_reply_to.is_none());
     assert_eq!(draft.content.references, Vec::<String>::new());
-    assert!(draft.content.body.contains("Forwarded message"));
-    assert!(!draft.content.body.contains("hidden@example.test"));
+    assert!(draft.content.quote.contains("Forwarded message"));
+    assert!(!draft.content.quote.contains("hidden@example.test"));
     draft.content.to = "recipient@example.test".into();
     let parsed = mime::project(draft.content.freeze().expect("MIME").original()).expect("parse");
     assert_eq!(parsed.headers.references, Vec::<String>::new());
@@ -253,12 +254,13 @@ fn a_signature_sits_above_the_quote_and_reaches_the_frozen_message() {
     signed.signature = Some("My Name\nMy Laboratory".into());
     for kind in [Kind::Reply, Kind::ReplyAll, Kind::Forward] {
         let draft = reply::prepare(&signed, &[], &source, kind).expect("prepared");
-        let body = &draft.content.body;
+        assert_eq!(draft.content.body, "\n\n-- \nMy Name\nMy Laboratory");
+        let text = draft.content.text();
         assert!(
-            body.starts_with("\n\n-- \nMy Name\nMy Laboratory\n\n"),
-            "{body}"
+            text.starts_with("\n\n-- \nMy Name\nMy Laboratory\n\n"),
+            "{text}"
         );
-        assert!(body.contains("Café body."), "{body}");
+        assert!(text.contains("Café body."), "{text}");
     }
     let unsigned = reply::prepare(&account(), &[], &source, Kind::Reply).expect("prepared");
     assert!(!unsigned.content.body.contains("-- \n"));

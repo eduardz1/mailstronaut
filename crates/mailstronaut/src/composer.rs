@@ -7,7 +7,7 @@ use std::{sync::Arc, time::Duration};
 
 use gpui::assets::IconName;
 use gpui::component::{
-    ActiveTheme as _, Disableable as _, IndexPath, WindowExt as _,
+    ActiveTheme as _, Disableable as _, IndexPath, Sizable as _, WindowExt as _,
     alert::Alert,
     attachment::{
         Attachment, AttachmentContent, AttachmentDescription, AttachmentGroup, AttachmentMedia,
@@ -15,17 +15,17 @@ use gpui::component::{
     },
     button::{Button, ButtonVariant, ButtonVariants as _},
     empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle},
-    form::{Field, Form},
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
+    label::Label,
     resizable::{h_resizable, resizable_panel},
     select::{SearchableVec, Select, SelectEvent, SelectState},
     status_bar::StatusBar,
-    toolbar::{Toolbar, ToolbarGroup},
+    toolbar::Toolbar,
 };
 use gpui::{
-    AppContext as _, Context, Entity, EventEmitter, Focusable as _, InteractiveElement as _,
-    IntoElement, KeyBinding, ParentElement as _, PathPromptOptions, Render, SharedString,
-    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
+    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable as _,
+    InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, PathPromptOptions,
+    Render, SharedString, Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 use mailstronaut_config::{Account, Config};
 use mailstronaut_core::{
@@ -56,7 +56,11 @@ gpui::actions!(
 /// Emitted when the editor closes after an outcome the mailbox should report.
 pub enum Event {
     Closed(SharedString),
+    /// A message was queued but did not leave. It waits in the outbox.
+    NotSent(SharedString),
     Changed,
+    /// A reply below a conversation should become a page.
+    Expand,
 }
 
 #[derive(Clone)]
@@ -122,6 +126,11 @@ pub struct Composer {
     subject: Entity<InputState>,
     body: Entity<TextareaState>,
     draft: Option<Draft>,
+    /// The draft in the editor, or the one being opened.
+    expected: Option<String>,
+    /// Whether this is a reply below the conversation it answers, rather than a page.
+    inline: bool,
+    focus: FocusHandle,
     /// The last revision in the store: 0 for a new message nothing was typed in yet, which
     /// leaves no draft behind.
     saved_revision: u64,
@@ -243,6 +252,9 @@ impl Composer {
             subject,
             body,
             draft: None,
+            expected: None,
+            inline: false,
+            focus: cx.focus_handle(),
             saved_revision: 0,
             generation: 0,
             activity: Activity::Idle,
@@ -314,6 +326,43 @@ impl Composer {
             }
         }
         self.refresh_lists(window, cx);
+    }
+
+    /// Show the editor below a conversation, or as a page with the other drafts.
+    pub fn set_inline(&mut self, inline: bool, cx: &mut Context<Self>) {
+        if self.inline != inline {
+            self.inline = inline;
+            cx.notify();
+        }
+    }
+
+    /// Whether this draft is in the editor, or on its way there.
+    pub fn holds(&self, draft: &str) -> bool {
+        self.expected.as_deref() == Some(draft)
+    }
+
+    pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
+        self.focus.contains_focused(window, cx)
+    }
+
+    /// A saved answer to a message, unless it is already in the editor.
+    pub fn unfinished_reply(&self, account: &str, message_id: &str) -> Option<String> {
+        self.drafts
+            .iter()
+            .find(|draft| {
+                draft.account == account && draft.in_reply_to.as_deref() == Some(message_id)
+            })
+            .map(|draft| draft.id.clone())
+    }
+
+    pub fn open_saved(
+        &mut self,
+        account: String,
+        id: String,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.switch(Target::Saved { account, id }, window, cx);
     }
 
     pub const fn has_store(&self) -> bool {
@@ -408,7 +457,7 @@ impl Composer {
             .cloned()
     }
 
-    const fn busy(&self) -> bool {
+    pub const fn busy(&self) -> bool {
         !matches!(self.activity, Activity::Idle)
     }
 
@@ -554,6 +603,11 @@ impl Composer {
         self.error = None;
         let unsaved = self.unsaved();
         let stored = !matches!(target, Target::New(_));
+        self.expected = match &target {
+            Target::Prepared(draft) | Target::Forward(draft, ..) => Some(draft.id.clone()),
+            Target::Saved { id, .. } => Some(id.clone()),
+            Target::New(_) | Target::Recover { .. } => None,
+        };
         let job = self.runtime.spawn(async move {
             if let Some(draft) = unsaved {
                 save_snapshot(&store, draft).await?;
@@ -623,8 +677,12 @@ impl Composer {
         }
         self.body.update(cx, |body, cx| {
             body.set_value(content.body.clone(), window, cx);
+            // Go on where the text ends, above the signature.
+            let end = content.body.find("\n\n-- \n").unwrap_or(content.body.len());
+            body.set_selected_range(end..end, cx);
         });
         let start_in_body = !content.to.is_empty();
+        self.expected = Some(draft.id.clone());
         self.draft = Some(draft);
         self.status = if stored { "Saved locally." } else { "" }.into();
         self.sync_identity(window, cx);
@@ -731,6 +789,7 @@ impl Composer {
         self.autosave.cancel();
         self.generation = self.generation.wrapping_add(1);
         self.draft = None;
+        self.expected = None;
         self.saved_revision = 0;
         self.copies_open = false;
         for field in [&self.to, &self.cc, &self.bcc, &self.subject] {
@@ -805,7 +864,8 @@ impl Composer {
         if matches!(outcome, Ok(Outcome::Accepted)) {
             cx.emit(Event::Closed(text));
         } else {
-            self.error = Some(text);
+            self.error = Some(text.clone());
+            cx.emit(Event::NotSent(text));
         }
     }
 
@@ -1130,121 +1190,153 @@ impl Composer {
         cx.notify();
     }
 
+    /// Send first, then what can be added, then what happens to the draft.
     fn actions(&self, cx: &Context<Self>) -> impl IntoElement {
         let busy = self.busy();
+        let sending = matches!(
+            self.activity,
+            Activity::SendingDraft | Activity::SubmittingQueued
+        );
         Toolbar::new("composer-actions")
             // `content` keeps the primary style; a toolbar child is restyled as ghost.
             .content(
-                ToolbarGroup::new("composer-send")
-                    .content(
-                        Button::new("send-message")
-                            .primary()
-                            .icon(IconName::Send)
-                            .accessibility_label("Send message")
-                            .tooltip("Send message · Ctrl+Enter")
-                            .loading(self.activity == Activity::SendingDraft)
-                            .disabled(busy)
-                            .on_click(cx.listener(|this, _, window, cx| this.send(window, cx))),
-                    )
-                    .when(
-                        matches!(
-                            self.activity,
-                            Activity::SendingDraft | Activity::SubmittingQueued
-                        ),
-                        |group| {
-                            group.child(
-                                Button::new("cancel-send").ghost().label("Cancel").on_click(
-                                    cx.listener(|this, _, _, cx| {
-                                        this.send_cancel.cancel();
-                                        cx.notify();
-                                    }),
-                                ),
-                            )
-                        },
-                    ),
+                Button::new("send-message")
+                    .primary()
+                    .icon(IconName::Send)
+                    .label("Send")
+                    .accessibility_label("Send message")
+                    .tooltip("Send message · Ctrl+Enter")
+                    .loading(self.activity == Activity::SendingDraft)
+                    .disabled(busy)
+                    .on_click(cx.listener(|this, _, window, cx| this.send(window, cx))),
+            )
+            .when(sending, |bar| {
+                bar.child(
+                    Button::new("cancel-send")
+                        .ghost()
+                        .label("Cancel")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.send_cancel.cancel();
+                            cx.notify();
+                        })),
+                )
+            })
+            .child(
+                Button::new("attach-file")
+                    .ghost()
+                    .icon(IconName::Paperclip)
+                    .accessibility_label("Attach files")
+                    .tooltip("Attach files · up to 16 files, 20 MiB in total")
+                    .disabled(busy)
+                    .on_click(cx.listener(|this, _, window, cx| this.attach(window, cx))),
             )
             .content(
-                ToolbarGroup::new("composer-draft")
-                    .child(
-                        Button::new("attach-file")
-                            .ghost()
-                            .icon(IconName::Paperclip)
-                            .accessibility_label("Attach files")
-                            .tooltip("Attach files · up to 16 files, 20 MiB in total")
-                            .disabled(busy)
-                            .on_click(cx.listener(|this, _, window, cx| this.attach(window, cx))),
-                    )
-                    .child(
-                        Button::new("show-copies")
-                            .ghost()
-                            .icon(IconName::Users)
-                            .accessibility_label("Show or hide Cc and Bcc")
-                            .tooltip("Cc/Bcc · Ctrl+Shift+B")
-                            .disabled(busy)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.toggle_copies(window, cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("discard-draft")
-                            .ghost()
-                            .icon(IconName::Trash)
-                            .accessibility_label("Discard draft")
-                            .tooltip("Discard draft")
-                            .disabled(busy)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.confirm_discard(window, cx);
-                            })),
-                    ),
+                div().flex_1().min_w_0().px_2().child(
+                    Label::new(self.status.clone())
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .truncate(),
+                ),
+            )
+            .when(self.inline, |bar| {
+                bar.child(
+                    Button::new("expand-reply")
+                        .ghost()
+                        .icon(IconName::Maximize)
+                        .accessibility_label("Write on a full page")
+                        .tooltip("Write on a full page")
+                        .disabled(busy)
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(Event::Expand))),
+                )
+            })
+            .child(
+                Button::new("discard-draft")
+                    .ghost()
+                    .icon(IconName::Trash)
+                    .accessibility_label("Discard draft")
+                    .tooltip("Discard draft")
+                    .disabled(busy)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.confirm_discard(window, cx);
+                    })),
             )
     }
 
-    fn fields(&self) -> impl IntoElement {
-        let busy = self.busy();
-        Form::horizontal()
-            .label_width(px(64.))
+    /// One line of the header: a quiet name, and a field without a box of its own.
+    fn line(
+        name: &'static str,
+        field: impl IntoElement,
+        end: Option<Button>,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        div()
+            .flex()
+            .items_center()
+            .px_6()
+            .min_h_10()
+            .border_b_1()
+            .border_color(cx.theme().border)
             .child(
-                Field::new().label("From").child(
+                Label::new(name)
+                    .w(px(56.))
+                    .flex_none()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground),
+            )
+            .child(div().flex_1().min_w_0().child(field))
+            .children(end)
+    }
+
+    fn fields(&self, cx: &Context<Self>) -> impl IntoElement {
+        let busy = self.busy();
+        let copies = (!self.copies_open).then(|| {
+            Button::new("show-copies")
+                .ghost()
+                .small()
+                .label("Cc Bcc")
+                .accessibility_label("Show Cc and Bcc")
+                .tooltip("Cc/Bcc · Ctrl+Shift+B")
+                .disabled(busy)
+                .on_click(cx.listener(|this, _, window, cx| this.toggle_copies(window, cx)))
+        });
+        let people = |index: usize, name| {
+            recipients::field(
+                [&self.to, &self.cc, &self.bcc][index],
+                &self.suggestions[index],
+                name,
+                busy,
+            )
+        };
+        div()
+            .flex_none()
+            // An answer goes from the account that received the message.
+            .when(!self.inline, |view| {
+                view.child(Self::line(
+                    "From",
                     Select::new(&self.identity)
+                        .appearance(false)
                         .accessibility_label("Sending identity")
                         .disabled(busy),
-                ),
-            )
-            .child(Field::new().label("To").child(recipients::field(
-                &self.to,
-                &self.suggestions[0],
-                "To recipients",
-                busy,
-            )))
-            .child(
-                Field::new()
-                    .label("Cc")
-                    .visible(self.copies_open)
-                    .child(recipients::field(
-                        &self.cc,
-                        &self.suggestions[1],
-                        "Cc recipients",
-                        busy,
-                    )),
-            )
-            .child(
-                Field::new()
-                    .label("Bcc")
-                    .visible(self.copies_open)
-                    .child(recipients::field(
-                        &self.bcc,
-                        &self.suggestions[2],
-                        "Bcc recipients",
-                        busy,
-                    )),
-            )
-            .child(
-                Field::new().label("Subject").child(
+                    None,
+                    cx,
+                ))
+            })
+            .child(Self::line("To", people(0, "To recipients"), copies, cx))
+            .when(self.copies_open, |view| {
+                view.child(Self::line("Cc", people(1, "Cc recipients"), None, cx))
+                    .child(Self::line("Bcc", people(2, "Bcc recipients"), None, cx))
+            })
+            .when(!self.inline, |view| {
+                view.child(Self::line(
+                    "Subject",
                     Input::new(&self.subject)
+                        .appearance(false)
                         .aria_label("Subject")
                         .disabled(busy),
-                ),
-            )
+                    None,
+                    cx,
+                ))
+            })
     }
 
     fn attachments(&self, draft: &Draft, cx: &Context<Self>) -> impl IntoElement {
@@ -1274,16 +1366,12 @@ impl Composer {
             .size_full()
             .flex()
             .flex_col()
-            .gap_3()
-            .p_4()
-            .child(self.actions(cx))
-            .child(self.fields())
-            .when(!draft.attachments.is_empty(), |view| {
-                view.child(self.attachments(draft, cx))
-            })
+            .child(self.fields(cx))
             .child(
-                div().flex_1().min_h_0().child(
+                div().flex_1().min_h_0().px_3().pt_2().child(
                     Textarea::new(&self.body)
+                        .appearance(false)
+                        .bordered(false)
                         .aria_label("Message body")
                         .accessibility_id("message-body")
                         .h_full()
@@ -1291,6 +1379,60 @@ impl Composer {
                         .disabled(self.busy()),
                 ),
             )
+            .when(!draft.content.quote.is_empty(), |view| {
+                view.child(
+                    div().flex_none().px_6().py_1().child(
+                        Button::new("unfold-quote")
+                            .outline()
+                            .xsmall()
+                            .icon(IconName::Ellipsis)
+                            .accessibility_label("Show the quoted message")
+                            .tooltip("The earlier message is sent below yours. Show and edit it")
+                            .disabled(self.busy())
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.unfold_quote(window, cx);
+                            })),
+                    ),
+                )
+            })
+            .when(!draft.attachments.is_empty(), |view| {
+                view.child(
+                    div()
+                        .flex_none()
+                        .px_6()
+                        .py_2()
+                        .child(self.attachments(draft, cx)),
+                )
+            })
+            .child(
+                div()
+                    .flex_none()
+                    .px_5()
+                    .py_2()
+                    .border_t_1()
+                    .border_color(cx.theme().border)
+                    .child(self.actions(cx)),
+            )
+    }
+
+    /// Move the earlier message into the text, where it can be read and answered in pieces.
+    fn unfold_quote(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(draft) = &mut self.draft else {
+            return;
+        };
+        let body = &mut draft.content.body;
+        let cursor = self.body.read(cx).cursor();
+        body.push_str("\n\n");
+        body.push_str(&std::mem::take(&mut draft.content.quote));
+        let text = body.clone();
+        draft.revision = draft.revision.saturating_add(1);
+        self.body.update(cx, |body, cx| {
+            body.set_value(text, window, cx);
+            body.set_selected_range(cursor..cursor, cx);
+            body.focus(window, cx);
+        });
+        self.schedule_autosave(window, cx);
+        cx.notify();
     }
 
     fn placeholder(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -1330,6 +1472,7 @@ impl Render for Composer {
         div()
             .size_full()
             .key_context("Composer")
+            .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &ToggleCopies, window, cx| {
                 this.toggle_copies(window, cx);
             }))
@@ -1348,20 +1491,25 @@ impl Render for Composer {
                         ))),
                 )
             })
-            .child(
-                div().flex_1().min_h_0().child(
-                    h_resizable("composer-panes")
-                        .child(
-                            resizable_panel()
-                                .size(px(300.))
-                                .size_range(px(220.)..px(460.))
-                                .fixed()
-                                .child(self.lists(cx)),
-                        )
-                        .child(resizable_panel().child(main)),
-                ),
-            )
-            .when(!self.status.is_empty(), |view| {
+            .child(div().flex_1().min_h_0().map(|view| {
+                if self.inline {
+                    view.child(main)
+                } else {
+                    view.child(
+                        h_resizable("composer-panes")
+                            .child(
+                                resizable_panel()
+                                    .size(px(300.))
+                                    .size_range(px(220.)..px(460.))
+                                    .fixed()
+                                    .child(self.lists(cx)),
+                            )
+                            .child(resizable_panel().child(main)),
+                    )
+                }
+            }))
+            // A message in the editor has this beside its buttons.
+            .when(self.draft.is_none() && !self.status.is_empty(), |view| {
                 view.child(StatusBar::new().left(self.status.clone()))
             })
     }

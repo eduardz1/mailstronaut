@@ -11,8 +11,10 @@ use blitz_traits::{
 
 use super::{
     DenyResources, Error, Frame, InlineImage, Link, MAX_DEPTH, MAX_HTML_BYTES, MAX_INLINE_IMAGES,
-    MAX_LINKS, MAX_NODES, MAX_PIXELS, MAX_SIDE, RemoteImage, fonts, night::Night, resources,
-    sanitize,
+    MAX_LINKS, MAX_NODES, MAX_PIXELS, MAX_SIDE, RemoteImage, fonts,
+    night::Night,
+    quotes::{self, Quote},
+    resources, sanitize,
 };
 use peniko::{
     Color, Fill,
@@ -43,6 +45,8 @@ pub struct View {
     pub dark: bool,
     /// The window's own background, used where the email has none.
     pub paper: [u8; 3],
+    /// Whether earlier mail quoted below a reply is laid out too.
+    pub quote: bool,
     /// Horizontal CSS scroll offset; clamped to the content extent.
     pub scroll_x: f64,
     /// Vertical CSS scroll offset; clamped to the content extent.
@@ -81,6 +85,7 @@ pub struct Document {
     renderer: VelloCpuImageRenderer,
     links: Arc<[Link]>,
     remote_images: Arc<[String]>,
+    quote: Quote,
     arranged: Option<View>,
 }
 
@@ -232,14 +237,22 @@ impl Document {
         document.add_user_agent_stylesheet(UserAgentStylesheet::parse(
             "table, td, th { border-width: 0; } html { font-family: sans-serif; } body { font-size: 15px; line-height: 1.5; margin: 12px 24px 24px; }",
         ));
+        let quote = quotes::find(&document);
         Ok(Self {
             dom: document,
+            quote,
             resources,
             renderer: VelloCpuImageRenderer::new(1, 1),
             links: links.into(),
             remote_images: remote_images.into(),
             arranged: None,
         })
+    }
+
+    /// Whether this message repeats earlier mail below a reply, which can be folded away.
+    #[must_use]
+    pub const fn has_quote(&self) -> bool {
+        !self.quote.is_empty()
     }
 
     /// Relayout for native size/theme changes and rasterize only the visible area.
@@ -286,6 +299,7 @@ impl Document {
             blocked_resources: self.resources.blocked.load(Ordering::Relaxed),
             remote_images: self.remote_images.clone(),
             links: self.links.clone(),
+            has_quote: self.has_quote(),
         })
     }
 
@@ -303,7 +317,8 @@ impl Document {
                 ColorScheme::Light
             },
         );
-        if self.dom.viewport() != &viewport {
+        let folded = self.quote.set(&mut self.dom, view.quote);
+        if folded || self.dom.viewport() != &viewport {
             self.dom.set_viewport(viewport);
             self.dom.resolve_at_frame_time();
         }
@@ -437,6 +452,7 @@ mod tests {
             scale: 1.0,
             dark: false,
             paper: [255; 3],
+            quote: true,
             scroll_x: 0.0,
             scroll_y: 0.0,
         }

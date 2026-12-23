@@ -29,7 +29,7 @@ pub mod retention;
 pub mod search;
 pub mod semantic;
 
-const SCHEMA_VERSION: u32 = 18;
+const SCHEMA_VERSION: u32 = 19;
 
 /// Initial numbered migration.
 const SCHEMA: &str = "
@@ -194,6 +194,8 @@ impl Store {
             M::up(semantic::SCHEMA).foreign_key_check(),
             M::up(analysis::DEADLINE_CORRECTIONS_SCHEMA).foreign_key_check(),
             M::up(moves::WARNING_SCHEMA).foreign_key_check(),
+            M::up_with_hook("", mailbox::renew_previews),
+            // Again, without the quoted messages.
             M::up_with_hook("", mailbox::renew_previews),
         ])
         .to_latest(&mut connection);

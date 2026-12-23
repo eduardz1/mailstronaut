@@ -202,6 +202,7 @@ pub(super) fn field(
         })
         .child(
             Input::new(input)
+                .appearance(false)
                 .aria_label(name)
                 .disabled(disabled)
                 .list(list),

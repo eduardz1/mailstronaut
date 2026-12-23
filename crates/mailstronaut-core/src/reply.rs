@@ -122,8 +122,9 @@ pub fn prepare(
         )?;
         ancestry(message, &mut content);
     }
-    content.body = with_signature(&quoted(message, kind)?, account.signature.as_deref());
-    if content.body.len() > compose::MAX_BODY_BYTES {
+    content.body = with_signature("", account.signature.as_deref());
+    content.quote = quoted(message, kind)?;
+    if content.body.len() + content.quote.len() > compose::MAX_BODY_BYTES {
         return Err(Error::TooLarge);
     }
     let mut draft = Draft::new(account.id.clone(), content.from.clone());
@@ -354,7 +355,7 @@ fn signature_block(signature: &str) -> String {
 
 fn quoted(message: &Projection, kind: Kind) -> Result<String, Error> {
     let text = message.readable_text().ok_or(Error::Incomplete)?;
-    let mut body = String::from("\n\n");
+    let mut body = String::new();
     let date = message
         .headers
         .date

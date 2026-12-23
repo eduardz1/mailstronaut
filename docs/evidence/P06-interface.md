@@ -18,3 +18,21 @@ four steps. Each was driven in the private Wayland session of
 ![The next message after Delete](artifacts/p06-interface/next-after-trash.png)
 
 ![A deadline in one line](artifacts/p06-interface/deadline-line.png)
+
+## 2. Conversations with the answer inside them
+
+| Found | Now |
+| --- | --- |
+| Messages of a thread were in a small list which cut them off | One page: earlier messages are lines, the newest is open, and long middles fold into "2 more messages". |
+| Every reply repeated the whole conversation | Quoted messages fold behind "…", in the message and in the list's previews. |
+| Reply replaced the page that was being answered | The reply is written in a panel under the conversation, whose height can be changed. "Write on a full page" gives it the window. |
+| The composer was a form of boxes | Quiet header lines, the text, and a bar with Send, attachments and what is saved. |
+| An unfinished reply could only be found in Drafts | Its conversation offers "Continue your reply". |
+
+A reply that cannot be sent is reported where it was written, with a button to the outbox.
+This was found by sending in the test session, which has no SMTP server: at first the panel
+closed without a word.
+
+![A reply under its conversation](artifacts/p06-interface/reply-in-place.png)
+
+![An older message open, dark theme](artifacts/p06-interface/conversation-dark.png)
