@@ -83,9 +83,9 @@ with App() as app:
     # The whole configuration as text, to copy or to keep in a file.
     portal = Portal()
     key("ctrl", "shift", "e")
-    app.click("Copy native Nix snapshot")
+    app.click("Copy settings as Nix")
     assert copied() == exported()
-    app.click("Native Nix snapshot")
+    app.click("Settings as Nix")
     write("this must not get in")
     key("ctrl", "a")
     key("ctrl", "c")
@@ -126,7 +126,7 @@ with App() as app:
     app.reload()
     app.rows()
     key("ctrl", "shift", "e")
-    app.click("Copy native Nix snapshot")
+    app.click("Copy settings as Nix")
     assert copied() == good
     key("Escape")
     config.write_text(newer)

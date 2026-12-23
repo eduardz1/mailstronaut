@@ -590,7 +590,7 @@ impl Workspace {
             (
                 "The Mailstronaut team",
                 "Welcome aboard",
-                "A native space for your mail.",
+                "Your mail will be here.",
             ),
             (
                 "Doctoral school",

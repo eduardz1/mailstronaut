@@ -5,7 +5,6 @@ use std::sync::Arc;
 use gpui::component::{
     Disableable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
-    description_list::DescriptionList,
     input::{Input, InputState},
     setting::{SettingGroup, SettingItem, SettingPage},
 };
@@ -93,7 +92,7 @@ impl AccountPane {
         let smtp_login = cx.new(|cx| {
             InputState::new(window, cx)
                 .default_value(account.smtp_user_name.clone().unwrap_or_default())
-                .placeholder("Use provider default")
+                .placeholder(account.outgoing_user_name().to_owned())
         });
         let status = if config.sync.automatic {
             "Mail is checked automatically."
@@ -138,7 +137,7 @@ impl AccountPane {
         };
         let value = input.read(cx).value().to_string();
         if value.is_empty() || value.len() > mailstronaut_mail::credentials::MAX_SECRET_BYTES {
-            self.status = "Enter a nonempty password within the supported size limit.".into();
+            self.status = "Enter a password first.".into();
             cx.notify();
             return;
         }
@@ -235,11 +234,11 @@ impl AccountPane {
                 this.status = match result {
                     Ok(Outcome::Saved) => {
                         cx.emit(Event::CredentialsChanged);
-                        "Password saved in the encrypted keyring.".into()
+                        "Password saved. Looking for mail…".into()
                     }
                     Ok(Outcome::SignedIn) => {
                         cx.emit(Event::CredentialsChanged);
-                        "Signed in. You can now check for mail.".into()
+                        "Signed in. Looking for mail…".into()
                     }
                     Ok(Outcome::Unlocked) => {
                         cx.emit(Event::CheckMail);
@@ -312,47 +311,18 @@ impl AccountPane {
     pub fn page(view: &Entity<Self>, cx: &App) -> SettingPage {
         let account = &view.read(cx).account;
         let title = account.id.clone();
-        let address = account.address.clone();
-        let login = account.user_name.clone();
-        let smtp_login = account.outgoing_user_name().to_owned();
-        let endpoint = account.incoming_endpoint().map_or_else(
-            || "Not configured".to_owned(),
-            |endpoint| format!("{}:{}", endpoint.host, endpoint.port),
+        let description = account.incoming_endpoint().map_or_else(
+            || account.address.clone(),
+            |endpoint| format!("{} at {}:{}", account.address, endpoint.host, endpoint.port),
         );
         let controls = view.clone();
         SettingPage::new(title)
-            .description(address.clone())
+            .description(description)
             .resettable(false)
             .group(
                 SettingGroup::new()
-                    .title("Connection")
-                    .description(
-                        "Edit login names below when this configuration is writable. In managed Nix, set accounts[].userName and optionally accounts[].smtpUserName, activate Home Manager, then reload. INRIA may use a short username rather than an email address.",
-                    )
-                    .item(
-                        SettingItem::render(move |_, _, _| {
-                            DescriptionList::new()
-                                .columns(1)
-                                .bordered(false)
-                                .item("Address", address.clone(), 1)
-                                .item("Incoming login", login.clone(), 1)
-                                .item("Outgoing login", smtp_login.clone(), 1)
-                                .item("Incoming server", endpoint.clone(), 1)
-                        })
-                        .keywords([
-                            "address",
-                            "login",
-                            "server",
-                            &account.address,
-                        ]),
-                    ),
-            )
-            .group(
-                SettingGroup::new()
-                    .title("Sign-in and synchronization")
-                    .description(
-                        "Credentials stay in the encrypted keyring. Automatic sync follows your native configuration.",
-                    )
+                    .title("Signing in")
+                    .description("Passwords are kept in the encrypted keyring of your desktop.")
                     .item(
                         SettingItem::render(move |_, _, _| controls.clone()).keywords([
                             "password",
@@ -375,6 +345,11 @@ impl Render for AccountPane {
             .flex()
             .flex_col()
             .gap_3()
+            .child(self.authentication(false, cx))
+            .when(self.account.smtp_auth.is_some(), |view| {
+                view.child(div().text_sm().child("Separate outgoing authentication"))
+                    .child(self.authentication(true, cx))
+            })
             .child(div().text_sm().child("Incoming login"))
             .child(
                 Input::new(&self.login)
@@ -383,11 +358,7 @@ impl Render for AccountPane {
                         !self.preferences.read(cx).editable() || self.preferences.read(cx).busy(),
                     ),
             )
-            .child(
-                div()
-                    .text_sm()
-                    .child("Outgoing login (leave empty for provider default)"),
-            )
+            .child(div().text_sm().child("Outgoing login"))
             .child(
                 Input::new(&self.smtp_login)
                     .aria_label("Outgoing login")
@@ -416,11 +387,6 @@ impl Render for AccountPane {
                         });
                     })),
             )
-            .child(self.authentication(false, cx))
-            .when(self.account.smtp_auth.is_some(), |view| {
-                view.child(div().text_sm().child("Separate outgoing authentication"))
-                    .child(self.authentication(true, cx))
-            })
             .child(
                 div()
                     .flex()

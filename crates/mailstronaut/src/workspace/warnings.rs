@@ -98,7 +98,7 @@ impl Workspace {
             let name = self.declaration.active().and_then(|config| config.account(account))
                 .map_or(account.as_str(), |item| item.display_name.as_str());
             view.child(Alert::warning(format!("move-refused-{account}"),
-                "This mail server cannot safely move a single message. The message stayed in its original folder.")
+                "This server cannot move a single message safely. The message stayed in its original folder.")
                 .title(name.to_owned())
                 .on_close(cx.listener(move |this, _, window, cx| {
                     this.dismiss_move_warning(id.clone(), context.clone(), window, cx);

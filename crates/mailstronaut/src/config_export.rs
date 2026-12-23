@@ -71,7 +71,7 @@ impl Export {
                 this.saving = false;
                 if let Some(result) = result {
                     let notification = match result {
-                        Ok(()) => Notification::success("Native Nix snapshot saved."),
+                        Ok(()) => Notification::success("Settings exported."),
                         Err(message) => Notification::error(message),
                     };
                     window
@@ -106,11 +106,11 @@ fn write_new(path: &std::path::Path, text: &str) -> Result<(), &'static str> {
 impl Render for Export {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div().flex().flex_col().gap_3()
-            .child("Copy this snapshot into Home Manager settings, or save a native config file. It includes effective defaults and keyring references.")
-            .child(Textarea::new(&self.reader).readonly(true).aria_label("Native Nix snapshot").accessibility_id("native-nix-snapshot").h(px(320.)).w_full())
+            .child("All settings as Nix, for Home Manager or as a file of their own. Passwords are not part of it.")
+            .child(Textarea::new(&self.reader).readonly(true).aria_label("Settings as Nix").accessibility_id("native-nix-snapshot").h(px(320.)).w_full())
             .child(DialogFooter::new()
-                .child(Clipboard::new("copy-native-snapshot").value(self.text.clone()).accessibility_label("Copy native Nix snapshot").tooltip("Copy native Nix snapshot")
-                    .on_copied(|_, window, cx| window.push_notification(Notification::success("Native Nix snapshot copied.").delivery(NotificationDelivery::InApp), cx)))
+                .child(Clipboard::new("copy-native-snapshot").value(self.text.clone()).accessibility_label("Copy settings as Nix").tooltip("Copy settings as Nix")
+                    .on_copied(|_, window, cx| window.push_notification(Notification::success("Settings copied.").delivery(NotificationDelivery::InApp), cx)))
                 .child(Button::new("save-native-snapshot").label(if self.saving { "Saving…" } else { "Save…" }).disabled(self.saving).on_click(cx.listener(|this, _, window, cx| this.save(window, cx))))
                 .child(Button::new("close-native-snapshot").ghost().label("Close").on_click(|_, window, cx| window.close_dialog(cx))))
     }

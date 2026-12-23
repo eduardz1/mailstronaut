@@ -188,7 +188,7 @@ impl Workspace {
             list.delegate_mut().more = self.browse.more;
         });
         self.status = if self.accounts.is_empty() {
-            "Add an account in Settings or your native Nix configuration.".into()
+            "Add an account in Settings.".into()
         } else {
             self.page_status(count, cx)
         };

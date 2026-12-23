@@ -250,7 +250,7 @@ impl Startup {
         if ashpd::is_sandboxed() {
             return Err("Background startup is unavailable in the sandbox.");
         }
-        let path = path.ok_or("Unable to locate the native configuration.")?;
+        let path = path.ok_or("Unable to find the folder for the configuration.")?;
         let executable =
             env::current_exe().map_err(|_| "Unable to locate configuration helper.")?;
         let config = mailstronaut_config::source::load(
@@ -259,10 +259,10 @@ impl Startup {
             &tokio_util::sync::CancellationToken::new(),
         )
         .await
-        .map_err(|_| "Unable to load native configuration.")?
+        .map_err(|_| "Unable to read the configuration.")?
         .ok_or("Native configuration is missing.")?;
         if !config.background.enabled {
-            return Err("Background operation is disabled in the native configuration.");
+            return Err("Background operation is switched off in the configuration.");
         }
         let root = data_folder().ok_or("Unable to locate local mail storage.")?;
         let owner = open_store(root)

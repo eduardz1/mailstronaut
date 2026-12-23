@@ -133,7 +133,7 @@ fn configuration_command(arguments: &[OsString]) -> Result<String, String> {
         .ok_or("unable to locate the configuration directory")?;
     if command == OsStr::new("init") && declared.is_none() {
         persistence::initialize(&path).map_err(|error| error.to_string())?;
-        return Ok("Created native Nix configuration.\n".into());
+        return Ok("Created the configuration.\n".into());
     }
     let executable = env::current_exe().map_err(|_error| "unable to locate this executable")?;
     let runtime = runtime::Builder::new_current_thread()

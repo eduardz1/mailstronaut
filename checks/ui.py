@@ -200,6 +200,8 @@ class App:
     trouble in what it wrote."""
 
     count = 0
+    # Set by a check which ends the application in another way.
+    ended = False
 
     def __init__(self):
         App.count += 1
@@ -225,7 +227,7 @@ class App:
                 print("See", folder, flush=True)
                 self.picture("failed")
                 (folder / "failed.txt").write_text("\n".join(f"{node.role:4} {node.box} {node.name!r}" for node in self.nodes()))
-            else:
+            elif not self.ended:
                 self.close()
         finally:
             self.process.kill()

@@ -1,7 +1,7 @@
 //! Saving the page to the configuration.
 
 use gpui::{Context, Window};
-use mailstronaut_config::{Account, Config, persistence, process::EvaluationError};
+use mailstronaut_config::{Account, Config, persistence};
 use serde_json::Value;
 use std::{path::PathBuf, sync::Arc};
 use tokio_util::sync::CancellationToken;
@@ -14,12 +14,6 @@ pub(super) enum Operation {
     Loading,
     Saving,
     AddingAccount,
-    Initializing,
-}
-
-pub(super) enum Destination {
-    Account(String),
-    AddAccount,
 }
 
 pub(super) enum WriteRequest {
@@ -30,7 +24,6 @@ pub(super) enum WriteRequest {
         incoming: String,
         outgoing: Option<String>,
     },
-    Initialize,
 }
 
 impl WriteRequest {
@@ -42,22 +35,15 @@ impl WriteRequest {
         expected: Option<Arc<Config>>,
         cancel: CancellationToken,
     ) -> Result<(), persistence::Error> {
-        if matches!(self, Self::Initialize) {
-            if cancel.is_cancelled() {
-                return Err(persistence::Error::Evaluation(EvaluationError::Cancelled));
-            }
-            return tokio::task::spawn_blocking(move || persistence::initialize(&path))
+        let expected = expected.as_deref();
+        if let Self::Account(account) = self {
+            return persistence::add_account(&executable, &path, expected, *account, &cancel)
                 .await
-                .map_err(|_| persistence::Error::Task)?;
+                .map(drop);
         }
-        let expected = expected.as_deref().ok_or(persistence::Error::Task)?;
+        let expected = expected.ok_or(persistence::Error::Task)?;
         match self {
-            Self::Initialize => Ok(()),
-            Self::Account(account) => {
-                persistence::add_account(&executable, &path, expected, *account, &cancel)
-                    .await
-                    .map(drop)
-            }
+            Self::Account(_) => Ok(()),
             Self::Logins {
                 id,
                 incoming,
@@ -92,8 +78,7 @@ impl Preferences {
         cx: &mut Context<Self>,
     ) {
         if self.dirty() {
-            self.error =
-                Some("Save or discard pending preferences before changing account logins.".into());
+            self.error = Some("Save or discard your other changes first.".into());
             cx.emit(Event::Changed);
             return;
         }
@@ -129,14 +114,8 @@ impl Preferences {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let initializing = matches!(request, WriteRequest::Initialize);
-        if self.busy()
-            || if initializing {
-                !self.can_initialize()
-            } else {
-                !self.editable()
-            }
-        {
+        let first = matches!(request, WriteRequest::Account(_)) && self.unwritten();
+        if self.busy() || !(first || self.editable()) {
             return;
         }
         let Some(path) = self.snapshot.path.clone() else {
@@ -149,13 +128,11 @@ impl Preferences {
         };
         let expected = self.snapshot.config.clone();
         let preferred = match &request {
-            WriteRequest::Account(account) => Some(Destination::Account(account.id.clone())),
-            WriteRequest::Logins { id, .. } => Some(Destination::Account(id.clone())),
-            WriteRequest::Initialize => Some(Destination::AddAccount),
+            WriteRequest::Account(account) => Some(account.id.clone()),
+            WriteRequest::Logins { id, .. } => Some(id.clone()),
             WriteRequest::Preferences(_) => None,
         };
         self.operation = match &request {
-            WriteRequest::Initialize => Operation::Initializing,
             WriteRequest::Account(_) => Operation::AddingAccount,
             WriteRequest::Logins { .. } | WriteRequest::Preferences(_) => Operation::Saving,
         };
@@ -177,7 +154,7 @@ impl Preferences {
                 this.work = None;
                 match result {
                     Ok(Ok(())) => {
-                        this.destination = preferred;
+                        this.saved_account = preferred;
                         cx.emit(Event::Saved(revision));
                     }
                     Ok(Err(error)) => {
@@ -185,7 +162,7 @@ impl Preferences {
                         cx.emit(Event::Changed);
                     }
                     Err(_) => {
-                        this.error = Some("Saving native configuration was interrupted.".into());
+                        this.error = Some("Saving the settings was interrupted.".into());
                         cx.emit(Event::Changed);
                     }
                 }
