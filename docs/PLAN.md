@@ -30,7 +30,7 @@ What Mailstronaut has to be, and what is still open. What is done is described i
 
 With real accounts:
 
-- [ ] Attachments sent and received with Gmail.
+- [x] Attachments sent, received and forwarded with Gmail, iCloud, INRIA and UPPA.
 - [ ] An invitation from Google Calendar and one from Outlook, whose organiser sees the answer.
 - [ ] What happens when consent at Google was withdrawn or has expired.
 
