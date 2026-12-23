@@ -85,18 +85,27 @@ impl Workspace {
                     .icon(AssetIcon::SquarePen)
                     .accessibility_label("Compose")
                     .when(panes != Panes::One, |button| button.label("Compose"))
-                    // As wide as the folders below it.
-                    .when(panes == Panes::Three, |button| button.w(px(186.)))
+                    // Together with the button after it as wide as the folders below.
+                    .when(panes == Panes::Three, |button| button.w(px(146.)))
                     .tooltip("Compose · Ctrl+N")
                     .disabled(self.accounts.is_empty() || !self.composer.read(cx).has_store())
                     .on_click(cx.listener(|this, _, window, cx| this.compose(window, cx))),
+            )
+            .child(
+                Button::new("refresh")
+                    .ghost()
+                    .icon(AssetIcon::RefreshCw)
+                    .accessibility_label("Check for mail")
+                    .tooltip("Check for mail · Ctrl+R")
+                    .loading(self.sync.requested)
+                    .on_click(cx.listener(|this, _, window, cx| this.sync_now(window, cx))),
             )
             .child(
                 div()
                     .id("mail-search")
                     .flex_1()
                     .min_w_0()
-                    .max_w(px(640.))
+                    .when(panes != Panes::One, |search| search.max_w(px(480.)))
                     .when(panes == Panes::Three, gpui::Styled::pl_3)
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(
@@ -118,26 +127,7 @@ impl Workspace {
                     )
                     .content(move |_, _, _| filters.clone()),
             )
-            .child(div().flex_1())
-            .child(
-                Button::new("refresh")
-                    .ghost()
-                    .icon(AssetIcon::RefreshCw)
-                    .accessibility_label("Check for mail")
-                    .tooltip("Check for mail · Ctrl+R")
-                    .loading(self.sync.requested)
-                    .on_click(cx.listener(|this, _, window, cx| this.sync_now(window, cx))),
-            )
-            .child(
-                Button::new("appearance")
-                    .ghost()
-                    .icon(AssetIcon::SunMoon)
-                    .accessibility_label("Toggle light and dark appearance")
-                    .tooltip("Toggle appearance · Ctrl+Shift+D")
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.toggle_appearance(window, cx);
-                    })),
-            );
+            .when(panes != Panes::One, |row| row.child(div().flex_1()));
         gpui::component::TitleBar::new().h(px(52.)).child(row)
     }
 

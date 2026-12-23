@@ -12,12 +12,12 @@ that can be shown. Import everything through `gpui_kit`.
 
 | Part | Components |
 | --- | --- |
-| Window | `Root`, one `TitleBar` with Compose and the search, `Sidebar`, `h_resizable`, `StatusBar`. Below 1060 px the sidebar becomes a `Sheet`; below 820 px the list and the message take turns. |
-| List of mail | `List` with a `ListDelegate`, sections for dates, "Matches" and "Related"; `Avatar`, `Badge`, `Label`. |
-| Message | Blitz draws it ([RENDERING.md](RENDERING.md)). `Toolbar`, `DropdownMenu`, `Attachment`, `DescriptionList`; `Textarea` for "View as plain text". |
-| Search filters | `Popover` with `Input`, `DatePicker` and `Select`. |
+| Window | `Root`, one `TitleBar` with Compose, refresh and the search, `Sidebar` with Settings and the light/dark button at its foot, `h_resizable`, `StatusBar`. Below 1060 px the sidebar becomes a `Sheet`; below 820 px the list and the message take turns. |
+| List of mail | `List` with a `ListDelegate`, sections for "Needs attention", dates, "Matches" and "Related"; `Avatar`, `Tag`, `Label`. |
+| Message | Blitz draws it ([RENDERING.md](RENDERING.md)). `Toolbar`, `Separator`, `DropdownMenu`, `Attachment`, `DescriptionList`; `Textarea` for "View as plain text". |
+| Search filters | `Popover` with a `Form` of `Input` and `DatePicker`. |
 | Writing | `Select` for the sender, `Input` with a list for recipients, `Textarea` with decorations for bold, italic and links. Kit has no rich text field, so `mailstronaut-mail/src/rich.rs` keeps the marks beside the text. |
-| Settings | `Settings` with its pages, groups and fields; `Form`, `Combobox`, `TimeField`, `NumberInput`, `Switch`. Save and Discard stay outside the pages, so that a search cannot hide them. |
+| Settings | `Settings` with its pages, fields and outlined groups; `Form`, `Combobox`, `TimeField`, `NumberInput`, `Switch`. Save and Discard stay outside the pages, so that a search cannot hide them. |
 | Reminders | `DropdownMenu` for the ready times, `DatePicker` with a time for others. Chrono decides what the time means, not the component. |
 | What went wrong | `Alert` while it lasts, `Notification` for what is over, `Empty` for nothing to show, `AlertDialog` before something that cannot be undone. |
 
@@ -35,7 +35,15 @@ that can be shown. Import everything through `gpui_kit`.
 - **Everything has a name for a screen reader.** An icon needs `accessibility_label`, a field
   `aria_label`. Labels made by one line of code under the same parent have the same identity: give the
   row or the label an `.id(…)`, or a debug build stops and a release build leaves one of them out.
-- **Both themes.** Take colours from the theme, never as numbers.
+- **Both themes.** Take colours from the theme, never as numbers. `look.rs` gives the theme its
+  surfaces, text, accent and corners, and is the only place with colours written out.
+- **Three weights of text.** What is read first (sender, subject) is dark, what goes with it is
+  `muted_foreground`, and only something unread or a heading is bold.
+- **One main button in a view.** It is blue; the others are outlined or bare.
+- **Lines of text stay short.** The message, a page of settings and the reminders have a greatest
+  width, however wide the window is.
+- **What concerns the open message** (a deadline, pictures left out, a translation) is one line above
+  its text, made by `notice` in `workspace/reader.rs`, with its commands at the right.
 - **A picture beside an attachment** may only come from its own checked bytes, never from an address in
   a mail. GPUI would load that, as the rules of the renderer do not hold there.
 

@@ -19,7 +19,7 @@ with App() as app:
         key("Down")
     key("ctrl", "r")
     app.click("Settings")
-    app.find("Appearance: Light")
+    app.find("Theme: Light")
     key("ctrl", "1")
     app.rows()
     assert unread() == before

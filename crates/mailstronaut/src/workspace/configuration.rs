@@ -3,6 +3,7 @@
 use gpui::component::{
     ActiveTheme as _, Disableable as _, Theme, ThemeMode,
     button::Button,
+    group_box::GroupBoxVariant,
     setting::{SettingGroup, SettingItem, SettingPage, Settings},
 };
 use gpui::{
@@ -295,6 +296,7 @@ impl Workspace {
         let settings = Settings::new(("mail-settings", shown))
             .default_selected_index(preferences.first_page())
             .sidebar_width(px(220.))
+            .with_group_variant(GroupBoxVariant::Outline)
             .page(self.general_settings(cx))
             .pages(
                 self.account_views
@@ -339,7 +341,7 @@ impl Workspace {
         });
         let page = if let Some(problem) = problem {
             page.group(
-                SettingGroup::new().title("Account status").item(
+                crate::preferences::group().title("Account status").item(
                     SettingItem::render(move |_, _, _| div().text_sm().child(problem.clone()))
                         .keywords(["accounts", "status", "errors", "reload"]),
                 ),
@@ -359,7 +361,7 @@ impl Workspace {
         let export_workspace = workspace.clone();
         let ownership = self.preferences.read(cx).ownership_label();
         let source_details = self.preferences.clone();
-        SettingGroup::new()
+        crate::preferences::group()
             .title("Configuration file")
             .description(ownership)
             .item(

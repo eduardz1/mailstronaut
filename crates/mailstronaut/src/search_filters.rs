@@ -2,10 +2,10 @@
 
 use chrono::{NaiveDate, TimeZone as _};
 use gpui::component::{
-    ActiveTheme as _,
     alert::Alert,
     button::{Button, ButtonVariants as _},
     date_picker::{DatePicker, DatePickerState, DateRangePreset, DateTime},
+    form::{Field, Form},
     input::{Input, InputState},
 };
 use gpui::{
@@ -148,25 +148,28 @@ impl Render for Filters {
             .flex()
             .flex_col()
             .gap_3()
-            .child("Search filters")
-            .child(div().text_sm().child("Sender contains"))
-            .child(Input::new(&self.sender))
-            .child(div().text_sm().child("Received between (inclusive)"))
             .child(
-                DatePicker::new(&self.dates)
-                    .accessibility_label("Dates")
-                    .cleanable(true)
-                    .placeholder("Any date")
-                    .presets(presets),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(format!(
-                        "Calendar dates use {}. Account and folder follow the sidebar.",
-                        self.zone
-                    )),
+                Form::vertical()
+                    .child(
+                        Field::new()
+                            .label("Sender contains")
+                            .child(Input::new(&self.sender)),
+                    )
+                    .child(
+                        Field::new()
+                            .label("Received between (inclusive)")
+                            .description(format!(
+                                "Dates are those of {}. Only the place open in the sidebar is searched.",
+                                self.zone
+                            ))
+                            .child(
+                                DatePicker::new(&self.dates)
+                                    .accessibility_label("Dates")
+                                    .cleanable(true)
+                                    .placeholder("Any date")
+                                    .presets(presets),
+                            ),
+                    ),
             )
             .when_some(self.error, |view, error| {
                 view.child(Alert::warning("search-filter-error", error))
@@ -174,17 +177,19 @@ impl Render for Filters {
             .child(
                 div()
                     .flex()
+                    .justify_end()
                     .gap_2()
+                    .child(
+                        Button::new("clear-search-filters")
+                            .ghost()
+                            .label("Clear filters")
+                            .on_click(cx.listener(|this, _, window, cx| this.clear(window, cx))),
+                    )
                     .child(
                         Button::new("apply-search-filters")
                             .primary()
                             .label("Apply filters")
                             .on_click(cx.listener(|this, _, window, cx| this.apply(window, cx))),
-                    )
-                    .child(
-                        Button::new("clear-search-filters")
-                            .label("Clear filters")
-                            .on_click(cx.listener(|this, _, window, cx| this.clear(window, cx))),
                     ),
             )
     }

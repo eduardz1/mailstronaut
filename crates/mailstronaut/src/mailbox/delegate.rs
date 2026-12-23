@@ -1,8 +1,9 @@
 //! How the list draws its rows and headings.
 
+use gpui::assets::IconName as AssetIcon;
 use gpui::base::{SelectionKey, StyledExt};
 use gpui::component::{
-    ActiveTheme as _, IndexPath, Sizable as _,
+    ActiveTheme as _, Icon, IndexPath, Sizable as _,
     button::{Button, ButtonVariants as _},
     empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle},
     label::Label,
@@ -16,7 +17,7 @@ use gpui::{
 
 use super::{
     ROW_HEIGHT, Row, Rows, SECTION_HEIGHT,
-    cells::{row_menu, row_preview, row_sender, row_subject, unread_mark},
+    cells::{HOVERED, row_menu, row_preview, row_sender, row_subject, unread_mark},
     dates::{due_label, mailbox_today, short_date},
 };
 use crate::faces;
@@ -46,6 +47,7 @@ impl ListDelegate for Rows {
             return None;
         }
         let mut show_all = None;
+        let attention = section < self.mailbox_section();
         let title = if section >= self.related_section() {
             "Related".into()
         } else if let Some(group) = section.checked_sub(self.mailbox_section()) {
@@ -62,15 +64,24 @@ impl ListDelegate for Rows {
                 .h(SECTION_HEIGHT)
                 .flex()
                 .items_center()
-                .justify_between()
+                .gap_1p5()
                 .px_4()
-                .border_b_1()
-                .border_color(cx.theme().border)
+                .pt_1()
+                .when(attention, |view| {
+                    view.child(
+                        Icon::new(AssetIcon::AlarmClock)
+                            .xsmall()
+                            .text_color(cx.theme().warning),
+                    )
+                })
                 .child(
                     Label::new(title)
+                        .flex_1()
                         .text_xs()
                         .font_semibold()
-                        .text_color(cx.theme().muted_foreground),
+                        .when(!attention, |title| {
+                            title.text_color(cx.theme().muted_foreground)
+                        }),
                 )
                 .when_some(show_all, |view, show_all| {
                     view.child(
@@ -101,6 +112,7 @@ impl ListDelegate for Rows {
             .flatten()
             .map(|dismiss| (dismiss, row.id));
         let action = self.on_row_action.clone();
+        let chosen = self.selected.is_some_and(|selected| selected.eq_row(index));
         let target = row.clone();
         let open = self.on_open.clone().map(|open| (open, row.clone()));
         Some(
@@ -109,26 +121,27 @@ impl ListDelegate for Rows {
             // unnamed element and keyboard focus has no name.
             ListItem::new(index)
                 .role(Role::ListItem)
-                .when(
-                    self.selected.is_some_and(|selected| selected.eq_row(index)),
-                    ListItem::aria_active_descendant,
-                )
+                .when(chosen, ListItem::aria_active_descendant)
                 .h(ROW_HEIGHT)
                 .px_0()
                 .py_0()
-                .border_b_1()
-                .border_color(cx.theme().border)
+                .mx_2()
+                .rounded(cx.theme().radius)
+                // Keeps chosen rows apart.
+                .border_y_1()
+                .border_color(cx.theme().background)
                 .accessibility_label(row.accessibility_label(&received, priority, due.as_deref()))
                 .child(
                     div()
                         .id(("message-row-menu", row.id.cast_unsigned()))
+                        .group(HOVERED)
                         .size_full()
                         .min_w_0()
                         .flex()
                         .items_center()
                         .gap_2()
-                        .pl_2()
-                        .pr_4()
+                        .pl_1()
+                        .pr_3()
                         .py_2()
                         .when_some(open, |view, (open, row)| {
                             view.on_click(move |click, window, cx| {
@@ -141,14 +154,14 @@ impl ListDelegate for Rows {
                         .child(unread_mark(row.unread > 0, cx))
                         .child(
                             faces::avatar(self.faces.as_ref(), row.face(), row.address.as_deref())
-                                .with_size(px(32.)),
+                                .with_size(px(34.)),
                         )
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
                                 .child(row_sender(row, account, received, cx))
-                                .child(row_subject(row, dismiss, index.row, cx))
+                                .child(row_subject(row, dismiss, chosen, index.row, cx))
                                 .child(row_preview(row, self.body_excerpt.as_ref(), due, cx)),
                         )
                         .context_menu(move |menu, _, _| match &action {

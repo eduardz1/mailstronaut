@@ -8,6 +8,7 @@ use gpui::component::{
     input::Input,
     label::Label,
     select::Select,
+    separator::Separator,
     toolbar::Toolbar,
 };
 use gpui::{
@@ -74,6 +75,7 @@ impl Composer {
                     .disabled(busy)
                     .on_click(cx.listener(|this, _, window, cx| this.attach(window, cx))),
             )
+            .content(Separator::vertical().h_4().mx_1())
             .content(self.format_buttons(cx))
             .content(div().children(self.translate_button(cx)))
             .content(
@@ -119,7 +121,7 @@ impl Composer {
             .flex()
             .items_center()
             .px_6()
-            .min_h_10()
+            .min_h_11()
             .border_b_1()
             .border_color(cx.theme().border)
             .child(

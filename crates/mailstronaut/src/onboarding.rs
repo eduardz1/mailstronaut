@@ -14,7 +14,7 @@ use gpui::component::{
         NumberInput, Textarea,
     },
     select::{Select, SelectEvent, SelectState},
-    setting::{SettingGroup, SettingItem, SettingPage},
+    setting::{SettingItem, SettingPage},
     switch::Switch,
 };
 use gpui::{
@@ -149,7 +149,7 @@ impl Onboarding {
                 "First how to reach the server, then the password on the page of the account. If Home Manager has a list of accounts, add it there too, or the next switch takes it away.",
             )
             .resettable(false)
-            .group(SettingGroup::new().item(
+            .group(crate::preferences::group().item(
                 SettingItem::render(move |_, _, _| view.clone()).keywords([
                     "add", "setup", "Google", "iCloud", "manual", "IMAP", "SMTP", "account",
                     "provider", "email", "name", "login", "authentication", "password", "OAuth",
@@ -519,7 +519,7 @@ impl Render for Onboarding {
         } else {
             None
         };
-        div().flex().flex_col().gap_4()
+        div().flex().flex_col().items_start().gap_4()
             .when_some(hint, |view, hint| view.child(Alert::info("account-ownership", hint)))
             .when_some(self.error, |view, error| view.child(Alert::error("account-validation", error)))
             .child(Form::vertical().columns(2)

@@ -2,7 +2,8 @@
 
 use gpui::assets::IconName as AssetIcon;
 use gpui::component::{
-    ActiveTheme as _, IconName,
+    ActiveTheme as _, IconName, Sizable as _,
+    button::{Button, ButtonVariants as _},
     label::Label,
     sidebar::{Sidebar, SidebarGroup, SidebarItem as _, SidebarMenu, SidebarMenuItem},
 };
@@ -249,8 +250,22 @@ impl Workspace {
                     ),
                 ),
             )
-            .footer(
-                div().w_full().p_2().child(
+            .footer(self.sidebar_footer(window, cx))
+    }
+
+    fn sidebar_footer(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        div()
+            .w_full()
+            .py_1()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(
+                div().flex_1().min_w_0().child(
                     SidebarMenuItem::new("Settings")
                         .icon(IconName::Settings)
                         .active(self.view == View::Settings)
@@ -260,6 +275,17 @@ impl Workspace {
                         }))
                         .render("settings-navigation", window, cx),
                 ),
+            )
+            .child(
+                Button::new("appearance")
+                    .ghost()
+                    .small()
+                    .icon(AssetIcon::SunMoon)
+                    .accessibility_label("Toggle light and dark appearance")
+                    .tooltip("Toggle appearance · Ctrl+Shift+D")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.toggle_appearance(window, cx);
+                    })),
             )
     }
 }

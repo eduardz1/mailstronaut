@@ -14,6 +14,7 @@ use gpui::component::{
     input::Textarea,
     label::Label,
     menu::{DropdownMenu as _, PopupMenuItem},
+    separator::Separator,
 };
 use gpui::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
@@ -24,7 +25,10 @@ use mailstronaut_core::{
     store::mailbox::Summary,
 };
 
-use super::super::{ReaderMode, View, WebImages, Workspace};
+use super::{
+    super::{ReaderMode, View, WebImages, Workspace},
+    notice,
+};
 
 /// Who a message went to, in the few words that fit beside its sender.
 pub(super) fn recipients(to: &[Mailbox], cc: &[Mailbox]) -> String {
@@ -47,11 +51,7 @@ pub(super) fn recipients(to: &[Mailbox], cc: &[Mailbox]) -> String {
 
 impl Workspace {
     /// Another message of the conversation. Choosing it opens it in place of this one.
-    pub(super) fn member_line(
-        &self,
-        member: &Summary,
-        cx: &Context<Self>,
-    ) -> impl IntoElement + use<> {
+    pub(super) fn member_line(&self, member: &Summary, cx: &Context<Self>) -> Button {
         let target = self.conversation.read(cx).row(member);
         let zone = &self.list.read(cx).delegate().time_zone;
         let today = crate::mailbox::dates::mailbox_today(zone);
@@ -59,7 +59,7 @@ impl Workspace {
         Button::new(("conversation-message", member.id.cast_unsigned()))
             .ghost()
             .w_full()
-            .h(px(44.))
+            .h(px(48.))
             .px_6()
             .rounded(px(0.))
             .border_t_1()
@@ -79,16 +79,19 @@ impl Workspace {
                     .gap_3()
                     .text_sm()
                     .child(
-                        crate::faces::avatar(
-                            Some(&self.faces),
-                            &member.sender,
-                            member.address.as_deref(),
-                        )
-                        .small(),
+                        // In a line with the larger picture of the open message.
+                        div().w(px(38.)).flex().justify_center().child(
+                            crate::faces::avatar(
+                                Some(&self.faces),
+                                &member.sender,
+                                member.address.as_deref(),
+                            )
+                            .small(),
+                        ),
                     )
                     .child(
                         Label::new(member.sender.clone())
-                            .w(px(130.))
+                            .w(px(150.))
                             .flex_none()
                             .truncate()
                             .when(!member.seen, gpui::base::StyledExt::font_semibold),
@@ -116,25 +119,30 @@ impl Workspace {
             }))
     }
 
-    pub(super) fn folded_line(count: usize, cx: &Context<Self>) -> impl IntoElement + use<> {
-        Button::new("unfold-conversation")
-            .ghost()
-            .w_full()
-            .h(px(32.))
-            .rounded(px(0.))
-            .border_t_1()
-            .border_color(cx.theme().border)
-            .label(match count {
-                1 => "1 more message".to_owned(),
-                count => format!("{count} more messages"),
-            })
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.conversation
-                    .update(cx, crate::conversation::Conversation::unfold);
-            }))
+    pub(super) fn folded_line(count: usize, cx: &Context<Self>) -> gpui::Div {
+        let line = || Separator::horizontal().flex_1();
+        div()
+            .flex()
+            .items_center()
+            .child(line())
+            .child(
+                Button::new("unfold-conversation")
+                    .outline()
+                    .small()
+                    .rounded_full()
+                    .label(match count {
+                        1 => "1 more message".to_owned(),
+                        count => format!("{count} more messages"),
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.conversation
+                            .update(cx, crate::conversation::Conversation::unfold);
+                    })),
+            )
+            .child(line())
     }
 
-    pub(super) fn open_message(&self, row: &Row, cx: &Context<Self>) -> impl IntoElement {
+    pub(super) fn open_message(&self, row: &Row, cx: &Context<Self>) -> gpui::Div {
         let muted = cx.theme().muted_foreground;
         let quote = (self.reader_mode == ReaderMode::Html)
             .then(|| self.html_reader.read(cx).quote())
@@ -146,6 +154,7 @@ impl Workspace {
             .child(self.reader_header(row, cx))
             .when_some(self.opened_message.as_ref(), |view, message| {
                 view.children(self.attention(cx))
+                    .children(self.web_images_line(cx))
                     .children(self.translate_line(cx))
                     .children(self.invitation(cx))
                     .child(self.received_attachments(message, cx))
@@ -221,7 +230,8 @@ impl Workspace {
         let recipients = headers.map(|headers| recipients(&headers.to, &headers.cc));
         div()
             .px_6()
-            .py_3()
+            .pt_4()
+            .pb_2()
             .child(
                 div()
                     .flex()
@@ -233,7 +243,7 @@ impl Workspace {
                             &row.sender,
                             row.address.as_deref(),
                         )
-                        .small(),
+                        .with_size(px(38.)),
                     )
                     .child(
                         div()
@@ -415,16 +425,30 @@ impl Workspace {
     }
 
     /// Shown only for a message with images that were left out.
-    pub(super) fn web_images_button(&self, cx: &Context<Self>) -> impl IntoElement {
+    fn web_images_line(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
         let loading = matches!(self.web_images, WebImages::Loading(_));
         let offered = self.reader_mode == ReaderMode::Html
             && !self.demo
             && !matches!(self.web_images, WebImages::Loaded(_))
             && !self.html_reader.read(cx).web_images().is_empty();
-        div().when(offered, |view| {
-            view.child(
+        offered.then(|| {
+            notice(
+                AssetIcon::Image,
+                cx.theme().muted_foreground,
+                cx.theme().muted,
+            )
+            .mb_3()
+            .child(
+                Label::new("Pictures from the web were left out.")
+                    .id("web-images")
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_sm(),
+            )
+            .child(
                 Button::new("load-web-images")
-                    .outline()
+                    .ghost()
                     .small()
                     .label(if loading {
                         "Loading images…"
