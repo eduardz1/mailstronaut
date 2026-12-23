@@ -44,6 +44,7 @@ use tokio::runtime::Runtime;
 use tokio_util::sync::CancellationToken;
 
 use crate::account_actions::{Access, Sent};
+use crate::assistant::{Change, Prepared};
 use crate::workspace::Panes;
 
 const AUTOSAVE_DELAY: Duration = Duration::from_millis(500);
@@ -134,6 +135,8 @@ pub struct Composer {
     draft: Option<Draft>,
     /// The draft in the editor, or the one being opened.
     expected: Option<String>,
+    /// What an assistant changes in a draft, until that is in the editor.
+    changing: Option<(String, Change)>,
     /// Whether this is a reply below the conversation it answers, rather than a page.
     inline: bool,
     focus: FocusHandle,
@@ -264,6 +267,7 @@ impl Composer {
             spelling: spelling::Spelling::default(),
             draft: None,
             expected: None,
+            changing: None,
             inline: false,
             focus: cx.focus_handle(),
             saved_revision: 0,
@@ -353,6 +357,11 @@ impl Composer {
         self.expected.as_deref() == Some(draft)
     }
 
+    /// Whether the user is at a message right now, rather than in another program.
+    pub fn is_writing(&self, window: &Window, cx: &App) -> bool {
+        self.draft.is_some() && window.is_window_active() && self.is_focused(window, cx)
+    }
+
     pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
         self.focus.contains_focused(window, cx)
     }
@@ -375,6 +384,40 @@ impl Composer {
         cx: &mut Context<Self>,
     ) {
         self.switch(Target::Saved { account, id }, window, cx);
+    }
+
+    /// Open a draft that an assistant left or changed, and make the change here.
+    pub fn open_changed(
+        &mut self,
+        prepared: Prepared,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(change) = prepared.change {
+            if !self.busy() && self.holds(&prepared.id) {
+                self.change(change, window, cx);
+                return;
+            }
+            self.changing = Some((prepared.id.clone(), change));
+        }
+        self.open_saved(prepared.account, prepared.id, window, cx);
+    }
+
+    fn change(&mut self, change: Change, window: &mut Window, cx: &mut Context<Self>) {
+        for (field, value) in [
+            (&self.to, change.to),
+            (&self.cc, change.cc),
+            (&self.subject, change.subject),
+        ] {
+            if let Some(value) = value {
+                field.update(cx, |field, cx| field.set_value(value, window, cx));
+            }
+        }
+        self.edited(window, cx);
+        let Some(draft) = &self.draft else { return };
+        self.copies_open |= !draft.content.cc.is_empty();
+        let own = reply::own_text(&draft.content.body).len();
+        self.change_text(&vec![(0..own, change.text)], window, cx);
     }
 
     pub const fn has_store(&self) -> bool {
@@ -714,6 +757,11 @@ impl Composer {
         self.sync_identity(window, cx);
         self.refresh_people(cx);
         self.know_people(cx);
+        if let Some((id, change)) = self.changing.take()
+            && self.holds(&id)
+        {
+            self.change(change, window, cx);
+        }
         if start_in_body {
             self.body.update(cx, |body, cx| body.focus(window, cx));
         } else {

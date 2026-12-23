@@ -27,13 +27,14 @@ pub fn dispatch(arguments: &[OsString]) -> Option<ExitCode> {
         [flag, _path, link] if flag == OsStr::new("--config") && is_mail_link(link) => None,
         [flag] if flag == OsStr::new("--internal-evaluate-config") => Some(helper::run()),
         [flag] if flag == OsStr::new("--internal-evaluate-raw") => Some(helper::run_raw()),
+        [command] if command == OsStr::new("mcp") => Some(crate::assistant::run()),
         [flag] if flag == OsStr::new("--version") => {
             println!("mailstronaut {}", env!("CARGO_PKG_VERSION"));
             Some(ExitCode::SUCCESS)
         }
         [flag] if flag == OsStr::new("--help") => {
             println!(
-                "Usage: mailstronaut [--demo | [--background] [--config FILE] | [--config FILE] mailto:ADDRESS | --version | config <init|check|export> [--path FILE] | config reconcile --declared FILE [--path FILE]]"
+                "Usage: mailstronaut [--demo | [--background] [--config FILE] | [--config FILE] mailto:ADDRESS | --version | mcp | config <init|check|export> [--path FILE] | config reconcile --declared FILE [--path FILE]]"
             );
             Some(ExitCode::SUCCESS)
         }

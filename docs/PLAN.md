@@ -860,6 +860,8 @@ Use the [priority/model component mapping](INTERFACE.md#p09-priority-deadlines-a
   dictionaries. [Evidence](evidence/P12-languages.md#spelling-23-december-2026)
 - [x] Translate a message, and what is being written, between any two languages with models that
   run here and are installed one by one. [Evidence](evidence/P12-languages.md#translation-23-december-2026)
+- [x] Let an assistant of the user's choice find and read mail and write drafts in the composer, only if
+  allowed, and never send. [Evidence](evidence/P12-languages.md#assistants-23-december-2026)
 
 ## P11 — v0.1 completion audit
 

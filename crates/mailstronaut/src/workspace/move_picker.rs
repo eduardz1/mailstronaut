@@ -36,7 +36,7 @@ fn destinations<'a>(folders: impl Iterator<Item = &'a Folder>, scope: &Scope) ->
     let mut options: Vec<_> = folders
         .filter(|folder| match scope {
             Scope::Folder { folder: source, .. } => *source != folder.id,
-            Scope::Inbox | Scope::Account(_) => !folder.inbox,
+            Scope::Inbox | Scope::Kept | Scope::Account(_) => !folder.inbox,
         })
         .map(|folder| Destination {
             name: folder.name.clone(),

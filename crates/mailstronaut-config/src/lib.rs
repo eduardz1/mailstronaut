@@ -53,6 +53,9 @@ pub struct Config {
     /// Reading mail in another language.
     #[serde(default)]
     pub translation: Translation,
+    /// Programs that may read the mail for the user.
+    #[serde(default)]
+    pub assistants: Assistants,
     /// Local priority configuration.
     #[serde(default)]
     pub priority: Priority,
@@ -202,6 +205,14 @@ pub struct Translation {
     /// The language to read mail in, such as `en`. Absent or null follows the desktop.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub into: Option<String>,
+}
+/// Assistants on this computer, which reach the mail with `mailstronaut mcp`.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+#[non_exhaustive]
+pub struct Assistants {
+    /// Whether they may search and read mail, and leave drafts.
+    pub enabled: bool,
 }
 /// Default reminder times in local time.
 #[derive(Clone, Debug, Deserialize, Serialize)]

@@ -5,6 +5,7 @@ extern crate gpui_kit as gpui;
 mod account_actions;
 mod accounts;
 mod assets;
+mod assistant;
 mod attachment_portal;
 mod civil;
 mod composer;
@@ -13,6 +14,7 @@ mod config_export;
 mod conversation;
 mod html_reader;
 mod html_worker;
+mod indexes;
 mod instance;
 mod languages;
 #[cfg(test)]
@@ -56,6 +58,8 @@ struct Services {
     sync: gpui::Entity<mail_sync::Session>,
     store: SharedStore,
     previews: attachment_portal::Previews,
+    indexes: indexes::Indexes,
+    desk: assistant::Desk,
 }
 
 gpui::actions!(
@@ -207,6 +211,13 @@ fn main() -> ExitCode {
         None
     };
     let ui_runtime = runtime.clone();
+    let root = directories::BaseDirs::new()
+        .map(|directories| directories.data_local_dir().join("mailstronaut"));
+    let indexes = indexes::Indexes::new(runtime.clone(), root);
+    let (desk, drafts) = assistant::Desk::new(runtime.clone(), indexes.clone());
+    if runtime.block_on(instance.serve(desk.clone())).is_err() {
+        eprintln!("Assistants cannot reach Mailstronaut.");
+    }
     let activations = instance.activations();
     let links = instance.links();
     let disconnected = instance.disconnected();
@@ -228,6 +239,8 @@ fn main() -> ExitCode {
                 sync: cx.new(|_| mail_sync::Session::new(ui_runtime.clone())),
                 store: Arc::new(tokio::sync::OnceCell::new()),
                 previews: crate::attachment_portal::Previews::default(),
+                indexes: indexes.clone(),
+                desk,
             };
             if let Some((declaration, owner)) = &startup {
                 assert!(services.store.set(owner.clone()).is_ok(), "new store owner");
@@ -235,6 +248,7 @@ fn main() -> ExitCode {
                 services.reminders.update(cx, |session, cx| {
                     session.configure(declaration, handle.clone(), cx);
                 });
+                services.desk.configure(declaration, handle.clone());
                 services
                     .sync
                     .update(cx, |session, cx| session.configure(declaration, handle, cx));
@@ -250,7 +264,8 @@ fn main() -> ExitCode {
             });
             let requests = Rc::new(RefCell::new(LifecycleRequests::default()));
             let (wake, receiver) = async_channel::bounded(1);
-            listen_for_links(links, requests.clone(), wake.clone(), cx);
+            listen_for(links, workspace::PendingOpen::Compose, &requests, &wake, cx);
+            listen_for(drafts, workspace::PendingOpen::Draft, &requests, &wake, cx);
             let close_requests = requests.clone();
             let close_wake = wake.clone();
             cx.on_window_closed(move |cx, _| {
@@ -264,12 +279,17 @@ fn main() -> ExitCode {
             let sync_requests = requests.clone();
             let sync_wake = wake.clone();
             cx.subscribe(&services.sync, move |_, event: &mail_sync::Event, cx| {
-                if cx.windows().is_empty()
-                    && let mail_sync::Event::Open(click) = event
-                {
-                    wake_lifecycle(&sync_requests, &sync_wake, |requests| {
-                        requests.target = Some(workspace::PendingOpen::Mail(click.clone()));
-                    });
+                // An open window does all of this itself.
+                if !cx.windows().is_empty() {
+                    return;
+                }
+                match event {
+                    mail_sync::Event::Open(click) => {
+                        wake_lifecycle(&sync_requests, &sync_wake, |requests| {
+                            requests.target = Some(workspace::PendingOpen::Mail(click.clone()));
+                        });
+                    }
+                    mail_sync::Event::Sync(_) => indexes.wake(),
                 }
             })
             .detach();
@@ -307,17 +327,19 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// Show each mail link another application opened, once the window can.
-fn listen_for_links(
-    links: async_channel::Receiver<mailstronaut_core::mailto::Mailto>,
-    requests: Requests,
-    wake: async_channel::Sender<()>,
+/// Show each thing another program sends, such as a mail link, once the window can.
+fn listen_for<T: 'static>(
+    sent: async_channel::Receiver<T>,
+    open: impl Fn(T) -> workspace::PendingOpen + 'static,
+    requests: &Requests,
+    wake: &async_channel::Sender<()>,
     cx: &gpui::App,
 ) {
+    let (requests, wake) = (requests.clone(), wake.clone());
     cx.spawn(async move |_| {
-        while let Ok(link) = links.recv().await {
+        while let Ok(sent) = sent.recv().await {
             wake_lifecycle(&requests, &wake, |requests| {
-                requests.target = Some(workspace::PendingOpen::Compose(link));
+                requests.target = Some(open(sent));
             });
         }
     })

@@ -72,19 +72,20 @@ impl Store {
         if accounts.len() > 256 {
             return Err(Error::InvalidInput);
         }
-        let (account, folder, inbox) = scope.parts(accounts)?;
-        let mut query = self.connection.prepare_cached(
+        let (account, folder, wanted) = scope.parts(accounts)?;
+        let mut query = self.connection.prepare_cached(&format!(
             "SELECT m.id FROM messages m
              WHERE m.account_id IN (SELECT value FROM json_each(?1))
              AND (?2 IS NULL OR m.account_id=?2)
              AND EXISTS(SELECT 1 FROM effective_memberships s JOIN folders f
               ON f.id=s.folder_id AND f.account_id=s.account_id AND f.uidvalidity=s.uidvalidity
               WHERE s.message_id=m.id AND s.account_id=m.account_id
-              AND (?3 IS NULL OR f.id=?3) AND (?4=0 OR f.is_inbox=1))",
-        )?;
+              AND (?3 IS NULL OR f.id=?3) AND {})",
+            super::browse::Scope::wanted("?4")
+        ))?;
         query
             .query_map(
-                rusqlite::params![serde_json::to_string(accounts)?, account, folder, inbox],
+                rusqlite::params![serde_json::to_string(accounts)?, account, folder, wanted],
                 |row| row.get(0),
             )?
             .collect::<Result<_, _>>()
