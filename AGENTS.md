@@ -1,12 +1,12 @@
 # Mailstronaut implementation instructions
 
-This repository currently contains a planning baseline and an executable scaffold,
-not a working email client. The user asked for architecture first. The next feature
-task starts with docs/PLAN.md P01 unless the user explicitly changes that order.
+Mailstronaut is a working email client, heading for v0.1.0.
+Only add features the user asked for, and keep what exists simple: shorten or remove code
+before adding more. Say in comments and documents what is so and why, in plain words, and
+not how it came to be: that is what the history is for.
 
-Read docs/ARCHITECTURE.md, docs/DEPENDENCIES.md and the document for your milestone
-before editing. Preserve the user's requirements: Rust application code, GPUI Kit + Blitz,
-native Wayland and component light/dark themes, local-only lightweight classifier, native Nix configuration,
+Read docs/ARCHITECTURE.md and the document for the part you change before editing.
+Preserve the user's requirements: Rust application code, GPUI Kit + Blitz, native Wayland and component light/dark themes, local-only lightweight classifier, native Nix configuration,
 Home Manager direct use, Nix/Flatpak distribution, and minimal Nix-container CI.
 
 - Develop and run checks through `nix develop`; do not use ambient Cargo/Rust as
@@ -18,7 +18,11 @@ Home Manager direct use, Nix/Flatpak distribution, and minimal Nix-container CI.
   New compiler/backend exceptions require a concrete diagnostic and narrow scope.
 - Root Cargo.toml owns workspace metadata, dependencies and all lint groups.
   Members use `workspace = true` for dependencies/metadata/lints. Keep
-  `members = ["crates/*"]`. Create planned crates only when implemented.
+  `members = ["crates/*"]`.
+- Keep a file to one subject and below about 600 lines, and a function to what fits a
+  screen. Tests longer than 100 lines go beside their module, in `module/tests.rs`.
+- The database is `store/schema.sql`. A change to it raises `VERSION` in `store/schema.rs`
+  and adds a step there; a test compares both ways to the same schema.
 - After Cargo.lock changes, validate cargoHash against fresh vendor staging, even
   for workspace dependency references: staging includes Cargo.lock itself. A
   successful cached build is insufficient. `ci/nix-check.sh` compares workspace
@@ -36,14 +40,14 @@ Home Manager direct use, Nix/Flatpak distribution, and minimal Nix-container CI.
 - After each implemented feature, show an actual current-app screenshot in chat
   from a private native Wayland profile with synthetic mail. Reference screenshots
   stay in ignored target/design-references and must not be committed or shipped.
-- P01/P02 are feasibility gates. No fake HTML pane, alternative engine, plaintext
+- No fake HTML pane, alternative engine, plaintext
   secret fallback, hidden TOML config, remote classifier or untracked model fetch.
 - Never fetch remote email resources by default, execute email scripts, log
   credentials/bodies, or include real mail in tests. Model input is untrusted data.
 - Check off PLAN.md rows only with actual tests/artifacts and a short evidence
   record. Distinguish local checks, CI, GUI/portal/runtime, live auth and distribution.
 
-Routine scaffold checks:
+Routine checks:
 
 ```sh
 nix develop --command bash ci/check.sh
@@ -72,6 +76,5 @@ time per machine. On `ci-py`, use `flock /builds/.mailstronaut-nix-gate.lock`.
 The root disk on `ci-py` is small. A checkout's `target` can be a symlink into
 `/mnt/data/mailstronaut/`; leave everything else on that disk alone.
 
-Once implemented, add milestone-specific tests from PLAN.md. Tests must establish
-behavior, not merely repeat implementation internals. Keep evidence honest about
-unrun remote or user-session acceptance.
+Tests must establish behavior, not merely repeat implementation internals. Say plainly
+which checks were not run.

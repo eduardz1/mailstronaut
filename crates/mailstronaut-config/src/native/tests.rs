@@ -113,7 +113,7 @@ fn ownership_is_set_by_the_deployment_mode() {
 #[test]
 fn expanded_configuration_cannot_export_an_unimportable_oversized_source() {
     let mut config: Config = snix_serde::from_str("{ schemaVersion = 1; }").expect("config");
-    config.locale = Some("x".repeat(crate::MAX_SOURCE_BYTES));
+    config.spelling.dictionaries = Some(vec!["x".repeat(crate::MAX_SOURCE_BYTES)]);
     assert!(
         config.validate().is_empty(),
         "the evaluator permits bounded expansion beyond the source limit"

@@ -1,22 +1,21 @@
-# Native Nix configuration target for P02; the scaffold does not read it yet.
-# Home Manager can link this file directly. Credentials never belong here.
+# A file for ~/.config/mailstronaut/config.nix. All options: docs/CONFIGURATION.md
 {
   schemaVersion = 1;
-  managed = true;
-  locale = "en-GB";
   timeZone = "Europe/Paris";
   appearance = "system";
-  background = {
-    enabled = false;
-    autostart = false;
-  };
-  notifications = {
-    enabled = true;
-    showPreview = false;
-  };
-  priority = {
-    enabled = true;
-    maxTtlHours = 168;
-  };
-  accounts = [ ];
+  background.enabled = true;
+  accounts = [
+    {
+      id = "icloud";
+      provider = "icloud";
+      address = "person@icloud.com";
+      displayName = "Person Example";
+      userName = "person";
+      # The password itself is entered in Settings.
+      auth = {
+        kind = "password";
+        secretRef = "icloud";
+      };
+    }
+  ];
 }

@@ -19,14 +19,20 @@ credentials or any usage data.
 - The sign-in service of an account that uses one, such as Google or Microsoft.
 - The web servers holding a message's remote images, only when you ask for that
   message's images to be loaded.
+- [Libravatar](https://www.libravatar.org), only if you turn on pictures of people. It is sent a hash of
+  the addresses in the lists you look at, from which it can tell those it knows.
 
 There is no telemetry, advertising, crash reporting or analytics. Links open in
 your web browser, which has its own policy.
 
-## Local language models
+## Language models
 
-Priority sorting and search by meaning run on your computer. Your mail is not
-sent to any AI service, and it is not used to train models for anyone else.
+Priority, search by meaning and translation run on your computer. Mailstronaut
+does not send your mail to any AI service, and does not use it to train models.
+
+You can allow an assistant that runs on your computer, such as Claude Code, to
+search and read your mail. This is off unless you turn it on. What such an
+assistant reads goes to whoever runs its model, under their policy.
 
 ## Google accounts
 

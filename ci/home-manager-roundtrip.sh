@@ -83,7 +83,7 @@ keyring_check seed
 private_session bash "$root/experiments/p02-config/ownership-gui.sh" \
     "$mutable/home-path/bin/mailstronaut" "$config" "$work/wayland"
 [[ $(value 'c.sync.pollSeconds') == 120 && $(value 'c.notifications.showPreview') == true ]]
-[[ $(value 'c.sync ? initialDays') == false && $(value 'c.sync ? maxBodyBytes') == false ]]
+[[ $(value 'c.sync ? initialDays') == false ]]
 printf '%s\n' 'OK: native Settings saved, restarted and copied the exact effective export with omitted source defaults'
 
 printf '%s\n' '{ sync.pollSeconds = 240; }' > "$work/override.nix"

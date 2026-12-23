@@ -207,7 +207,7 @@ mod tests {
 
     #[test]
     fn oversized_expansion_is_rejected() {
-        let response = evaluate(b"let s = builtins.concatStringsSep \"\" (builtins.genList (_: \"0123456789\") 110000); in { schemaVersion = 1; locale = s; }");
+        let response = evaluate(b"let s = builtins.concatStringsSep \"\" (builtins.genList (_: \"0123456789\") 110000); in { schemaVersion = 1; spelling.dictionaries = [ s ]; }");
         assert!(matches!(response, Response::Success(_)));
         let bytes = encode(&response).unwrap();
         assert!(bytes.len() <= MAX_RESPONSE_BYTES);
