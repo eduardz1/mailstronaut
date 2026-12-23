@@ -31,7 +31,8 @@ What Mailstronaut has to be, and what is still open. What is done is described i
 With real accounts:
 
 - [x] Attachments sent, received and forwarded with Gmail, iCloud, INRIA and UPPA.
-- [ ] An invitation from Google Calendar and one from Outlook, whose organiser sees the answer.
+- [x] An invitation from Google Calendar, whose organiser sees the answer.
+- [ ] The same with an invitation from Outlook.
 - [ ] What happens when consent at Google was withdrawn or has expired.
 
 On a real desktop. All of this passes in a private test session only, with the dialogs of GTK for files:
