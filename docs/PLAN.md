@@ -66,7 +66,7 @@ Good to improve, but no reason to wait:
 
 - Everybody has to register their own client with Google to use Gmail. Shipping one registration for
   all needs a review by Google.
-- A screen reader reads the text alternative of a message (More → View as plain text), not the page.
+- A screen reader gets a message as one text, without its headings, tables and links.
 - Search by meaning also finds something for subjects that no mail is about ([SEARCH.md](SEARCH.md)).
 - A request that somebody else has to answer can be taken for one to the reader
   ([CLASSIFIER.md](CLASSIFIER.md)).

@@ -1,3 +1,5 @@
+<img src="assets/icon.svg" alt="" width="96">
+
 # Mailstronaut
 
 An email client for Linux that keeps your mail, and everything it works out about it, on your

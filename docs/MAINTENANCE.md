@@ -44,7 +44,7 @@ schema.
 Before syncing a restored outbox, check any mail previously marked as having
 an unknown delivery outcome against the provider's Sent folder. Review the
 original delivery status before choosing to send again.
-[Delivery and retry behavior](DELIVERY.md)
+[How sending works](ARCHITECTURE.md#sending)
 
 ## Cache, accounts and Thunderbird mail
 
