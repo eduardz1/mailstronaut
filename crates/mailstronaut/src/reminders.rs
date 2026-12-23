@@ -17,7 +17,6 @@ use gpui::component::{
     alert::Alert,
     button::{Button, ButtonVariants as _},
     date_picker::{DatePicker, DatePickerState, DateTime},
-    description_list::DescriptionList,
     empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle},
     label::Label,
     time_field::TimePrecision,
@@ -271,12 +270,7 @@ impl Reminders {
         .detach();
     }
 
-    fn row(
-        index: usize,
-        record: &Reminder,
-        columns: usize,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
+    fn row(index: usize, record: &Reminder, cx: &Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
         let state = match record.state {
             State::Pending if record.due_at <= now() => "Overdue",
@@ -286,9 +280,11 @@ impl Reminders {
             State::Cancelled => "Cancelled",
             State::Unavailable => "Original unavailable",
         };
+        let when = crate::mailbox::dates::date(record.due_at, &record.time_zone);
         let (open, cancel, retry) = (record.clone(), record.clone(), record.clone());
         let reschedule = record.clone();
         div()
+            .id(("reminder", index))
             .flex()
             .flex_col()
             .gap_1()
@@ -298,11 +294,10 @@ impl Reminders {
             .border_color(cx.theme().border)
             .child(Label::new(record.title.clone()).truncate())
             .child(
-                Label::new(format!("{state} · {}", record.account))
+                Label::new(format!("{state} · {when} · {}", record.account))
                     .text_xs()
                     .text_color(muted),
             )
-            .child(Self::details(record, columns))
             .when(!record.available, |view| {
                 view.child(
                     Label::new("The original message is no longer available.")
@@ -361,32 +356,10 @@ impl Reminders {
                     ),
             )
     }
-
-    fn details(record: &Reminder, columns: usize) -> DescriptionList {
-        let utc = chrono::DateTime::from_timestamp(record.due_at, 0).map_or_else(
-            || "Unavailable".into(),
-            |at| at.format("%Y-%m-%d %H:%M UTC").to_string(),
-        );
-        DescriptionList::vertical()
-            .columns(columns)
-            .item(
-                "Local time",
-                reminders::display(record.due_at, &record.time_zone)
-                    .unwrap_or_else(|_| "Unavailable".into()),
-                1,
-            )
-            .item("Time zone", record.time_zone.clone(), 1)
-            .item("UTC", utc, 1)
-    }
 }
 
 impl Render for Reminders {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let columns = if window.viewport_size().width < gpui::px(1100.) {
-            1
-        } else {
-            3
-        };
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let session = self.session.read(cx);
         let (records, status) = (session.records.clone(), session.status.clone());
         div()
@@ -429,7 +402,7 @@ impl Render for Reminders {
                 records
                     .iter()
                     .enumerate()
-                    .map(|(index, record)| Self::row(index, record, columns, cx)),
+                    .map(|(index, record)| Self::row(index, record, cx)),
             )
     }
 }

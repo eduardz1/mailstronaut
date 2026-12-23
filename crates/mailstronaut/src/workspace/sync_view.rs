@@ -201,10 +201,14 @@ impl Workspace {
         StatusBar::new()
             .px_4()
             .text_xs()
-            .left(status)
+            .left(Label::new(status))
             .when(
                 queued > 0 && self.view == View::Inbox && !self.query.trim().is_empty(),
-                |bar| bar.left(format!("Search is still reading {queued} messages")),
+                |bar| {
+                    bar.left(Label::new(format!(
+                        "Search is still reading {queued} messages"
+                    )))
+                },
             )
             .children(self.sync.partial.iter().take(1).map(|account| {
                 Label::new(format!(
