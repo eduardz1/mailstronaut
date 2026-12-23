@@ -1,14 +1,15 @@
 //! Standard GPUI Kit list; selection never authorizes reading a message.
 
 use std::{
-    cmp::Ordering,
     collections::{HashMap, HashSet},
+    ops::Range,
     rc::Rc,
 };
 
 use gpui::base::StyledExt;
 use gpui::component::{
     ActiveTheme as _, Icon, IconName, IndexPath, Sizable as _,
+    avatar::Avatar,
     button::{Button, ButtonVariants as _},
     empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle},
     label::Label,
@@ -26,7 +27,7 @@ use mailstronaut_mail::imap::FlagChange;
 use mailstronaut_search::excerpt::BodyExcerpt;
 
 const ROW_HEIGHT: Pixels = px(78.);
-const SECTION_HEIGHT: Pixels = px(28.);
+const SECTION_HEIGHT: Pixels = px(32.);
 
 #[derive(Clone)]
 pub struct Row {
@@ -44,6 +45,7 @@ pub struct Row {
     /// This original's own flags, separate from the group's unread count.
     pub seen: bool,
     pub starred: bool,
+    pub files: bool,
     /// When it leaves the priority group, if it is in it.
     pub expires_at: Option<i64>,
 }
@@ -63,6 +65,7 @@ impl From<mailstronaut_core::store::conversations::Summary> for Row {
             received_at: row.latest.received_at,
             seen: row.latest.seen,
             starred: row.latest.starred,
+            files: row.files,
             expires_at: None,
         }
     }
@@ -74,6 +77,11 @@ impl Row {
         self.recipients
             .as_ref()
             .map_or_else(|| self.sender.clone(), |people| format!("To {people}"))
+    }
+
+    /// The name on the picture beside the row.
+    fn face(&self) -> String {
+        face(self.recipients.as_deref().unwrap_or(&self.sender))
     }
 
     fn accessibility_label(&self, received: &str, priority: bool, due: Option<&str>) -> String {
@@ -96,6 +104,9 @@ impl Row {
         if self.starred {
             fields.push("starred");
         }
+        if self.files {
+            fields.push("has files");
+        }
         fields.extend(due);
         if !self.preview.is_empty() {
             fields.push(&self.preview);
@@ -117,6 +128,15 @@ impl Row {
                 _ => self.id == other.id,
             }
     }
+}
+
+/// A name for an avatar, which makes initials of its words: "Lamp & Lens" is LL, not L&.
+pub fn face(name: &str) -> String {
+    name.split_whitespace()
+        .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()))
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Internal metadata cursor; batches never become user-facing pages.
@@ -155,6 +175,25 @@ pub fn short_date(timestamp: i64, zone: &str, today: chrono::NaiveDate) -> Strin
         2..=6 => "%A",
         _ if date.year() == today.year() => "%-d %b",
         _ => "%-d %b %Y",
+    };
+    date.format(format).to_string()
+}
+
+/// The heading a row belongs under: the further back, the coarser.
+fn date_heading(timestamp: i64, zone: &str, today: chrono::NaiveDate) -> String {
+    use chrono::Datelike as _;
+    let Some(date) = civil(timestamp, zone).map(|date| date.date_naive()) else {
+        return "Undated".into();
+    };
+    let week = |date: chrono::NaiveDate| date.week(chrono::Weekday::Mon).first_day();
+    let format = match (today - date).num_days() {
+        ..=0 => "Today",
+        1 => "Yesterday",
+        _ if week(date) == week(today) => "This week",
+        _ if week(date) == week(today) - chrono::Days::new(7) => "Last week",
+        _ if date.year() != today.year() => "%B %Y",
+        _ if date.month() == today.month() => "Earlier this month",
+        _ => "%B",
     };
     date.format(format).to_string()
 }
@@ -274,6 +313,8 @@ pub struct Priority {
 )]
 pub struct Rows {
     pub items: Vec<Row>,
+    /// Headings over runs of `items`, unless those are matches of a search.
+    pub dates: Vec<(String, Range<usize>)>,
     /// The priority group, shown above the mailbox only when it has something in it.
     pub priority: Priority,
     /// Mail that is about the search without containing its words, below what does.
@@ -320,7 +361,7 @@ impl Rows {
     /// What to read once `open` has left the list: the next conversation, else the previous.
     pub fn neighbour(&self, open: &Row) -> Option<IndexPath> {
         let places = || {
-            (0..=self.mailbox_section() + 1).flat_map(|section| {
+            (0..self.sections()).flat_map(|section| {
                 (0..self.section(section).len())
                     .map(move |row| IndexPath::new(row).section(section))
             })
@@ -373,6 +414,23 @@ impl Rows {
             }
             self.items.push(row);
         }
+        self.set_dates();
+    }
+
+    /// Mail is listed by date, so equal headings are next to each other.
+    fn set_dates(&mut self) {
+        self.dates.clear();
+        if self.searching {
+            return;
+        }
+        let today = mailbox_today(&self.time_zone);
+        for (index, row) in self.items.iter().enumerate() {
+            let heading = date_heading(row.received_at, &self.time_zone, today);
+            match self.dates.last_mut() {
+                Some((last, rows)) if *last == heading => rows.end = index + 1,
+                _ => self.dates.push((heading, index..index + 1)),
+            }
+        }
     }
 
     /// Reading ends a message's priority, but moving its row away the moment it opens would
@@ -413,32 +471,20 @@ impl Rows {
     }
 
     fn positions(&self) -> impl Iterator<Item = (&Row, Pixels)> {
-        let header = if self.priority.rows.is_empty() && !self.shows_related() {
-            px(0.)
-        } else {
+        let header = if self.has_headings() {
             SECTION_HEIGHT
-        };
-        let mailbox = if self.priority.rows.is_empty() {
-            header
         } else {
-            self.priority
-                .rows
-                .iter()
-                .fold(header, |y, _| y + ROW_HEIGHT)
-                + header
+            px(0.)
         };
-        let positions = || {
-            move |y: &mut Pixels, row| {
-                let here = *y;
-                *y += ROW_HEIGHT;
-                Some((row, here))
-            }
-        };
-        self.priority
-            .rows
-            .iter()
-            .scan(header, positions())
-            .chain(self.items.iter().scan(mailbox, positions()))
+        let mut y = px(0.);
+        (0..self.sections()).flat_map(move |section| {
+            let first = y + header;
+            let rows = self.section(section);
+            y = first + ROW_HEIGHT * rows.len();
+            rows.iter()
+                .enumerate()
+                .map(move |(row, item)| (item, first + ROW_HEIGHT * row))
+        })
     }
 
     fn anchor(&self, offset: Pixels) -> Option<(Row, Pixels)> {
@@ -461,9 +507,24 @@ impl Rows {
             .map(|(_, y)| -y - anchor.1)
     }
 
-    /// The mailbox section comes second whenever the priority group is shown.
+    /// The mailbox comes second whenever the priority group is shown.
     const fn mailbox_section(&self) -> usize {
         if self.priority.rows.is_empty() { 0 } else { 1 }
+    }
+
+    /// Where related mail is, or would be.
+    fn related_section(&self) -> usize {
+        self.mailbox_section() + self.dates.len().max(1)
+    }
+
+    fn sections(&self) -> usize {
+        self.related_section() + usize::from(self.shows_related())
+    }
+
+    /// The list gives every section the first one's header height, so either all of them have
+    /// a heading or none does.
+    const fn has_headings(&self) -> bool {
+        !self.priority.rows.is_empty() || !self.dates.is_empty() || self.shows_related()
     }
 
     pub fn row(&self, index: IndexPath) -> Option<&Row> {
@@ -471,24 +532,24 @@ impl Rows {
     }
 
     fn section(&self, section: usize) -> &[Row] {
-        match section.cmp(&self.mailbox_section()) {
-            Ordering::Less => &self.priority.rows,
-            Ordering::Equal => &self.items,
-            Ordering::Greater => &self.related,
+        if section >= self.related_section() {
+            return &self.related;
         }
+        let Some(group) = section.checked_sub(self.mailbox_section()) else {
+            return &self.priority.rows;
+        };
+        self.dates
+            .get(group)
+            .map_or(&self.items[..], |(_, rows)| &self.items[rows.clone()])
     }
 
     fn position(&self, row: Row, aliases: &HashMap<i64, i64>) -> Option<IndexPath> {
         let row = row.resolve_merge(aliases);
-        let find = |rows: &[Row]| rows.iter().position(|other| other.same_group(&row));
-        let mailbox = self.mailbox_section();
-        [
-            (0, &self.priority.rows),
-            (mailbox, &self.items),
-            (mailbox + 1, &self.related),
-        ]
-        .into_iter()
-        .find_map(|(section, rows)| Some(IndexPath::new(find(rows)?).section(section)))
+        (0..self.sections()).find_map(|section| {
+            let mut rows = self.section(section).iter();
+            let found = rows.position(|other| other.same_group(&row))?;
+            Some(IndexPath::new(found).section(section))
+        })
     }
 }
 
@@ -529,6 +590,7 @@ pub fn replace_with_priority(
     rows.retain(|row| !priority.rows.iter().any(|other| other.same_group(row)));
     let related = std::mem::take(&mut list.delegate_mut().related);
     list.delegate_mut().items = rows;
+    list.delegate_mut().set_dates();
     list.delegate_mut().relate(related);
     list.delegate_mut().priority = priority;
     list.delegate_mut().loading = false;
@@ -547,7 +609,7 @@ impl ListDelegate for Rows {
     type Item = ListItem;
 
     fn sections_count(&self, _: &App) -> usize {
-        self.mailbox_section() + 1 + usize::from(self.shows_related())
+        self.sections()
     }
 
     fn items_count(&self, section: usize, _: &App) -> usize {
@@ -560,25 +622,19 @@ impl ListDelegate for Rows {
         _: &mut Window,
         cx: &mut Context<ListState<Self>>,
     ) -> Option<impl IntoElement> {
-        let mailbox = self.mailbox_section();
-        let (title, show_all) = if section > mailbox {
-            ("Related", None)
-        } else if self.priority.rows.is_empty() {
-            // The list gives every section the first one's header height, so either all of
-            // them have a header or none does.
-            if !self.shows_related() {
-                return None;
-            }
-            ("Matches", None)
-        } else if section == mailbox {
-            ("Everything else", None)
+        if !self.has_headings() {
+            return None;
+        }
+        let mut show_all = None;
+        let title = if section >= self.related_section() {
+            "Related".into()
+        } else if let Some(group) = section.checked_sub(self.mailbox_section()) {
+            self.dates
+                .get(group)
+                .map_or_else(|| "Matches".into(), |(heading, _)| heading.clone())
         } else {
-            let show_all = self
-                .priority
-                .more
-                .then(|| self.on_show_all.clone())
-                .flatten();
-            ("Needs attention", show_all)
+            show_all = self.on_show_all.clone().filter(|_| self.priority.more);
+            "Needs attention".to_owned()
         };
         Some(
             div()
@@ -588,11 +644,14 @@ impl ListDelegate for Rows {
                 .items_center()
                 .justify_between()
                 .px_4()
-                .py_1()
                 .border_b_1()
                 .border_color(cx.theme().border)
-                .bg(cx.theme().muted)
-                .child(Label::new(title).text_xs().font_semibold())
+                .child(
+                    Label::new(title)
+                        .text_xs()
+                        .font_semibold()
+                        .text_color(cx.theme().muted_foreground),
+                )
                 .when_some(show_all, |view, show_all| {
                     view.child(
                         Button::new("show-all-priority")
@@ -650,6 +709,7 @@ impl ListDelegate for Rows {
                         .pr_4()
                         .py_2()
                         .child(unread_mark(row.unread > 0, cx))
+                        .child(Avatar::new().with_size(px(32.)).name(row.face()))
                         .child(
                             div()
                                 .flex_1()
@@ -731,8 +791,8 @@ impl ListDelegate for Rows {
 
 /// A dot beside unread mail, in a column of its own so that every sender lines up.
 fn unread_mark(unread: bool, cx: &App) -> impl IntoElement {
-    div().flex_none().w_2().pt_1p5().when(unread, |view| {
-        view.child(div().size_2().rounded_full().bg(cx.theme().primary))
+    div().flex_none().w_2().pt_3().when(unread, |view| {
+        view.child(div().size_2().rounded_full().bg(cx.theme().blue))
     })
 }
 
@@ -781,6 +841,13 @@ fn row_subject(
         )
         .when(row.messages > 1, |view| {
             view.child(Tag::secondary().small().child(row.messages.to_string()))
+        })
+        .when(row.files, |view| {
+            view.child(
+                Icon::new(gpui::assets::IconName::Paperclip)
+                    .xsmall()
+                    .text_color(cx.theme().muted_foreground),
+            )
         })
         .when(row.starred, |view| {
             view.child(
@@ -872,6 +939,7 @@ mod tests {
             received_at: id,
             seen: false,
             starred: false,
+            files: false,
             expires_at: None,
         }
     }
@@ -1009,6 +1077,55 @@ mod tests {
     }
 
     #[test]
+    fn rows_are_listed_under_how_long_ago_they_came_except_in_a_search() {
+        let today: chrono::NaiveDate = "2026-12-23".parse().expect("a Wednesday");
+        for (days, expected) in [
+            (0, "Today"),
+            (1, "Yesterday"),
+            (2, "This week"),
+            (3, "Last week"),
+            (9, "Last week"),
+            (10, "Earlier this month"),
+            (23, "November"),
+            (400, "November 2025"),
+        ] {
+            let noon = (today - chrono::Days::new(days))
+                .and_hms_opt(12, 0, 0)
+                .expect("noon");
+            assert_eq!(
+                super::date_heading(noon.and_utc().timestamp(), "Europe/Rome", today),
+                expected
+            );
+        }
+        let now = chrono::Utc::now().timestamp();
+        let mut rows = Rows::default();
+        let old = |id| Row {
+            received_at: id,
+            ..row("a", id, None)
+        };
+        let recent = Row {
+            received_at: now,
+            ..row("a", 1000, None)
+        };
+        rows.append(vec![recent, old(3), old(2)]);
+        assert_eq!(rows.sections(), 2);
+        assert_eq!(rows.section(1).len(), 2);
+        let place = rows.position(old(2), &HashMap::new()).expect("place");
+        assert_eq!((place.section, place.row), (1, 1));
+        let offsets: Vec<_> = rows.positions().map(|(_, y)| y).collect();
+        assert_eq!(offsets, [px(32.), px(142.), px(220.)]);
+        rows.searching = true;
+        rows.set_dates();
+        assert!(!rows.has_headings() && rows.sections() == 1);
+    }
+
+    #[test]
+    fn an_avatar_shows_initials_of_words() {
+        assert_eq!(super::face("Lamp & Lens"), "Lamp Lens");
+        assert_eq!(super::face("\"Ada Rossi\""), "Ada Rossi");
+    }
+
+    #[test]
     fn a_refresh_keeps_the_visible_original_and_intra_row_offset() {
         let mut rows = Rows {
             items: (1..=10).map(|id| row("a", id, None)).collect(),
@@ -1025,7 +1142,7 @@ mod tests {
         rows.priority.rows.push(row("b", 12, None));
         assert_eq!(
             rows.anchored_offset(anchor, &HashMap::new()),
-            Some(-px(412.))
+            Some(-px(420.))
         );
         assert!(
             rows.anchor(px(0.)).is_none(),
@@ -1053,7 +1170,7 @@ mod tests {
         );
         assert_eq!(
             rows.anchored_offset(anchor.clone(), &aliases),
-            Some(-px(168.))
+            Some(-px(172.))
         );
         assert!(rows.priority.rows.iter().all(|row| !row.seen));
         rows.priority.rows[1].account = "b".into();

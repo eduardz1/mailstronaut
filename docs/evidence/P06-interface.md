@@ -36,3 +36,28 @@ closed without a word.
 ![A reply under its conversation](artifacts/p06-interface/reply-in-place.png)
 
 ![An older message open, dark theme](artifacts/p06-interface/conversation-dark.png)
+
+## 3. Looks, and writing with emphasis and lists
+
+| Found | Now |
+| --- | --- |
+| A title bar and a search bar took two rows | One bar with Compose, search and the window's buttons. |
+| Black was the colour of everything important | One blue for what is chosen, unread or the main action, in both themes. |
+| Every folder of every account was listed | Accounts start folded and show how much is unread. |
+| Rows were three lines of text | Initials of the sender, a paper clip for files, and headings from "Today" to "November 2025". |
+| A greyed Links button on mail without links | It is there only when there are links. |
+| The composer knew only plain text | Bold, italic, underline, strikethrough, bulleted and numbered lists, by button or while typing. |
+
+Lists are made by typing: "- " becomes a bullet, numbers stay in order when an item is added,
+and Tab nests. Undo brings text back with its formatting, and so does reopening a draft.
+Formatted mail is sent with the same words in plain text beside it; both parts were read back
+with an independent decoder in the tests, with and without attached files.
+
+Mail cached before this version is searched for files in the background, ten messages at a
+time from the newest on.
+
+![The mailbox](artifacts/p06-interface/mailbox-light.png)
+
+![The mailbox, dark theme](artifacts/p06-interface/mailbox-dark.png)
+
+![Writing with emphasis and lists](artifacts/p06-interface/formatting.png)

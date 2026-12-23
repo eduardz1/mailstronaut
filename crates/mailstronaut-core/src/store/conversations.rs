@@ -337,6 +337,8 @@ pub struct Summary {
     pub unread: u32,
     /// Any inbox member is starred.
     pub starred: bool,
+    /// Any member in the list has files.
+    pub files: bool,
     /// Whom the latest message is for, only in a folder of mail the reader wrote.
     pub recipients: Option<String>,
 }

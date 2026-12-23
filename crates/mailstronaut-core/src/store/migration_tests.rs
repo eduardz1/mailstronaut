@@ -14,7 +14,7 @@ fn upgrading_schema_sixteen_starts_existing_accounts_without_move_warnings() {
     drop(store);
     let database = Connection::open(root.path().join("mail.sqlite3")).expect("database");
     database
-        .execute_batch("ALTER TABLE accounts DROP COLUMN move_unavailable; PRAGMA user_version=16;")
+        .execute_batch("ALTER TABLE accounts DROP COLUMN move_unavailable; DROP INDEX files_unknown; ALTER TABLE messages DROP COLUMN files; PRAGMA user_version=16;")
         .expect("schema sixteen");
     drop(database);
     let upgraded = Store::open(root.path()).expect("upgrade");
@@ -352,7 +352,7 @@ fn upgrading_schema_seventeen_takes_links_out_of_stored_previews() {
               VALUES (1,'a','','https://example.test/ Hello','x',0,''),(2,'a','','','y',0,'');
              INSERT INTO message_search(rowid,subject,addresses,body)
               VALUES (1,'','','https://example.test/ Hello Ada'),(2,'','','Encrypted');
-             PRAGMA user_version=17;",
+             DROP INDEX files_unknown; ALTER TABLE messages DROP COLUMN files; PRAGMA user_version=17;",
         )
         .expect("schema seventeen");
     drop(database);

@@ -1,5 +1,6 @@
-//! Native plain-text composer over the durable draft and outbox store.
+//! Native composer over the durable draft and outbox store.
 
+mod format;
 mod lists;
 mod recipients;
 
@@ -15,7 +16,7 @@ use gpui::component::{
     },
     button::{Button, ButtonVariant, ButtonVariants as _},
     empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle},
-    input::{Input, InputEvent, InputState, Textarea, TextareaState},
+    input::{Input, InputEvent, InputState, TextareaState},
     label::Label,
     resizable::{h_resizable, resizable_panel},
     select::{SearchableVec, Select, SelectEvent, SelectState},
@@ -125,6 +126,7 @@ pub struct Composer {
     bcc: Entity<InputState>,
     subject: Entity<InputState>,
     body: Entity<TextareaState>,
+    formatting: format::Formatting,
     draft: Option<Draft>,
     /// The draft in the editor, or the one being opened.
     expected: Option<String>,
@@ -181,13 +183,14 @@ impl Composer {
             Some("Composer"),
         )]);
         recipients::init(cx);
+        format::init(cx);
         let line = |placeholder: &'static str, window: &mut Window, cx: &mut Context<Self>| {
             cx.new(|cx| InputState::new(window, cx).placeholder(placeholder))
         };
         let to = line("Name or address", window, cx);
         let cc = line("Copy recipients", window, cx);
         let bcc = line("Blind copy recipients", window, cx);
-        let subject = line("Subject", window, cx);
+        let subject = line("", window, cx);
         let suggestions = [&to, &cc, &bcc].map(|field| recipients::list(field, window, cx));
         let body = cx.new(|cx| TextareaState::new(window, cx));
         let identity = cx.new(|cx| {
@@ -222,6 +225,8 @@ impl Composer {
                 }
             }),
         );
+        // The cursor moved, or the text changed.
+        subscriptions.push(cx.observe(&body, |this, _, cx| this.look_again(cx)));
         subscriptions.push(cx.subscribe_in(
             &identity,
             window,
@@ -251,6 +256,7 @@ impl Composer {
             bcc,
             subject,
             body,
+            formatting: format::Formatting::default(),
             draft: None,
             expected: None,
             inline: false,
@@ -516,7 +522,7 @@ impl Composer {
         cx.notify();
     }
 
-    fn edited(&mut self, window: &Window, cx: &mut Context<Self>) {
+    fn edited(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (to, cc, bcc, subject, body) = (
             self.to.read(cx).value().to_string(),
             self.cc.read(cx).value().to_string(),
@@ -540,9 +546,24 @@ impl Composer {
         content.cc = cc;
         content.bcc = bcc;
         content.subject = subject;
-        content.body = body;
+        let typed = content.body != body;
+        // A single space may have completed the mark of a list.
+        let grown = body.len() == content.body.len() + 1;
+        if typed {
+            let cursor = self.body.read(cx).cursor();
+            content.styles = self
+                .formatting
+                .follow(&content.styles, &content.body, &body, cursor);
+            content.body = body;
+        }
         draft.revision = draft.revision.saturating_add(1);
         self.status = "Saving…".into();
+        if typed {
+            self.show_styles(cx);
+            if grown {
+                self.begin_list(window, cx);
+            }
+        }
         self.schedule_autosave(window, cx);
         cx.notify();
     }
@@ -685,6 +706,7 @@ impl Composer {
         self.expected = Some(draft.id.clone());
         self.draft = Some(draft);
         self.status = if stored { "Saved locally." } else { "" }.into();
+        self.reset_formatting(cx);
         self.sync_identity(window, cx);
         self.refresh_people(cx);
         if start_in_body {
@@ -1230,6 +1252,7 @@ impl Composer {
                     .disabled(busy)
                     .on_click(cx.listener(|this, _, window, cx| this.attach(window, cx))),
             )
+            .content(self.format_buttons(cx))
             .content(
                 div().flex_1().min_w_0().px_2().child(
                     Label::new(self.status.clone())
@@ -1368,16 +1391,12 @@ impl Composer {
             .flex_col()
             .child(self.fields(cx))
             .child(
-                div().flex_1().min_h_0().px_3().pt_2().child(
-                    Textarea::new(&self.body)
-                        .appearance(false)
-                        .bordered(false)
-                        .aria_label("Message body")
-                        .accessibility_id("message-body")
-                        .h_full()
-                        .w_full()
-                        .disabled(self.busy()),
-                ),
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .px_3()
+                    .pt_2()
+                    .child(self.text_area(cx)),
             )
             .when(!draft.content.quote.is_empty(), |view| {
                 view.child(
@@ -1431,6 +1450,7 @@ impl Composer {
             body.set_selected_range(cursor..cursor, cx);
             body.focus(window, cx);
         });
+        self.show_styles(cx);
         self.schedule_autosave(window, cx);
         cx.notify();
     }

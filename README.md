@@ -74,7 +74,9 @@ a folder also includes it in synchronization. Cached conversations load as you s
 A conversation opens at its newest message, with the others, including your own answers, as
 lines above and below it. Choose a line to read that message instead. "…" shows the earlier
 message quoted in a reply. Reply opens under the conversation: Ctrl+Enter sends, Escape puts
-the draft away. The arrow beside the recipients shows all addresses. Folder changes and
+the draft away. While writing, Ctrl+B, Ctrl+I, Ctrl+U and Ctrl+Shift+X emphasise, and "- "
+or "1. " begins a list: Enter goes on with it, Tab nests, Enter on an empty item ends it.
+The arrow beside the recipients shows all addresses. Folder changes and
 paging never mark mail Seen.
 
 The native text reader uses GPUI Kit's read-only multiline component. Use

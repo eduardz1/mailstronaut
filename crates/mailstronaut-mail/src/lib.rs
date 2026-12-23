@@ -10,6 +10,12 @@ mod tls;
 /// Typed MIME construction; only explicit submission sends frozen message bytes.
 pub mod compose;
 
+/// Plain text as a page.
+pub mod page;
+
+/// Marks and lists in a message being written.
+pub mod rich;
+
 /// Required-TLS SMTP submission of immutable MIME, with explicit ambiguity results.
 pub mod smtp;
 

@@ -151,7 +151,8 @@ SELECT p.id,p.account_id,p.subject,p.sender,p.preview,p.received_at,
  AND EXISTS(SELECT 1 FROM memberships s JOIN folders f ON f.id=s.folder_id AND f.account_id=s.account_id AND f.uidvalidity=s.uidvalidity WHERE s.account_id=cm.account_id AND s.message_id=cm.message_id)) END,
  (SELECT COUNT(*) FROM {members} WHERE EXISTS(SELECT 1 FROM {member} AND s.seen=0)),
  (SELECT COALESCE(MAX(EXISTS(SELECT 1 FROM {member} AND s.starred=1)),0) FROM {members}),
- (SELECT MAX(f.is_inbox) FROM {own})
+ (SELECT MAX(f.is_inbox) FROM {own}),
+ (SELECT COALESCE(MAX(EXISTS(SELECT 1 FROM {member}) AND (SELECT files FROM messages WHERE id=g.id)),0) FROM {members})
 FROM page p ORDER BY p.received_at DESC,p.id DESC")
 }
 
@@ -194,7 +195,7 @@ impl PageQuery {
     fn sql(&self) -> String {
         format!("
 WITH {hits}inbox AS (
- SELECT m.id,m.account_id,m.subject,m.sender,m.preview,m.received_at,MIN(s.seen) AS seen,MAX(s.starred) AS starred,MAX(f.is_inbox) AS inbox,
+ SELECT m.id,m.account_id,m.subject,m.sender,m.preview,m.received_at,m.files,MIN(s.seen) AS seen,MAX(s.starred) AS starred,MAX(f.is_inbox) AS inbox,
  ((?9 IS NULL OR m.received_at>=?9) AND (?10 IS NULL OR m.received_at<?10)
  AND CASE WHEN ?11='' THEN 1 ELSE instr(lower({sender_text}),lower(?11))>0 END) AND {matches}
  FROM {source} JOIN effective_memberships s ON s.message_id=m.id AND s.account_id=m.account_id
@@ -209,6 +210,7 @@ WITH {hits}inbox AS (
 ), ranked AS (
  SELECT *,SUM(NOT seen) OVER(PARTITION BY account_id,group_key) AS unread_count,
  MAX(starred) OVER(PARTITION BY account_id,group_key) AS thread_starred,
+ COALESCE(MAX(files) OVER(PARTITION BY account_id,group_key),0) AS thread_files,
  MAX(matches) OVER(PARTITION BY account_id,group_key) AS any_match,
  ROW_NUMBER() OVER(PARTITION BY account_id,group_key ORDER BY matches DESC,{member_order}received_at DESC,id DESC) AS position FROM tagged
 )
@@ -216,7 +218,7 @@ SELECT id,account_id,subject,sender,preview,received_at,seen,starred,conversatio
  CASE WHEN conversation IS NULL THEN 1 ELSE (
  SELECT COUNT(*) FROM conversation_members cm WHERE cm.account_id=r.account_id AND cm.conversation_id=r.conversation
  AND EXISTS(SELECT 1 FROM memberships s JOIN folders f ON f.id=s.folder_id AND f.account_id=s.account_id AND f.uidvalidity=s.uidvalidity WHERE s.account_id=cm.account_id AND s.message_id=cm.message_id)) END,
- unread_count,thread_starred,inbox FROM ranked r
+ unread_count,thread_starred,inbox,thread_files FROM ranked r
 WHERE position=1 AND any_match=1 AND {after}
 ORDER BY {order} LIMIT ?4",
             hits = self.hits,
@@ -513,6 +515,7 @@ impl Store {
                         cached_messages: row.get(9)?,
                         unread: row.get(10)?,
                         starred: row.get(11)?,
+                        files: row.get(13)?,
                         recipients: None,
                     })
                 },
@@ -884,6 +887,7 @@ mod tests {
                 row.cached_messages,
                 row.unread,
                 row.starred,
+                row.files,
             ),
         )
     }
@@ -1027,8 +1031,13 @@ mod tests {
             // Equal dates, so ties have to break the same way too.
             let received_at = i64::try_from(next() % 40).expect("date");
             let thread = next() % 12;
+            let file = if next() % 6 == 0 {
+                "Content-Type: application/pdf\r\nContent-Disposition: attachment; filename=a.pdf\r\n"
+            } else {
+                ""
+            };
             let raw = format!(
-                "From: sender@example.test\r\nTo: reader@example.test\r\nSubject: Thread {thread}\r\nMessage-ID: <{uid}@{account}.test>\r\nReferences: <root{thread}@{account}.test>\r\n\r\nBody {uid}."
+                "From: sender@example.test\r\nTo: reader@example.test\r\nSubject: Thread {thread}\r\nMessage-ID: <{uid}@{account}.test>\r\nReferences: <root{thread}@{account}.test>\r\n{file}\r\nBody {uid}."
             );
             let flags = Flags {
                 seen: next() % 3 == 0,
@@ -1081,6 +1090,31 @@ mod tests {
         }
         add_pending_intentions(&mut store, &messages);
         (root, store, folders)
+    }
+
+    #[test]
+    fn mail_cached_before_files_were_recorded_is_looked_at_once() {
+        let (_root, store, _) = random_mailbox(5);
+        let with_files = |store: &Store| {
+            store
+                .conversation_inbox(&["a".into(), "b".into()], None, 100)
+                .expect("inbox")
+                .iter()
+                .filter(|row| row.files)
+                .count()
+        };
+        let known = with_files(&store);
+        assert!(known > 0);
+        store
+            .connection
+            .execute("UPDATE messages SET files=NULL", [])
+            .expect("older schema");
+        assert_eq!(with_files(&store), 0);
+        let mut rounds = 0;
+        while store.look_for_files(50).expect("look") {
+            rounds += 1;
+        }
+        assert_eq!((with_files(&store), rounds), (known, 4), "180 messages");
     }
 
     #[test]
