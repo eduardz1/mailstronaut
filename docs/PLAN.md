@@ -34,7 +34,7 @@ With real accounts:
 - [ ] An invitation from Google Calendar and one from Outlook, whose organiser sees the answer.
 - [ ] What happens when consent at Google was withdrawn or has expired.
 
-On a real desktop. All of this passes in a private test session only:
+On a real desktop. All of this passes in a private test session only, with the dialogs of GTK for files:
 
 - [ ] Saving, opening and attaching files, "Open in calendar" and exporting the settings, through the
   portals of the desktop; also when the user cancels.
@@ -48,10 +48,12 @@ On a real desktop. All of this passes in a private test session only:
 
 Flatpak:
 
-- [ ] Refresh the hashes of the source archives and build the current version
+- [x] Refresh the hashes of the source archives and build the current version
   ([flatpak/README.md](../flatpak/README.md)).
-- [ ] In the sandbox: signing in, the keyring, files, notifications, running in the background, the
-  local model, and a configuration that is read-only.
+- [x] In the sandbox: adding an account, the keyring, files, running in the background, the local model, and a
+  configuration that is read-only.
+- [ ] In the sandbox: notifications, signing in to Google in the browser, and a desktop that refuses to let it
+  run in the background.
 
 For the release:
 
