@@ -270,6 +270,15 @@ impl Store {
             .optional()?;
         let (account, folder, validity, uid) = source.ok_or(Error::OperationConflict)?;
         if moved {
+            // Gmail takes a message out of every other folder when it goes to Trash or Spam.
+            // Without this it would be back in the list until those folders are read again.
+            tx.execute(
+                "DELETE FROM memberships WHERE message_id=(SELECT message_id FROM pending_moves WHERE id=?1)
+                  AND EXISTS(SELECT 1 FROM provider_ids p WHERE p.account_id=memberships.account_id AND p.message_id=memberships.message_id)
+                  AND EXISTS(SELECT 1 FROM pending_moves m JOIN folders f ON f.account_id=m.account_id AND f.name=m.destination
+                   WHERE m.id=?1 AND f.role IN ('trash','junk') AND f.id!=memberships.folder_id)",
+                [&attempt.id],
+            )?;
             tx.execute(
                 "DELETE FROM memberships WHERE account_id=?1 AND folder_id=?2 AND uidvalidity=?3 AND uid=?4",
                 params![account, folder, validity, uid],

@@ -5,7 +5,8 @@ use core::num::NonZeroU32;
 use mailstronaut_core::store::{
     Error, Store,
     analysis::AnalysisResult,
-    mailbox::{Flags, Membership, UidSnapshot},
+    browse::Scope,
+    mailbox::{Flags, FolderRole, GmailId, Membership, UidSnapshot},
     moves::Source,
     reminders::Schedule,
 };
@@ -547,4 +548,59 @@ fn a_whole_accounts_list_moves_mail_from_wherever_it_is_and_the_inbox_first() {
             .queue_move("a", both, Source::Anywhere, "Archive", CONTEXT),
         Err(Error::MissingMessage)
     ));
+}
+
+#[test]
+fn gmail_takes_deleted_mail_out_of_every_folder_and_archived_mail_only_out_of_one() {
+    let mut f = fixture();
+    let trash = f.store.ensure_folder("a", "Trash", false).expect("folder");
+    f.store
+        .select_folder("a", trash.id, nz(45))
+        .expect("select");
+    f.store
+        .assign_folder_roles("a", &[("Trash".to_owned(), FolderRole::Trash)])
+        .expect("roles");
+    let mut add = |uid: u32, gmail: Option<u64>| {
+        let mut message = 0;
+        for (folder, validity) in [(f.inbox, 42), (f.sent, 44)] {
+            message = f
+                .store
+                .cache_message(
+                    "a",
+                    Membership {
+                        folder,
+                        uid_validity: nz(validity),
+                        uid: nz(uid),
+                        flags: Flags::default(),
+                    },
+                    100,
+                    gmail.map(|id| GmailId(id.try_into().expect("nonzero"))),
+                    format!("Message-ID: <{uid}@example.test>\r\n\r\nSynthetic.\r\n").as_bytes(),
+                )
+                .expect("cache");
+        }
+        message
+    };
+    let (deleted, archived, elsewhere) = (add(1, Some(7)), add(2, Some(8)), add(3, None));
+    for (message, destination) in [
+        (deleted, "Trash"),
+        (archived, "Archive"),
+        (elsewhere, "Trash"),
+    ] {
+        f.store
+            .queue_move("a", message, Source::Inbox, destination, CONTEXT)
+            .expect("queue");
+        let attempt = f.store.begin_move("a", CONTEXT).expect("claim");
+        f.store
+            .finish_move(&attempt.expect("queued move"), true)
+            .expect("moved");
+    }
+    let left: Vec<i64> = f
+        .store
+        .conversation_page(&["a".into()], &Scope::Account("a".into()), "", None, 10)
+        .expect("page")
+        .iter()
+        .map(|row| row.latest.id)
+        .collect();
+    assert_eq!(left, [elsewhere, archived], "still in Sent");
 }
