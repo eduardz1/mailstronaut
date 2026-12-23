@@ -8,7 +8,7 @@ use mail_parser::MessageParser;
 use mailstronaut_mail::imap::Outline;
 use serde::{Deserialize, Serialize};
 
-use crate::mime::MAX_INPUT_BYTES;
+use crate::mime::{MAX_INPUT_BYTES, safe_file_name};
 
 /// An attachment that stayed on the server.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -21,6 +21,14 @@ pub struct RemoteAttachment {
     pub media_type: Option<String>,
     /// Approximate decoded size, computed from the encoded size on the server.
     pub size: u64,
+}
+
+impl RemoteAttachment {
+    /// A safe name for a copy of this file.
+    #[must_use]
+    pub fn file_name(&self) -> String {
+        safe_file_name(self.name.as_deref(), self.media_type.as_deref())
+    }
 }
 
 /// What a stored message leaves on the server.

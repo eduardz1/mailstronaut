@@ -16,7 +16,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::preferences::{Preferences, values::Snapshot};
 
-use super::{View, Workspace, saving::AttachmentDownload, sync_view};
+use super::{ReaderNotice, View, Workspace, sync_view};
 
 /// A configuration as it was read, with the store it is for.
 struct Loaded {
@@ -190,7 +190,7 @@ impl Workspace {
         self.account_lifetime = self.lifetime.child_token();
         self.older_fetch = None;
         self.older_reached.clear();
-        window.remove_notification::<AttachmentDownload>(cx);
+        window.remove_notification::<ReaderNotice>(cx);
         self.move_warnings.clear();
         self.account_events.clear();
         self.account_views.clear();

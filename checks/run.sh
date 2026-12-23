@@ -12,8 +12,8 @@ checks=(
   window bus accounts/adding accessibility/names background/{gui,instance,lifecycle,sync}
   compose/{actions:full,actions:no-move,actions:neither,attachments,delivery,discard,failures,forward,gui,identity,sent-copy}
   mailbox/{reading,recovery}
-  onboarding/{auth-gui,oauth-gui} priority/gui reminders/choose settings/settings reader/{reader,performance,privacy} search/{filters,gui,meaning}
-  sync/{archive,faults,gui,history,idle,large,multi-progress,notify:private,notify:preview,notify:disabled,older}
+  onboarding/{auth-gui,oauth-gui} priority/gui reminders/choose settings/settings reader/{files,reader,performance,privacy} search/{filters,gui,meaning}
+  sync/{archive,faults,gui,history,idle,multi-progress,notify:private,notify:preview,notify:disabled,older}
 )
 
 if [[ -z ${CHECKS_READY:-} ]]; then

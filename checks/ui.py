@@ -57,7 +57,7 @@ def unread():
     return {subject for (subject,) in rows}
 
 
-def deliver(box, sender, subject, text, age=0, mid=None, answers=None, html=None):
+def deliver(box, sender, subject, text, age=0, mid=None, answers=None, html=None, files=()):
     """A new message on the server, `age` hours old."""
     message = email.message.EmailMessage(policy=email.policy.SMTP)
     when = time.time() - age * 3600
@@ -70,6 +70,8 @@ def deliver(box, sender, subject, text, age=0, mid=None, answers=None, html=None
     message.set_content(text)
     if html:
         message.add_alternative(html, subtype="html")
+    for name, content in files:
+        message.add_attachment(content, maintype="application", subtype="octet-stream", filename=name)
     path = mail / box / "tmp" / f"{int(when)}.{deliver.count}.check"
     path.write_bytes(message.as_bytes())
     os.utime(path, (when, when))
