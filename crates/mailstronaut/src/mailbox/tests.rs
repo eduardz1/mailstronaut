@@ -326,3 +326,18 @@ fn received_dates_use_declared_zone_across_the_autumn_clock_change() {
     assert_eq!(date(after, "UTC"), "25 Oct 2026, 01:30 UTC");
     assert_eq!(date(i64::MAX, "UTC"), "Date unavailable");
 }
+
+#[test]
+fn one_can_read_on_across_the_headings() {
+    let mut rows = Rows {
+        items: vec![row("a", 1, None), row("a", 2, None)],
+        ..Rows::default()
+    };
+    rows.priority.rows.push(row("b", 3, None));
+    let id = |of: &Row, after| rows.beside(of, after).map(|row| row.id);
+    assert_eq!(id(&rows.priority.rows[0], true), Some(1));
+    assert_eq!(id(&rows.items[0], false), Some(3));
+    assert_eq!(id(&rows.items[0], true), Some(2));
+    assert_eq!(id(&rows.items[1], true), None);
+    assert_eq!(id(&rows.priority.rows[0], false), None);
+}

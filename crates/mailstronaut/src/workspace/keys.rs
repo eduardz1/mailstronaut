@@ -6,7 +6,7 @@ use mailstronaut_mail::imap::FlagChange;
 
 use super::{
     Archive, ComposeMessage, ExportConfiguration, FocusLinks, FocusMessages, FocusReader,
-    FocusSearch, Forward, LeaveSearch, Panes, ReaderMode, RefreshCache, ReloadConfiguration, Reply,
+    FocusSearch, Forward, LeaveSearch, ReaderMode, RefreshCache, ReloadConfiguration, Reply,
     ReplyAll, ShowAccounts, ShowDrafts, ShowInbox, ShowReminders, ToggleAppearance, ToggleRead,
     ToggleStar, Translate, Trash, View, Workspace,
 };
@@ -144,7 +144,7 @@ impl Workspace {
             self.leave_reply(window, cx);
         } else if self.leave_choice(window, cx) {
             cx.notify();
-        } else if self.covers_list(Panes::of(window), cx) {
+        } else if self.covers_list(cx) {
             self.back_to_list(window, cx);
         } else if self.leave_search(window, cx) {
             self.refresh(window, cx);

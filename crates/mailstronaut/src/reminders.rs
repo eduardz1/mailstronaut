@@ -286,6 +286,7 @@ impl Reminders {
             .id(("reminder", index))
             .w_full()
             .max_w(px(760.))
+            .mx_auto()
             .flex()
             .flex_wrap()
             .items_center()
@@ -407,6 +408,9 @@ impl Render for Reminders {
             .gap_3()
             .child(
                 div()
+                    .w_full()
+                    .max_w(px(760.))
+                    .mx_auto()
                     .pb_1()
                     .text_size(px(22.))
                     .font_semibold()

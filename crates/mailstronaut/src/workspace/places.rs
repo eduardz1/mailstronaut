@@ -7,14 +7,17 @@ use gpui::component::{
     label::Label,
     sidebar::{Sidebar, SidebarGroup, SidebarItem as _, SidebarMenu, SidebarMenuItem},
 };
-use gpui::{App, Context, IntoElement, ParentElement as _, Styled as _, Window, div};
+use gpui::{
+    App, Context, IntoElement, ParentElement as _, Styled, Window, div,
+    prelude::FluentBuilder as _, px,
+};
 use mailstronaut_core::{
     store::browse::Scope,
     store::folders::{Folder, FolderRole},
 };
 use std::collections::HashSet;
 
-use super::{ReaderMode, View, Workspace};
+use super::{Panes, ReaderMode, View, Workspace, panes::FolderBar};
 
 const fn folder_icon(folder: &Folder) -> AssetIcon {
     match folder.role {
@@ -162,13 +165,20 @@ impl Workspace {
 
     pub(super) fn sidebar(
         &self,
+        shown: FolderBar,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let rail = shown == FolderBar::Rail;
         let attention = self.composer.read(cx).attention();
         Sidebar::new("mail-sidebar")
-            .w_full()
-            .collapsible(false)
+            .map(|bar| {
+                if Panes::of(window) == Panes::One {
+                    bar.w_full().collapsible(false)
+                } else {
+                    bar.w(px(220.)).collapsed(rail)
+                }
+            })
             .child(SidebarGroup::new("Mail").child(self.mail_routes(attention, cx)))
             .child(
                 SidebarGroup::new("Accounts").child(
@@ -250,11 +260,12 @@ impl Workspace {
                     ),
                 ),
             )
-            .footer(self.sidebar_footer(window, cx))
+            .footer(self.sidebar_footer(rail, window, cx))
     }
 
     fn sidebar_footer(
         &self,
+        rail: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -264,10 +275,12 @@ impl Workspace {
             .flex()
             .items_center()
             .gap_1()
+            .when(rail, Styled::flex_col)
             .child(
-                div().flex_1().min_w_0().child(
+                div().when(!rail, Styled::flex_1).min_w_0().child(
                     SidebarMenuItem::new("Settings")
                         .icon(IconName::Settings)
+                        .collapsed(rail)
                         .active(self.view == View::Settings)
                         .on_click(cx.listener(|this, _, window, cx| {
                             Self::hide_places(window, cx);
