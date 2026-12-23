@@ -227,12 +227,14 @@ pub fn display_text(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
-/// The day of a deadline as a person says it, relative to today in the same zone.
+/// The day of a deadline as a person says it, relative to today in the same zone. The year
+/// is left out only while the day and month cannot be taken for another one.
 pub fn due_day(date: chrono::NaiveDate, today: chrono::NaiveDate) -> String {
     match (date - today).num_days() {
         0 => "today".to_owned(),
         1 => "tomorrow".to_owned(),
         -1 => "yesterday".to_owned(),
+        days if days.abs() > 180 => date.format("%-d %b %Y").to_string(),
         _ => date.format("%-d %b").to_string(),
     }
 }
@@ -1264,6 +1266,9 @@ mod tests {
         assert_eq!(due_label("2026-11-04", today), "Due today");
         assert_eq!(due_label("2026-11-05", today), "Due tomorrow");
         assert_eq!(due_label("2026-11-15", today), "Due 15 Nov");
+        assert_eq!(due_label("2027-01-02", today), "Due 2 Jan");
+        assert_eq!(due_label("2030-11-15", today), "Due 15 Nov 2030");
+        assert_eq!(due_label("2025-11-15", today), "Was due 15 Nov 2025");
         assert_eq!(due_label("2026-11-15T17:30", today), "Due 15 Nov, 17:30");
         assert_eq!(due_label("2026-11-05T09:00", today), "Due tomorrow, 09:00");
         assert_eq!(due_label("2026-11-03", today), "Was due yesterday");

@@ -76,7 +76,8 @@ start compose
 wtype -s 200 -M ctrl n -m ctrl -s 700
 wtype -s 100 'to@example.test' -s 100 -M ctrl -M shift b -m shift -m ctrl -s 400
 wtype -s 100 -k Tab -s 100 'blind@example.test' -k Tab -s 100
-wtype 'Synthetic delivery · Unicode subject' -k Tab -s 100 'Synthetic body for every attempt.'
+wtype 'Synthetic delivery · Unicode subject' -k Tab -s 100 'Synthetic body '
+wtype -M ctrl b -m ctrl -s 100 'for every' -s 100 -M ctrl b -m ctrl -s 100 ' attempt.'
 sleep 1
 wtype -s 300 -M ctrl -k Return -m ctrl
 await_state 'an unreachable server leaves the mail not sent, with no duplicate warning' failed:0
@@ -84,7 +85,7 @@ sleep 1
 capture unreachable
 
 serve MAILSTRONAUT_SMTP_REJECT_DATA=1
-click 259 378
+click 259 347
 await_attempt
 await_state 'a temporary rejection still needs no warning' failed:0
 cp "$artifacts/received.eml" "$artifacts/rejected.eml"
@@ -92,7 +93,7 @@ sleep 1
 capture rejected
 
 serve MAILSTRONAUT_SMTP_DROP_ACK=1
-click 259 358
+click 259 327
 await_attempt
 await_state 'a lost acknowledgment becomes delivery unknown' delivery_unknown:1
 cp "$artifacts/received.eml" "$artifacts/unknown.eml"
@@ -112,7 +113,7 @@ printf '%s\n' 'OK: neither waiting nor a restart resent it'
 capture restarted
 
 # The decision is explicit: dismissing the warning sends nothing.
-click 277 353
+click 286 322
 sleep 1
 capture decision
 wtype -s 300 -k Escape -s 700
@@ -122,7 +123,7 @@ printf '%s\n' 'OK: dismissing the warning sent nothing'
 
 # An unreachable retry cannot erase that the earlier attempt may have delivered.
 stop_server
-click 277 353
+click 286 322
 sleep 1
 click 797 203
 sleep 2
@@ -131,8 +132,8 @@ capture unreachable-retry
 
 serve
 # The refused retry's banner sits above the outbox, and the longer warning in the row pushes
-# Send again down to 505. The banner is only cleared once the resend starts.
-click 277 441
+# Send again down to 411. The banner is only cleared once the resend starts.
+click 286 411
 sleep 1
 capture final-decision
 click 797 203
@@ -143,6 +144,15 @@ capture accepted
 cmp "$artifacts/rejected.eml" "$artifacts/unknown.eml"
 cmp "$artifacts/unknown.eml" "$artifacts/received.eml"
 grep -q '^Message-ID: <' "$artifacts/received.eml"
+python3 - "$artifacts/received.eml" <<'PY'
+import email, email.policy, sys
+mail = email.message_from_binary_file(open(sys.argv[1], 'rb'), policy=email.policy.default)
+plain = mail.get_body(preferencelist=('plain',)).get_content()
+page = mail.get_body(preferencelist=('html',)).get_content()
+assert plain.strip() == 'Synthetic body for every attempt.', plain
+assert 'Synthetic body <strong>for every</strong> attempt.' in page or 'Synthetic body <b>for every</b> attempt.' in page, page
+print('OK: the emphasis arrived beside the same words in plain text')
+PY
 printf '%s\n' 'OK: every attempt carried the same frozen bytes and Message-ID'
 close_window
 if grep -l 'SYNTHETIC-SMTP-SECRET-NOT-REAL' "$artifacts"/*.log > /dev/null; then

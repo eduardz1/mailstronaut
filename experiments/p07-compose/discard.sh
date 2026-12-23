@@ -31,10 +31,10 @@ cat > "$config" <<NIX
 NIX
 printf 'SYNTHETIC-SMTP-SECRET-NOT-REAL' | secret-tool store --label='Synthetic discard fixture' \
   application "$(cat assets/app-id)" account discard-synthetic reference discard-password purpose password
-# Composer positions measured from captures: the header's discard button, and the dialog's
+# Composer positions measured from captures: the discard button, and the dialog's
 # Cancel and confirm buttons.
-discard_x=626
-discard_y=119
+discard_x=1243
+discard_y=811
 cancel_x=731
 cancel_y=180
 confirm_x=810

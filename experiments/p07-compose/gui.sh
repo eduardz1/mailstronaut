@@ -103,7 +103,7 @@ start recovered
 wtype -s 200 -M ctrl 2 -m ctrl -s 700
 capture recovered-list
 # The saved draft is the first row beneath the Drafts heading.
-click 350 205
+click 350 118
 sleep .7
 capture recovered-editor
 python3 - "$database" <<'PY'
@@ -116,7 +116,7 @@ PY
 attachment="$artifacts/synthetic report · été.txt"
 printf 'Synthetic attachment contents · été.\n' > "$attachment"
 python3 -c 'import sys,urllib.parse; print("file://"+urllib.parse.quote(sys.argv[1]))' "$attachment" > "$artifacts/chooser-answer"
-click 568 134
+click 630 811
 for _ in {1..75}; do
   [[ $(python3 -c 'import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute("SELECT count(*) FROM draft_attachments").fetchone()[0])' "$database") == 1 ]] && break
   kill -0 "$app"; sleep .2

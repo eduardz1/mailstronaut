@@ -42,13 +42,13 @@ printf 'SYNTHETIC-SMTP-SECRET-NOT-REAL' | secret-tool store --label='Synthetic f
   application "$(cat assets/app-id)" account failure-synthetic reference failure-password purpose password
 # Outbox positions measured from captures of this layout: a failed row's Retry button, and the
 # composer's Cancel while a send is in flight.
-retry_x=249
-retry_y=442
-cancel_x=581
-cancel_y=134
+retry_x=259
+retry_y=346
+cancel_x=655
+cancel_y=811
 # The queued row's Cancel after a restart: its row shows Send, then Cancel, under "Waiting to send".
-queued_cancel_x=314
-queued_cancel_y=329
+queued_cancel_x=325
+queued_cancel_y=234
 # shellcheck source-path=SCRIPTDIR
 # shellcheck source=../wayland-session.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../wayland-session.sh"
@@ -148,7 +148,7 @@ PY
 holder=$!
 for _ in {1..30}; do [[ -f $artifacts/recovery-held ]] && break; sleep .05; done
 [[ -f $artifacts/recovery-held ]]
-click 342 423
+click 362 327
 replace_account
 touch "$artifacts/release-recovery"
 wait "$holder"

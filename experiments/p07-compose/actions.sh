@@ -128,9 +128,11 @@ await_server() {
   return 1
 }
 in_inbox="SELECT count(*) FROM effective_memberships m JOIN folders f ON f.account_id=m.account_id AND f.id=m.folder_id WHERE f.is_inbox=1"
-open_newest() { click 350 150; sleep 1; }
+open_newest() { click 350 110; sleep 1; }
+# The button of the notice at the bottom, once it has slid in.
+undo() { sleep .4; click 771 795; }
 row_menu() {
-  swaymsg seat seat0 cursor set 350 270 > /dev/null
+  swaymsg seat seat0 cursor set 350 300 > /dev/null
   swaymsg seat seat0 cursor press button3 > /dev/null
   swaymsg seat seat0 cursor release button3 > /dev/null
   sleep .4
@@ -169,7 +171,7 @@ if [[ $variant == neither ]]; then
   await 'the refusal survived restart' 1 "$warning"
   sleep 1
   capture warning-restarted
-  click 542 117
+  click 563 73
   await 'the user acknowledged the stored warning' 0 "$warning"
   close_window
   start warning-dismissed
@@ -196,21 +198,21 @@ elif [[ $variant == no-move ]]; then
 else
   await 'the searchable destination was discovered' 1 "SELECT count(*) FROM folders WHERE name='$picked_folder'"
   open_newest
-  click 922 244
+  click 796 76
   wtype -s 300 'Project' -s 350
   capture move-folder-search
   wtype -k Escape -s 300
   [[ $(query 'SELECT count(*) FROM pending_moves') == 0 ]]
   [[ $(query "$in_inbox") == 4 ]]
   # Changing the account declaration while its popup is open retires its choice.
-  click 922 244
+  click 796 76
   wtype -s 300 'Project' -s 300 -M ctrl -M shift r -m shift -m ctrl -s 1000 -k Return -s 300
   [[ $(query 'SELECT count(*) FROM pending_moves') == 0 ]]
   open_newest
-  click 922 244
+  click 796 76
   wtype -s 300 'Project' -s 350 -k Down -k Return -s 350
   await 'the searched label queued its exact IMAP wire name' "$picked_folder" 'SELECT destination FROM pending_moves'
-  click 1205 76
+  undo
   await 'Undo cancelled the searched move' 0 'SELECT count(*) FROM pending_moves'
   await 'Undo restored the original membership' 4 "$in_inbox"
   sleep 9
@@ -219,22 +221,21 @@ else
     printf '%s\n' 'The server received an undone picker move' >&2; exit 1
   fi
   printf '%s\n' 'OK: dismissing, reloading and undoing the picker left the server message in its inbox'
-  # Keep delta open while using the menu on the next unread row, charlie.
+  # Keep delta open while using the menu on an unread row, bravo. Moving delta had opened charlie.
   open_newest
   seen="SELECT count(*) FROM effective_memberships WHERE seen=1"
   starred="SELECT m.subject FROM effective_memberships e JOIN messages m ON e.message_id=m.id WHERE e.starred=1"
-  await 'only the explicitly opened delta is seen' 1 "$seen"
+  await 'only delta and the message after it are seen' 2 "$seen"
   row_menu
   capture row-context
   wtype -k Escape -s 300
-  [[ $(query "$seen") == 1 ]]
+  [[ $(query "$seen") == 2 ]]
   row_menu
   wtype -k Down -k Down -k Down -k Return -s 400
-  await 'row-menu Star targets charlie' 'Synthetic charlie' "$starred"
-  [[ $(query "$seen") == 1 ]]
-  # The menu restored focus to its row. Click Select text in the existing reader.
-  click 763 297
-  wtype -s 200 -M ctrl a -m ctrl -s 100 -M ctrl c -m ctrl -s 200
+  await 'row-menu Star targets bravo' 'Synthetic bravo' "$starred"
+  [[ $(query "$seen") == 2 ]]
+  # The menu restored focus to its row. Copy the open message as plain text.
+  wtype -s 200 -M ctrl -M shift t -m shift -m ctrl -s 300 -M ctrl a -m ctrl -s 100 -M ctrl c -m ctrl -s 200
   for _ in {1..25}; do
     wl-paste --no-newline > "$artifacts/open-body.txt" 2>/dev/null || true
     grep -q 'Synthetic body marker-delta.' "$artifacts/open-body.txt" && break
@@ -242,31 +243,30 @@ else
   done
   grep -q 'Synthetic body marker-delta.' "$artifacts/open-body.txt"
   row_menu
-  click 388 316
-  await 'explicit row-menu Mark read updates charlie' 2 "$seen"
+  click 388 346
+  await 'explicit row-menu Mark read updates bravo' 3 "$seen"
   sleep 1
   row_menu
   capture row-context-read
-  click 388 316
-  await 'explicit row-menu Mark unread restores charlie' 1 "$seen"
+  click 388 346
+  await 'explicit row-menu Mark unread restores bravo' 2 "$seen"
   row_menu
-  click 387 371
-  await 'the row menu archived charlie, leaving delta in view' 'Synthetic charlie' 'SELECT m.subject FROM pending_moves p JOIN messages m ON p.message_id=m.id'
+  click 387 401
+  await 'the row menu archived bravo, leaving delta in view' 'Synthetic bravo' 'SELECT m.subject FROM pending_moves p JOIN messages m ON p.message_id=m.id'
   sleep .8
   capture row-context-undo
-  click 1205 76
+  undo
   await 'Undo restored the context-menu move' 4 "$in_inbox"
-  [[ $(query "$seen") == 1 ]]
-  for _ in {1..50}; do [[ $(server_flags INBOX marker-charlie) != *S* ]] && break; sleep .2; done
-  [[ $(server_flags INBOX marker-charlie) != *S* ]]
-  printf '%s\n' 'OK: opening, dismissing and acting on the row menu kept charlie unread and delta open'
+  [[ $(query "$seen") == 2 ]]
+  for _ in {1..50}; do [[ $(server_flags INBOX marker-bravo) != *S* ]] && break; sleep .2; done
+  [[ $(server_flags INBOX marker-bravo) != *S* ]]
+  printf '%s\n' 'OK: opening, dismissing and acting on the row menu kept bravo unread and delta open'
   # Undo within the grace period: back at once, and the server never hears of it.
   open_newest
   wtype -s 300 -M alt e -m alt -s 600
   await 'Archive hid the message at once' 3 "$in_inbox"
   capture undo-offered
-  # The Undo button of the notice in the top right, which replaced the earlier shortcut.
-  click 1205 76
+  undo
   sleep .3
   await 'Undo brought it back' 4 "$in_inbox"
   capture undone

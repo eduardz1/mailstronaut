@@ -83,3 +83,20 @@ the drafts were listed before the last one was saved. They are now listed after 
 ![Half a screen](artifacts/p06-interface/half-width.png)
 
 ![A narrow window: list in dark, message, folders](artifacts/p06-interface/narrow.png)
+
+## 5. The scripted checks on the new layout
+
+The GUI scripts in `experiments/` click fixed positions, so they were moved to the new layout
+and run against the local mail servers with synthetic mail. These passed on 23 December 2026:
+forwarding, sent copies, discarding, identities, composing, attachments, delivery, send
+failures, search, filters, moving and marking (on servers with and without `MOVE`, and with
+neither `MOVE` nor `UIDPLUS`), older mail, sync, notifications, and priority with its deadline
+correction and context variants. Delivery sends a message with bold text over SMTP and checks
+the received formatted and plain parts.
+
+| Found | Now |
+| --- | --- |
+| A deadline in 2030 was shown as "Due 15 Apr" | The year is shown when the date is more than about six months away. |
+| Warnings were pale yellow on white | They are dark amber in the light theme. |
+
+![A deadline with its year](artifacts/p06-interface/deadline-year.png)

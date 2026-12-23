@@ -45,14 +45,14 @@ trap cleanup EXIT
 MAILSTRONAUT_PORTAL_ROOT=$artifacts "$chooser_fixture" portal_fixture::serve_portals --ignored --exact > "$artifacts/chooser.log" 2>&1 & chooser=$!
 for _ in {1..100}; do [[ -f "$artifacts/portal-ready" ]] && break; kill -0 "$chooser"; sleep .1; done
 [[ -f "$artifacts/portal-ready" ]]
-# Composer positions measured from captures: the header's attach button, the card's body (which
+# Composer positions measured from captures: the attach button, the card's body (which
 # reveals the remove control on hover), and the 20-pixel remove disc riding its upper corner.
-attach_x=578
-attach_y=119
+attach_x=630
+attach_y=811
 hover_x=620
-hover_y=325
-remove_x=744
-remove_y=296
+hover_y=745
+remove_x=756
+remove_y=718
 query() { python3 -c 'import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute(sys.argv[2]).fetchone()[0])' "$database" "$1" 2>/dev/null; }
 await() {
   local what=$1 expected=$2 sql=$3
@@ -97,7 +97,7 @@ click "$attach_x" "$attach_y"
 sleep .7
 [[ $(query "$pending") == 1 && $(query "$attachments") == 0 ]]
 capture unreadable-file
-click 1241 117 # Dismiss the persistent alert before retrying Attach.
+click 1240 85 # Dismiss the persistent alert before retrying Attach.
 python3 -c 'import pathlib,sys; print(pathlib.Path(sys.argv[1]).as_uri())' "$attachment" > "$artifacts/chooser-answer"
 click "$attach_x" "$attach_y"
 await 'the file chooser attached one file' 1 "$attachments"
@@ -108,6 +108,7 @@ capture attached
 # The remove control is visible only while its card is hovered.
 swaymsg seat seat0 cursor set "$hover_x" "$hover_y" > /dev/null
 sleep .5
+capture attached-hover
 click "$remove_x" "$remove_y"
 sleep 2
 await 'removing the attachment drops its reference' 0 "$attachments"
@@ -127,7 +128,7 @@ wtype 'Independent second draft.'
 await 'a distinct second draft exists' 2 "$open_drafts"
 await 'the second body belongs to a different draft' 1 "SELECT count(*) FROM drafts WHERE json_extract(content,'$.body')='Independent second draft.'"
 capture before-switch
-click 350 206
+click 350 171
 sleep .5
 capture switched-editor
 click 750 440
