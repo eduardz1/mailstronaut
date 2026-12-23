@@ -152,13 +152,36 @@
             CARGO_CACHE_AUTO_CLEAN_FREQUENCY = "never";
           };
           cargoArtifacts = craneLib.buildDepsOnly common;
+          # Made from the lists of dependencies alone, so a change of the application keeps it.
+          licences = craneLib.mkCargoDerivation (
+            common
+            // {
+              pname = "mailstronaut-licences";
+              src = craneLib.mkDummySrc common;
+              cargoArtifacts = null;
+              doInstallCargoArtifacts = false;
+              buildPhaseCargoCommand = ''
+                cargo metadata --format-version 1 --all-features --locked --offline \
+                  --filter-platform ${target} > metadata.json
+              '';
+              installPhaseCommand = ''
+                python3 ${./nix/licences.py} ${pkgs.spdx-license-list-data.text}/text \
+                  < metadata.json > "$out"
+              '';
+            }
+          );
         in
         craneLib.buildPackage (
           common
           // {
             inherit cargoArtifacts;
             passthru = {
-              inherit cargoDeps cargoArtifacts cargoHash;
+              inherit
+                cargoDeps
+                cargoArtifacts
+                cargoHash
+                licences
+                ;
               # Builds only the trainer of the small classifier, with the same pinned inputs.
               trainer = craneLib.mkCargoDerivation (
                 common
@@ -203,6 +226,8 @@
               }/share/applications/*.desktop -t "$out/share/applications"
               install -Dm444 assets/icon.svg \
                 "$out/share/icons/hicolor/scalable/apps/${builtins.readFile ./assets/app-id}.svg"
+              install -Dm444 LICENSE -t "$out/share/licenses/mailstronaut"
+              install -Dm444 ${licences} "$out/share/licenses/mailstronaut/CRATES"
             '';
             postFixup = ''
               wrapProgram "$out/bin/mailstronaut" --set-default CANDLE_NUM_THREADS 1 \
