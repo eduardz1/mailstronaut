@@ -227,7 +227,7 @@ impl Workspace {
 
     fn mail_context(&self, account: &str) -> Option<String> {
         let config = self.declaration.active()?;
-        let account = config.accounts.iter().find(|item| item.id == account)?;
+        let account = config.account(account)?;
         store::flags::context(account).ok()
     }
 

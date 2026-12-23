@@ -263,6 +263,19 @@ fn valid_host(value: &str) -> bool {
 }
 
 impl Config {
+    /// The account with this ID.
+    #[must_use]
+    pub fn account(&self, id: &str) -> Option<&Account> {
+        self.accounts.iter().find(|account| account.id == id)
+    }
+
+    /// The IDs of all accounts, in the order of the file.
+    #[must_use]
+    pub fn account_ids(&self) -> Vec<String> {
+        let accounts = self.accounts.iter();
+        accounts.map(|account| account.id.clone()).collect()
+    }
+
     /// Validate all configuration values without accessing the network or filesystem.
     #[must_use = "Reject invalid configuration before applying it."]
     pub fn validate(&self) -> Vec<ValidationError> {

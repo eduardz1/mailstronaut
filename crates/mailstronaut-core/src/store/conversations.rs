@@ -300,20 +300,6 @@ pub struct Summary {
 }
 
 impl Store {
-    /// Page account-local inbox conversations once, using latest inbox activity.
-    /// Without current groups, every message stands alone.
-    ///
-    /// # Errors
-    /// Rejects oversized account/page selections and storage failures.
-    pub fn conversation_inbox(
-        &self,
-        accounts: &[String],
-        after: Option<super::mailbox::Cursor>,
-        limit: u32,
-    ) -> Result<Vec<Summary>, Error> {
-        self.conversation_page(accounts, &super::browse::Scope::Inbox, "", after, limit)
-    }
-
     /// Read up to 200 cached members for one selected message's current grouping.
     /// Includes Sent/Archive, never expands across configuration account IDs.
     ///

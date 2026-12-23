@@ -20,26 +20,15 @@ impl Handle {
             .await
     }
 
-    /// Store priority results. A dismissal survives any later result.
+    /// Store priority results, unless a dismissal is there, only while its configuration remains active.
     /// # Errors
     /// Reports storage failures.
     pub async fn store_analysis(
         &self,
         results: Vec<store::analysis::AnalysisResult>,
-    ) -> Result<(), Error> {
-        self.store_analysis_while_active(results, CancellationToken::new())
-            .await
-    }
-
-    /// Store a background analysis batch only while its configuration remains active.
-    /// # Errors
-    /// Reports storage failures.
-    pub async fn store_analysis_while_active(
-        &self,
-        results: Vec<store::analysis::AnalysisResult>,
         active: CancellationToken,
     ) -> Result<(), Error> {
-        self.commit(move |store| store.store_analysis_if(&results, || !active.is_cancelled()))
+        self.commit(move |store| store.store_analysis(&results, || !active.is_cancelled()))
             .await
     }
 

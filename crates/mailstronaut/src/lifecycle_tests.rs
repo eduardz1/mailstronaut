@@ -311,7 +311,7 @@ async fn scenario(cx: &mut AsyncApp, root: PathBuf, environment: GraphicalEnviro
 }
 
 #[test]
-#[ignore = "requires the native private session from experiments/p08-reminders/lifecycle.sh"]
+#[ignore = "requires the native private session from checks/background/lifecycle.sh"]
 fn native_headless_attach_close_detach_reopen() {
     let root = root();
     let mut environment = GraphicalEnvironment::detect();

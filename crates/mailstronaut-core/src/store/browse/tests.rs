@@ -69,15 +69,32 @@ fn fixture() -> (tempfile::TempDir, Store, [i64; 4], [i64; 1]) {
     project(&mut store, "b");
     (root, store, [needle, latest, ancestor, foreign], [sent])
 }
+/// A page of what these words find, or of everything.
+fn page(
+    accounts: &[String],
+    scope: &Scope,
+    query: &str,
+    after: Option<Cursor>,
+    limit: u32,
+) -> PageRequest {
+    PageRequest {
+        query: query.into(),
+        after,
+        limit,
+        ..PageRequest::newest(accounts.to_vec(), scope.clone())
+    }
+}
+
 #[test]
 fn metadata_filters_select_matching_originals_without_clearing_unread_siblings() {
     let (_root, store, [needle, latest, _, foreign], _) = fixture();
     for hits in [None, Some(vec![foreign, latest, needle])] {
-        let mut request = FilteredPage {
+        let mut request = PageRequest {
             accounts: vec!["a".into(), "b".into()],
             scope: Scope::Inbox,
             query: String::new(),
             hits,
+            sources: None,
             filter: SearchFilter {
                 received_from: Some(1),
                 received_before: Some(2),
@@ -86,9 +103,7 @@ fn metadata_filters_select_matching_originals_without_clearing_unread_siblings()
             after: None,
             limit: 100,
         };
-        let rows = store
-            .filtered_conversation_page(&request)
-            .expect("filtered read");
+        let rows = store.conversation_page(&request).expect("filtered read");
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].latest.id, needle);
         assert_eq!(rows[0].latest.sender, "Named Sender");
@@ -96,7 +111,7 @@ fn metadata_filters_select_matching_originals_without_clearing_unread_siblings()
         assert!(!rows[0].latest.seen);
         request.filter.received_from = Some(2);
         assert!(
-            store.filtered_conversation_page(&request).is_err(),
+            store.conversation_page(&request).is_err(),
             "empty/reversed interval rejected"
         );
         request.filter = SearchFilter {
@@ -105,7 +120,7 @@ fn metadata_filters_select_matching_originals_without_clearing_unread_siblings()
         };
         assert!(
             store
-                .filtered_conversation_page(&request)
+                .conversation_page(&request)
                 .expect("literal sender")
                 .is_empty(),
             "wildcards are literal"
@@ -113,7 +128,7 @@ fn metadata_filters_select_matching_originals_without_clearing_unread_siblings()
         request.filter.sender = "reader@example.test".into();
         assert!(
             store
-                .filtered_conversation_page(&request)
+                .conversation_page(&request)
                 .expect("recipient")
                 .is_empty(),
             "a From restriction never matches To"
@@ -124,11 +139,12 @@ fn metadata_filters_select_matching_originals_without_clearing_unread_siblings()
 #[test]
 fn sender_only_filters_page_and_scope_without_hiding_thread_members() {
     let (_root, store, [needle, latest, ancestor, foreign], _) = fixture();
-    let mut request = FilteredPage {
+    let mut request = PageRequest {
         accounts: vec!["a".into(), "b".into()],
         scope: Scope::Inbox,
         query: String::new(),
         hits: None,
+        sources: None,
         filter: SearchFilter {
             sender: "SENDER@EXAMPLE.TEST".into(),
             ..SearchFilter::default()
@@ -136,28 +152,28 @@ fn sender_only_filters_page_and_scope_without_hiding_thread_members() {
         after: None,
         limit: 1,
     };
-    let first = store.filtered_conversation_page(&request).expect("first");
+    let first = store.conversation_page(&request).expect("first");
     assert_eq!(first.len(), 1);
     assert_eq!(first[0].latest.id, foreign);
     request.after = Some(Cursor {
         received_at: first[0].latest.received_at,
         message_id: foreign,
     });
-    let second = store.filtered_conversation_page(&request).expect("second");
+    let second = store.conversation_page(&request).expect("second");
     assert_eq!(second.len(), 1);
     assert_eq!(second[0].latest.id, latest);
     assert_eq!(second[0].unread, 2);
     request.after = None;
     request.scope = Scope::Account("a".into());
     assert_eq!(
-        store.filtered_conversation_page(&request).expect("scope")[0]
+        store.conversation_page(&request).expect("scope")[0]
             .latest
             .id,
         ancestor
     );
     request.query = "Needle".into();
     assert_eq!(
-        store.filtered_conversation_page(&request).expect("query")[0]
+        store.conversation_page(&request).expect("query")[0]
             .latest
             .id,
         needle
@@ -165,7 +181,7 @@ fn sender_only_filters_page_and_scope_without_hiding_thread_members() {
     request.filter.received_from = Some(2);
     assert!(
         store
-            .filtered_conversation_page(&request)
+            .conversation_page(&request)
             .expect("same original")
             .is_empty(),
         "text and date must match the same original, not separate thread members"
@@ -174,10 +190,10 @@ fn sender_only_filters_page_and_scope_without_hiding_thread_members() {
 
 #[test]
 fn local_search_opens_a_matching_member_and_respects_account_folder_and_namespace() {
-    let (root, mut store, [needle, latest, ancestor, foreign], [sent]) = fixture();
+    let (_root, store, [needle, latest, ancestor, foreign], [sent]) = fixture();
     let accounts = vec!["a".into(), "b".into()];
     let results = store
-        .conversation_page(&accounts, &Scope::Inbox, "needle", None, 100)
+        .conversation_page(&page(&accounts, &Scope::Inbox, "needle", None, 100))
         .expect("search");
     assert_eq!(results.len(), 2);
     assert_eq!(results[0].latest.id, foreign);
@@ -188,27 +204,27 @@ fn local_search_opens_a_matching_member_and_respects_account_folder_and_namespac
     );
     assert_eq!(
         store
-            .conversation_page(&accounts, &Scope::Inbox, "", None, 100)
+            .conversation_page(&page(&accounts, &Scope::Inbox, "", None, 100))
             .expect("latest")[1]
             .latest
             .id,
         latest
     );
     let result = store
-        .conversation_page(
+        .conversation_page(&page(
             &accounts,
             &Scope::Account("a".into()),
             "sent marker",
             None,
             100,
-        )
+        ))
         .expect("account search");
     assert_eq!(result.len(), 1);
     assert_eq!(result[0].latest.id, ancestor);
     assert!(!result[0].latest.inbox);
     assert_eq!(
         store
-            .conversation_page(&accounts, &Scope::Inbox, "sent marker", None, 100)
+            .conversation_page(&page(&accounts, &Scope::Inbox, "sent marker", None, 100))
             .expect("inbox excludes Sent"),
         Vec::new()
     );
@@ -218,18 +234,24 @@ fn local_search_opens_a_matching_member_and_respects_account_folder_and_namespac
     };
     assert_eq!(
         store
-            .conversation_page(&accounts, &scope, "cafe", None, 100)
+            .conversation_page(&page(&accounts, &scope, "cafe", None, 100))
             .expect("Unicode search")[0]
             .latest
             .id,
         ancestor
     );
     assert!(matches!(
-        store.conversation_page(&["a".into()], &Scope::Account("b".into()), "", None, 100),
+        store.conversation_page(&page(
+            &["a".into()],
+            &Scope::Account("b".into()),
+            "",
+            None,
+            100
+        )),
         Err(Error::InvalidInput)
     ));
     assert!(matches!(
-        store.conversation_page(
+        store.conversation_page(&page(
             &accounts,
             &Scope::Folder {
                 account: "b".into(),
@@ -238,19 +260,29 @@ fn local_search_opens_a_matching_member_and_respects_account_folder_and_namespac
             "",
             None,
             100
-        ),
+        )),
         Err(Error::InvalidInput)
     ));
     assert_eq!(
         store.folders(&["a".into()]).expect("known folders").len(),
         2
     );
+}
+
+#[test]
+fn search_forgets_a_replaced_folder_and_survives_a_restart() {
+    let (root, mut store, [needle, ..], [sent]) = fixture();
+    let accounts = vec!["a".into(), "b".into()];
+    let scope = Scope::Folder {
+        account: "a".into(),
+        folder: sent,
+    };
     store
         .select_folder("a", sent, NonZeroU32::new(43).expect("changed namespace"))
         .expect("retire old Sent");
     assert_eq!(
         store
-            .conversation_page(&accounts, &scope, "sent marker", None, 100)
+            .conversation_page(&page(&accounts, &scope, "sent marker", None, 100))
             .expect("no stale membership"),
         Vec::new()
     );
@@ -258,7 +290,13 @@ fn local_search_opens_a_matching_member_and_respects_account_folder_and_namespac
     let store = Store::open(root.path()).expect("offline restart");
     assert_eq!(
         store
-            .conversation_page(&["a".into()], &Scope::Inbox, "questionnaire", None, 100)
+            .conversation_page(&page(
+                &["a".into()],
+                &Scope::Inbox,
+                "questionnaire",
+                None,
+                100
+            ))
             .expect("persistent index")[0]
             .latest
             .id,
@@ -339,10 +377,14 @@ fn agree(store: &Store, accounts: &[String], scope: &Scope) {
         let mut after = None;
         loop {
             let fast = store
-                .conversation_page(accounts, scope, "", after, limit)
+                .conversation_page(&page(accounts, scope, "", after, limit))
                 .expect("page");
             let complete = store
-                .page(accounts, scope, &LITERAL_PAGE.sql(), None, after, limit)
+                .page(
+                    &page(accounts, scope, "", after, limit),
+                    &LITERAL_PAGE.sql(),
+                    None,
+                )
                 .expect("complete");
             assert_eq!(
                 fast.iter().map(summary).collect::<Vec<_>>(),
@@ -427,7 +469,7 @@ fn only_folders_of_written_mail_name_their_recipients() {
             folder,
         };
         let rows = store
-            .conversation_page(&["a".into()], &scope, "", None, 10)
+            .conversation_page(&page(&["a".into()], &scope, "", None, 10))
             .expect("page");
         shown.push(rows[0].recipients.clone());
     }
@@ -539,7 +581,13 @@ fn mail_cached_before_files_were_recorded_is_looked_at_once() {
     let (_root, store, _) = random_mailbox(5);
     let with_files = |store: &Store| {
         store
-            .conversation_inbox(&["a".into(), "b".into()], None, 100)
+            .conversation_page(&page(
+                &["a".into(), "b".into()],
+                &Scope::Inbox,
+                "",
+                None,
+                100,
+            ))
             .expect("inbox")
             .iter()
             .filter(|row| row.files)
@@ -587,7 +635,10 @@ fn ranked_pages_keep_the_given_order_group_conversations_and_respect_scope() {
     let accounts = ["a".to_owned(), "b".to_owned()];
     let page = |scope: &Scope, hits: &[i64], after, limit| {
         store
-            .ranked_conversation_page(&accounts, scope, hits, after, limit)
+            .conversation_page(&PageRequest {
+                hits: Some(hits.to_vec()),
+                ..super::tests::page(&accounts, scope, "", after, limit)
+            })
             .expect("ranked page")
             .into_iter()
             .map(|row| row.latest.id)
@@ -700,7 +751,13 @@ fn query_text_cannot_supply_fts_operators_or_sql() {
     let accounts = vec!["a".into(), "b".into()];
     assert_eq!(
         store
-            .conversation_page(&accounts, &Scope::Inbox, "needle OR missing", None, 100)
+            .conversation_page(&page(
+                &accounts,
+                &Scope::Inbox,
+                "needle OR missing",
+                None,
+                100
+            ))
             .expect("literal OR"),
         Vec::new()
     );
@@ -712,7 +769,7 @@ fn query_text_cannot_supply_fts_operators_or_sql() {
         "' ; DELETE FROM messages; --",
     ] {
         let _literal = store
-            .conversation_page(&accounts, &Scope::Inbox, query, None, 100)
+            .conversation_page(&page(&accounts, &Scope::Inbox, query, None, 100))
             .expect("punctuation stays literal");
     }
 }
@@ -740,7 +797,7 @@ fn local_search_is_bounded_and_pages_equal_dates_without_duplicates() {
     let mut ids = Vec::new();
     loop {
         let page = store
-            .conversation_page(&["a".into()], &Scope::Inbox, "synthetic", after, 3)
+            .conversation_page(&page(&["a".into()], &Scope::Inbox, "synthetic", after, 3))
             .expect("page");
         if page.is_empty() {
             break;

@@ -18,7 +18,7 @@ use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, SharedString, Subscription, Window,
 };
 use mailstronaut_config::{Account, source::Ownership};
-use mailstronaut_spelling::{directories, installed};
+use mailstronaut_spelling::installed;
 use tokio::runtime::Runtime;
 use tokio_util::sync::CancellationToken;
 
@@ -131,9 +131,9 @@ impl Preferences {
             morning,
             evening,
             zone,
-            dictionaries: installed(&directories())
-                .into_iter()
-                .map(|dictionary| dictionary.name)
+            dictionaries: installed()
+                .iter()
+                .map(|dictionary| dictionary.name.clone())
                 .collect(),
             _field_events: events,
         }

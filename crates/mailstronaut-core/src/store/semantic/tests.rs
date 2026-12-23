@@ -1,3 +1,4 @@
+use super::super::browse::PageRequest;
 use super::super::mailbox::{Flags, Membership};
 use super::*;
 use core::num::NonZeroU32;
@@ -140,21 +141,20 @@ fn a_source_changed_after_retrieval_is_fenced_without_losing_its_cursor_rank() {
     let second = cache(&mut store, "a", inbox, 2, "\r\nSecond meaning match.");
     let accounts = vec!["a".into()];
     let unread = store.unread_counts(&accounts).expect("unread");
-    let mut sources = store
+    let sources = store
         .semantic_candidates(&accounts, &Scope::Inbox, &SearchFilter::default())
         .expect("retrieval snapshot");
-    let mut page = super::super::browse::FilteredPage {
+    let mut page = PageRequest {
         accounts,
         scope: Scope::Inbox,
         query: "cross-language phrase".into(),
         hits: Some(vec![second, first]),
+        sources: Some(sources),
         filter: SearchFilter::default(),
         after: None,
         limit: 1,
     };
-    let before = store
-        .revisioned_conversation_page(&page, &sources)
-        .expect("ranked original");
+    let before = store.conversation_page(&page).expect("ranked original");
     assert_eq!(before[0].latest.id, second);
     let cursor = before[0].latest.cursor();
     // A replacement arrives between vector retrieval and presentation.
@@ -168,7 +168,7 @@ fn a_source_changed_after_retrieval_is_fenced_without_losing_its_cursor_rank() {
         .expect("source changed");
     assert_eq!(
         store
-            .revisioned_conversation_page(&page, &sources)
+            .conversation_page(&page)
             .expect("stale source excluded")[0]
             .latest
             .id,
@@ -177,24 +177,25 @@ fn a_source_changed_after_retrieval_is_fenced_without_losing_its_cursor_rank() {
     page.after = Some(cursor);
     assert_eq!(
         store
-            .revisioned_conversation_page(&page, &sources)
+            .conversation_page(&page)
             .expect("old rank cursor retained")[0]
             .latest
             .id,
         first
     );
     page.after = None;
+    let sources = page.sources.as_mut().expect("sources");
     sources.insert(second, replacement);
     assert_eq!(
         store
-            .revisioned_conversation_page(&page, &sources)
+            .conversation_page(&page)
             .expect("fresh source positive control")[0]
             .latest
             .id,
         second
     );
-    sources.remove(&second);
-    assert!(store.revisioned_conversation_page(&page, &sources).is_err());
+    page.sources.as_mut().expect("sources").remove(&second);
+    assert!(store.conversation_page(&page).is_err());
     assert_eq!(
         store
             .unread_counts(&page.accounts)

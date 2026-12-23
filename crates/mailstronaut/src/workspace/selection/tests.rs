@@ -1,7 +1,10 @@
 use std::num::NonZeroU32;
 
 use mailstronaut_core::{
-    store::mailbox::{Flags, Membership},
+    store::{
+        browse::{PageRequest, Scope},
+        mailbox::{Flags, Membership},
+    },
     threads::Groups,
     worker::Worker,
 };
@@ -56,7 +59,7 @@ async fn a_row_is_read_whole_while_an_open_message_is_read_alone() {
         .expect("project");
     let row = || async {
         let mut rows = store
-            .conversation_inbox(vec!["a".into()], None, 10)
+            .conversation_page(PageRequest::newest(vec!["a".into()], Scope::Inbox))
             .await
             .expect("rows");
         assert_eq!(rows.len(), 1);

@@ -83,8 +83,8 @@ impl Client {
                 .collect::<String>();
             let preview = projection
                 .preview
-                .as_ref()
-                .map_or("", |preview| preview.text.as_str())
+                .as_deref()
+                .unwrap_or_default()
                 .chars()
                 .filter(|c| !c.is_control())
                 .take(320)

@@ -619,7 +619,7 @@ async fn gui_loopback_server() {
 }
 
 #[tokio::test]
-#[ignore = "requires the private bus from experiments/p02-accounts/credentials.sh"]
+#[ignore = "requires checks/private-session.sh"]
 async fn private_oauth_portal_round_trip() {
     portal::fixture_round_trip().await;
 }

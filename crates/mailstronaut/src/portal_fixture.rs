@@ -237,7 +237,7 @@ const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
 struct Secrets(PathBuf, tokio::runtime::Handle);
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "requires the private bus from experiments/p02-accounts/credentials.sh"]
+#[ignore = "requires checks/private-session.sh"]
 async fn private_secret_portal_response() {
     let root =
         PathBuf::from(std::env::var_os("MAILSTRONAUT_SECRET_TEST_ROOT").expect("fixture root"));

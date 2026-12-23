@@ -6,7 +6,11 @@ use std::{path::Path, time::Instant};
 
 use rusqlite::params;
 
-use super::{Store, browse::Scope, mailbox::Cursor};
+use super::{
+    Store,
+    browse::{PageRequest, Scope},
+    mailbox::Cursor,
+};
 use crate::threads;
 
 /// Messages per conversation, so that grouping has real work to do.
@@ -101,6 +105,22 @@ fn median_ms(mut measure: impl FnMut()) -> f64 {
     times[2]
 }
 
+/// A page of what these words find, or of everything.
+fn page(
+    accounts: &[String],
+    scope: &Scope,
+    query: &str,
+    after: Option<Cursor>,
+    limit: u32,
+) -> PageRequest {
+    PageRequest {
+        query: query.into(),
+        after,
+        limit,
+        ..PageRequest::newest(accounts.to_vec(), scope.clone())
+    }
+}
+
 #[test]
 fn an_account_too_large_to_group_still_lists_and_searches_its_mail() {
     let root = tempfile::tempdir().expect("fixture");
@@ -116,7 +136,7 @@ fn an_account_too_large_to_group_still_lists_and_searches_its_mail() {
     );
     let accounts = ["a".to_owned()];
     let rows = store
-        .conversation_page(&accounts, &Scope::Inbox, "", None, 100)
+        .conversation_page(&page(&accounts, &Scope::Inbox, "", None, 100))
         .expect("page");
     assert_eq!(rows.len(), 100);
     assert_eq!(rows[0].latest.id, total - i64::from(total % 5 == 0));
@@ -126,7 +146,7 @@ fn an_account_too_large_to_group_still_lists_and_searches_its_mail() {
     };
     assert_eq!(
         store
-            .conversation_page(&accounts, &scoped, "budget", None, 100)
+            .conversation_page(&page(&accounts, &scoped, "budget", None, 100))
             .expect("search")
             .len(),
         100
@@ -218,7 +238,7 @@ fn scale_measurement() {
             "first page, unified inbox",
             median_ms(|| {
                 store
-                    .conversation_page(&accounts, &Scope::Inbox, "", None, 100)
+                    .conversation_page(&page(&accounts, &Scope::Inbox, "", None, 100))
                     .expect("page");
             }),
         ),
@@ -226,7 +246,7 @@ fn scale_measurement() {
             "deep page, unified inbox",
             median_ms(|| {
                 store
-                    .conversation_page(&accounts, &Scope::Inbox, "", Some(deep), 100)
+                    .conversation_page(&page(&accounts, &Scope::Inbox, "", Some(deep), 100))
                     .expect("page");
             }),
         ),
@@ -234,7 +254,7 @@ fn scale_measurement() {
             "first page, one folder",
             median_ms(|| {
                 store
-                    .conversation_page(&accounts, &folder, "", None, 100)
+                    .conversation_page(&page(&accounts, &folder, "", None, 100))
                     .expect("page");
             }),
         ),
@@ -242,7 +262,7 @@ fn scale_measurement() {
             "literal search",
             median_ms(|| {
                 store
-                    .conversation_page(&accounts, &Scope::Inbox, "budget", None, 100)
+                    .conversation_page(&page(&accounts, &Scope::Inbox, "budget", None, 100))
                     .expect("page");
             }),
         ),
@@ -250,7 +270,10 @@ fn scale_measurement() {
             "ranked page of 1000 hits",
             median_ms(|| {
                 store
-                    .ranked_conversation_page(&accounts, &Scope::Inbox, &hits, None, 100)
+                    .conversation_page(&PageRequest {
+                        hits: Some(hits.clone()),
+                        ..PageRequest::newest(accounts.to_vec(), Scope::Inbox)
+                    })
                     .expect("page");
             }),
         ),

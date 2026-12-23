@@ -1,6 +1,6 @@
 //! Waking when a reminder is due, with or without a window.
 
-use super::desktop;
+use super::{desktop, now};
 
 use mailstronaut_config::Config;
 use mailstronaut_core::{
@@ -8,36 +8,28 @@ use mailstronaut_core::{
     store::reminders::{Reminder, Schedule},
     worker::Handle,
 };
-use std::{
-    sync::Arc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
-use tokio::sync::{Notify, mpsc, watch};
+use std::{sync::Arc, time::Duration};
+use tokio::sync::{Notify, mpsc};
 use tokio_util::sync::CancellationToken;
 
 /// A sleeping loop still rechecks this often, in case the clock or timezone moved.
 pub(super) const MAX_SLEEP: Duration = Duration::from_secs(600);
 
 pub(super) enum Update {
-    Snapshot(Vec<Reminder>, String),
+    /// Every reminder as it is now, and why the desktop did not show one.
+    Current(Vec<Reminder>, String),
+    /// The user opened a notification.
     Open(Reminder),
-    Error(String),
+    Error(&'static str),
 }
 
-/// The scheduler and its event relay do not depend on a GPUI window. The owner
-/// must keep consuming open requests, including while no window is present.
-pub(super) struct Service {
-    cancel: CancellationToken,
-    pub(super) state: watch::Receiver<Option<Snapshot>>,
-    pub(super) events: async_channel::Receiver<Update>,
-}
-
-#[derive(Clone)]
-pub(super) struct Snapshot(pub(super) Vec<Reminder>, pub(super) String);
+/// Reminders of one configuration, until this is dropped. The receiver must be read even
+/// while there is no window: opening a notification is what makes one.
+pub(super) struct Service(CancellationToken);
 
 impl Drop for Service {
     fn drop(&mut self) {
-        self.cancel.cancel();
+        self.0.cancel();
     }
 }
 
@@ -48,49 +40,12 @@ impl Service {
         config: Arc<Config>,
         wake: Arc<Notify>,
         parent: &CancellationToken,
-    ) -> Self {
+    ) -> (Self, mpsc::Receiver<Update>) {
         let cancel = parent.child_token();
-        let (updates, mut receiver) = mpsc::channel(8);
-        let (state, state_receiver) = watch::channel(None);
-        let (events, event_receiver) = async_channel::bounded(8);
+        let (updates, receiver) = mpsc::channel(8);
         runtime.spawn(engine(store, config, wake, updates, cancel.clone()));
-        let relay_cancel = cancel.clone();
-        runtime.spawn(async move {
-            loop {
-                let update = tokio::select! {
-                    () = relay_cancel.cancelled() => break,
-                    update = receiver.recv() => match update {
-                        Some(update) => update,
-                        None => break,
-                    },
-                };
-                match update {
-                    Update::Snapshot(records, status) => {
-                        state.send_replace(Some(Snapshot(records, status)));
-                    }
-                    event @ (Update::Error(_) | Update::Open(_)) => {
-                        tokio::select! {
-                            () = relay_cancel.cancelled() => break,
-                            result = events.send(event) => if result.is_err() { break; },
-                        }
-                    }
-                }
-            }
-        });
-        Self {
-            cancel,
-            state: state_receiver,
-            events: event_receiver,
-        }
+        (Self(cancel), receiver)
     }
-}
-
-pub(super) fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .and_then(|elapsed| i64::try_from(elapsed.as_secs()).ok())
-        .unwrap_or_default()
 }
 
 /// How long to sleep before the next due reminder.
@@ -108,11 +63,7 @@ pub(super) async fn handle_action(
     config: &Config,
     action: desktop::Action,
 ) -> Result<Option<Reminder>, &'static str> {
-    let accounts = config
-        .accounts
-        .iter()
-        .map(|account| account.id.clone())
-        .collect();
+    let accounts = config.account_ids();
     let Some(record) = store
         .reminder_action(accounts, action.notification, action.generation)
         .await
@@ -166,8 +117,7 @@ pub(super) async fn engine(
     let mut client = None;
     loop {
         let (records, status, next) = step(&store, &config, &mut client, &cancel).await;
-        if !crate::cancellable_send::send(&updates, Update::Snapshot(records, status), &cancel)
-            .await
+        if !crate::cancellable_send::send(&updates, Update::Current(records, status), &cancel).await
         {
             return;
         }
@@ -189,7 +139,7 @@ pub(super) async fn engine(
                     let update = match handle_action(&store, &config, action).await {
                         Ok(Some(record)) => Some(Update::Open(record)),
                         Ok(None) => None,
-                        Err(error) => Some(Update::Error(error.into())),
+                        Err(error) => Some(Update::Error(error)),
                     };
                     if let Some(update) = update && !crate::cancellable_send::send(&updates, update, &cancel).await { return; }
                 }
@@ -207,7 +157,7 @@ pub(super) async fn step(
     if client.as_ref().is_some_and(|client| !client.healthy()) {
         *client = None;
     }
-    let accounts: Vec<_> = config.accounts.iter().map(|item| item.id.clone()).collect();
+    let accounts: Vec<_> = config.account_ids();
     let mut status = String::new();
     let withdrawals = store
         .reminder_withdrawals(accounts.clone())

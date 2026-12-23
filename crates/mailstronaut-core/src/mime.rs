@@ -133,31 +133,6 @@ pub struct InlineRaster {
     pub bytes: Vec<u8>,
 }
 
-/// Origin of preview text, retained separately from the body revision.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum PreviewSource {
-    /// Deterministically extracted from the original message.
-    Extracted,
-    /// Reserved for a future generated preview.
-    Generated {
-        /// Identifier of the model used to generate the text.
-        model_revision: String,
-    },
-}
-
-/// Deterministic source extraction, distinct from any future generated summary.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct Preview {
-    /// Hash of the complete source message.
-    pub body_revision: [u8; 32],
-    /// Provenance of the preview text.
-    pub source: PreviewSource,
-    /// The first words of the message, at most [`PREVIEW_BYTES`] of them.
-    pub text: String,
-}
-
 /// Degradation and resource-limit indicators.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -197,7 +172,7 @@ pub struct Projection {
     /// Original bytes, bounded by `MAX_INPUT_BYTES`.
     pub original: Vec<u8>,
     /// Extracted preview, absent for encrypted mail.
-    pub preview: Option<Preview>,
+    pub preview: Option<String>,
     /// SHA-256 of the original, also used as body revision.
     pub revision: [u8; 32],
     /// Parsing and truncation state.
@@ -661,11 +636,7 @@ pub fn project(raw: &[u8]) -> Result<Projection, Error> {
         let source = text
             .clone()
             .or_else(|| html.as_deref().map(mail_parser::html_to_text));
-        let preview = source.map(|content| Preview {
-            source: PreviewSource::Extracted,
-            text: preview(&content),
-            body_revision: revision,
-        });
+        let preview = source.as_deref().map(preview);
         (text, html, preview)
     };
     Ok(Projection {

@@ -30,17 +30,6 @@ pub struct Attempt {
     pub desired: bool,
 }
 
-/// Visible counts distinguish queued/failed work from outdated server identities.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Counts {
-    /// Pending or currently submitted intentions.
-    pub pending: u32,
-    /// Network/server failures requiring explicit retry.
-    pub failed: u32,
-    /// Retired configuration, UID namespace or expunged membership.
-    pub conflicts: u32,
-}
-
 /// Bind UID operations to the configured server, principal and authentication
 /// metadata. It contains no credential value and is not an authorization token.
 ///
@@ -157,28 +146,6 @@ impl Store {
         Ok(())
     }
 
-    /// Undo this message's local flag edits only before any target was attempted.
-    /// Read-cleared priority history remains monotonic. Failed/in-flight writes
-    /// need reconciliation, and cannot be represented as an unsent undo.
-    ///
-    /// # Errors
-    /// Rejects absent/already-attempted work and storage failures.
-    pub fn undo_flags(&mut self, account: &str, message: i64) -> Result<(), Error> {
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let attempted:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM pending_operations WHERE account_id=?1 AND message_id=?2 AND kind IS NOT NULL AND state IN ('pending','submitted','failed') AND attempted=1)",params![account,message],|row|row.get(0))?;
-        if attempted {
-            return Err(Error::OperationConflict);
-        }
-        let changed=tx.execute("DELETE FROM pending_operations WHERE account_id=?1 AND message_id=?2 AND kind IS NOT NULL AND state='pending' AND attempted=0",params![account,message])?;
-        if changed == 0 {
-            return Err(Error::OperationConflict);
-        }
-        tx.commit()?;
-        Ok(())
-    }
-
     /// Claim one queued operation and commit its token before network handoff.
     /// Stale configuration/expunged/changed namespace targets become conflicts.
     /// Only one caller may have a submitted flag operation per account.
@@ -276,18 +243,6 @@ impl Store {
         tx.execute("UPDATE pending_operations SET state='pending',error=NULL WHERE account_id=?1 AND kind IS NOT NULL AND state='failed'",[account])?;
         tx.commit()?;
         Ok(())
-    }
-
-    /// Query counts for enabled accounts only, with no header/body content.
-    ///
-    /// # Errors
-    /// Rejects excessive account selections and storage failures.
-    pub fn flag_counts(&self, accounts: &[String]) -> Result<Counts, Error> {
-        if accounts.len() > 256 {
-            return Err(Error::InvalidInput);
-        }
-        let selected = serde_json::to_string(accounts)?;
-        self.connection.query_row("SELECT COALESCE(SUM(state IN ('pending','submitted')),0),COALESCE(SUM(state='failed'),0),COALESCE(SUM(state='conflict'),0) FROM pending_operations WHERE kind IS NOT NULL AND account_id IN (SELECT value FROM json_each(?1))",[selected],|row|Ok(Counts{pending:row.get(0)?,failed:row.get(1)?,conflicts:row.get(2)?})).map_err(Error::from)
     }
 
     /// Only the exclusive application owner recovers interrupted flag attempts.

@@ -21,7 +21,7 @@ fn rejects_invalid_identities_before_backend_access() {
 }
 
 #[tokio::test]
-#[ignore = "requires experiments/p02-accounts/credentials.sh private bus and disposable keyring"]
+#[ignore = "requires checks/private-session.sh"]
 async fn private_secret_service_round_trip_isolation_rotation_and_lock() {
     check_private_environment();
     round_trip().await;

@@ -2,7 +2,7 @@ use super::*;
 use core::num::NonZeroU32;
 use mailstronaut_core::{
     store::{
-        browse::FilteredPage,
+        browse::PageRequest,
         mailbox::{Flags, Membership},
     },
     worker::Worker,
@@ -151,18 +151,12 @@ async fn real_meaning_worker_indexes_french_mail_scopes_results_and_handles_remo
     assert_eq!(found.ids[0], expected);
     assert!(!found.ids.contains(&foreign));
     let rows = store
-        .revisioned_conversation_page(
-            FilteredPage {
-                accounts: accounts.clone(),
-                scope: Scope::Account("a".into()),
-                query: phrase.into(),
-                hits: Some(found.ids),
-                filter: SearchFilter::default(),
-                after: None,
-                limit: 100,
-            },
-            found.sources,
-        )
+        .conversation_page(PageRequest {
+            query: phrase.into(),
+            hits: Some(found.ids),
+            sources: Some(found.sources),
+            ..PageRequest::newest(accounts.clone(), Scope::Account("a".into()))
+        })
         .await
         .expect("canonical presentation");
     assert_eq!(rows[0].latest.id, expected);

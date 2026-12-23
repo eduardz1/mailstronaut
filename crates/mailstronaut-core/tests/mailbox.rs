@@ -6,7 +6,8 @@ use std::path::Path;
 
 use mailstronaut_core::store::{
     Error, Store,
-    mailbox::{Flags, Folder, FolderRole, GmailId, Membership, UidSnapshot},
+    browse::{PageRequest, Scope},
+    mailbox::{Flags, Folder, FolderRole, GmailId, Membership, Summary, UidSnapshot},
     moves::Source,
     reminders::Schedule,
 };
@@ -48,9 +49,7 @@ fn reconciliation_updates_flags_and_removes_only_searched_expunges() {
             .expect("uncached")
     );
     assert!(
-        !store
-            .inbox(&["a".into()], None, 100)
-            .expect("rows")
+        !inbox_rows(&store, &["a"])
             .iter()
             .find(|row| row.id == first)
             .expect("first")
@@ -70,7 +69,7 @@ fn reconciliation_updates_flags_and_removes_only_searched_expunges() {
         )
         .expect("expunge only window");
     assert_eq!(
-        store.inbox(&["a".into()], None, 100).expect("rows").len(),
+        inbox_rows(&store, &["a"]).len(),
         2,
         "other folder and UID 20 survive"
     );
@@ -86,10 +85,7 @@ fn reconciliation_updates_flags_and_removes_only_searched_expunges() {
             },
         )
         .expect("last membership removed");
-    assert_eq!(
-        store.inbox(&["a".into()], None, 100).expect("rows").len(),
-        1
-    );
+    assert_eq!(inbox_rows(&store, &["a"]).len(), 1);
     assert_eq!(
         store
             .message("a", first)
@@ -159,7 +155,7 @@ fn a_server_read_observation_survives_later_unread_and_store_restart() {
     );
     drop(store);
     let store = Store::open(root.path()).expect("restart");
-    assert!(!store.inbox(&["a".into()], None, 100).expect("row")[0].seen);
+    assert!(!inbox_rows(&store, &["a"])[0].seen);
     let database = rusqlite::Connection::open(root.path().join("mail.sqlite3"))
         .expect("inspect durable history");
     assert!(
@@ -176,6 +172,17 @@ fn a_server_read_observation_survives_later_unread_and_store_restart() {
 const fn gmail(value: u64) -> GmailId {
     GmailId(NonZeroU64::new(value).expect("nonzero fixture"))
 }
+/// What the inbox holds, newest first.
+fn inbox_rows(store: &Store, accounts: &[&str]) -> Vec<Summary> {
+    let accounts = accounts.iter().map(|&account| account.into()).collect();
+    store
+        .conversation_page(&PageRequest::newest(accounts, Scope::Inbox))
+        .expect("inbox")
+        .into_iter()
+        .map(|row| row.latest)
+        .collect()
+}
+
 fn original(id: &str, body: &str) -> Vec<u8> {
     format!("From: Synthetic Sender <sender@example.test>\r\nTo: recipient@example.test\r\nMessage-ID: <{id}@example.test>\r\nSubject: Synthetic subject\r\n\r\n{body}").into_bytes()
 }
@@ -228,9 +235,7 @@ fn canonical_copies_remain_account_local_and_distinct_bodies_stay_distinct() {
         )
         .expect("duplicate Message-ID distinct body");
     assert_ne!(first, distinct);
-    let rows = store
-        .inbox(&["a".into(), "b".into()], None, 100)
-        .expect("inbox");
+    let rows = inbox_rows(&store, &["a", "b"]);
     assert_eq!(rows.len(), 3);
     assert_eq!(rows[0].id, distinct);
     assert!(
@@ -251,13 +256,7 @@ fn canonical_copies_remain_account_local_and_distinct_bodies_stay_distinct() {
     ));
     drop(store);
     let reopened = Store::open(root.path()).expect("reopen");
-    assert_eq!(
-        reopened
-            .inbox(&["a".into()], None, 100)
-            .expect("offline inbox")
-            .len(),
-        2
-    );
+    assert_eq!(inbox_rows(&reopened, &["a"]).len(), 2);
 }
 
 #[test]
@@ -274,10 +273,7 @@ fn a_uid_reset_reattaches_the_same_message_once_and_forgets_the_old_namespace() 
         .select_folder("a", inbox.id, nonzero(43))
         .expect("new SELECT generation");
     assert!(
-        store
-            .inbox(&["a".into()], None, 100)
-            .expect("after reset")
-            .is_empty(),
+        inbox_rows(&store, &["a"]).is_empty(),
         "the old namespace's memberships are not shown under the new one"
     );
     assert_eq!(
@@ -299,7 +295,7 @@ fn a_uid_reset_reattaches_the_same_message_once_and_forgets_the_old_namespace() 
         before, after,
         "a reset must not duplicate a message it still holds"
     );
-    let rows = store.inbox(&["a".into()], None, 100).expect("inbox");
+    let rows = inbox_rows(&store, &["a"]);
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].id, before);
 }
@@ -358,13 +354,7 @@ fn gmail_ids_win_over_header_duplicates_and_share_label_copies() {
         .cache_message("b", membership(&b, 1, false), 10, Some(gmail(7)), &bytes)
         .expect("provider ID scoped to account");
     assert_ne!(one, other);
-    assert_eq!(
-        store
-            .inbox(&["a".into()], None, 100)
-            .expect("unified labels")
-            .len(),
-        2
-    );
+    assert_eq!(inbox_rows(&store, &["a"]).len(), 2);
 }
 
 #[test]
@@ -390,21 +380,11 @@ fn uid_conflicts_and_stale_generations_do_not_retarget_cached_messages() {
         store.message("a", id).expect("original retained").original,
         bytes
     );
-    assert!(
-        !store
-            .inbox(&["a".into()], None, 100)
-            .expect("flags retained")[0]
-            .seen
-    );
+    assert!(!inbox_rows(&store, &["a"])[0].seen);
     store
         .select_folder("a", inbox.id, nonzero(43))
         .expect("new generation");
-    assert_eq!(
-        store
-            .inbox(&["a".into()], None, 100)
-            .expect("old UID bindings retired"),
-        Vec::new()
-    );
+    assert_eq!(inbox_rows(&store, &["a"]), Vec::new());
     assert!(matches!(
         store.cache_message("a", membership(&inbox, 2, false), 10, None, &bytes),
         Err(Error::StaleMailbox)
@@ -443,8 +423,13 @@ fn keyset_pagination_survives_new_arrivals_and_disabled_accounts() {
             &original("b", "Body."),
         )
         .expect("other account");
-    let first = store.inbox(&["a".into()], None, 2).expect("first page");
-    let cursor = first.last().expect("nonempty").cursor();
+    let page = |limit, after| PageRequest {
+        limit,
+        after,
+        ..PageRequest::newest(vec!["a".into()], Scope::Inbox)
+    };
+    let first = store.conversation_page(&page(2, None)).expect("first page");
+    let cursor = first.last().expect("nonempty").latest.cursor();
     store
         .cache_message(
             "a",
@@ -455,24 +440,21 @@ fn keyset_pagination_survives_new_arrivals_and_disabled_accounts() {
         )
         .expect("arrival");
     let rest = store
-        .inbox(&["a".into()], Some(cursor), 100)
+        .conversation_page(&page(100, Some(cursor)))
         .expect("remaining page");
     assert_eq!(rest.len(), 4);
     assert!(
         rest.iter()
-            .all(|row| first.iter().all(|old| old.id != row.id))
+            .all(|row| first.iter().all(|old| old.latest.id != row.latest.id))
     );
-    assert!(rest.iter().all(|row| row.account == "a"));
-    assert_eq!(
-        store.inbox(&[], None, 100).expect("no enabled accounts"),
-        Vec::new()
-    );
+    assert!(rest.iter().all(|row| row.latest.account == "a"));
+    assert_eq!(inbox_rows(&store, &[]), Vec::new(), "no enabled accounts");
     assert!(matches!(
-        store.inbox(&["a".into()], None, 101),
+        store.conversation_page(&page(101, None)),
         Err(Error::InvalidInput)
     ));
     assert!(matches!(
-        store.inbox(&["a".into()], None, 0),
+        store.conversation_page(&page(0, None)),
         Err(Error::InvalidInput)
     ));
 }

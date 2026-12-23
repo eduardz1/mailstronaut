@@ -19,7 +19,7 @@ use mailstronaut_core::{
     mime::{Mailbox, Projection},
     reply,
     store::{
-        browse::{Scope, SearchFilter},
+        browse::{PageRequest, Scope, SearchFilter},
         conversations::Summary,
         outbox::Draft,
     },
@@ -312,15 +312,9 @@ impl Work<'_> {
     fn account(&self, name: &str) -> Result<&Account, String> {
         let known = |account: &&Account| account.id == name || account.address == name;
         self.config.accounts.iter().find(known).ok_or_else(|| {
-            let names: Vec<&str> = self
-                .config
-                .accounts
-                .iter()
-                .map(|account| account.id.as_str())
-                .collect();
             format!(
                 "There is no account {name}. The accounts are {}.",
-                names.join(", ")
+                self.config.account_ids().join(", ")
             )
         })
     }
@@ -332,11 +326,6 @@ impl Work<'_> {
             .and_then(|(account, id)| Some((account, id.parse().ok()?)))
             .ok_or("That is not a message. Use `message` from a search result.")?;
         Ok((self.account(account)?, id))
-    }
-
-    fn accounts(&self) -> Vec<String> {
-        let accounts = self.config.accounts.iter();
-        accounts.map(|account| account.id.clone()).collect()
     }
 
     fn date(&self, timestamp: i64) -> String {
@@ -386,7 +375,7 @@ impl Work<'_> {
     async fn search(&self, search: Search) -> Result<Vec<Found>, String> {
         let accounts = match search.account.as_deref().filter(|name| !name.is_empty()) {
             Some(name) => vec![self.account(name)?.id.clone()],
-            None => self.accounts(),
+            None => self.config.account_ids(),
         };
         let filter = SearchFilter {
             received_from: self.day(search.since.as_deref(), 0)?,
@@ -403,25 +392,21 @@ impl Work<'_> {
             let ready = progress.wait_for(|queued| *queued == Some(0));
             _ = tokio::time::timeout(INDEXING, ready).await;
         }
-        let (rows, _) = indexes::conversation_rows(
-            &self.store,
-            words.as_ref(),
-            accounts.clone(),
-            Scope::Kept,
-            query.clone(),
-            None,
-            filter.clone(),
-        )
-        .await?;
+        let page = PageRequest {
+            query,
+            filter,
+            ..PageRequest::newest(accounts, Scope::Kept)
+        };
+        let (rows, _) =
+            indexes::conversation_rows(&self.store, words.as_ref(), page.clone()).await?;
         let mut found: Vec<Found> = rows
             .into_iter()
             .take(limit)
             .map(|row| self.found(row, false))
             .collect();
-        if indexes::related_intent(&query)
+        if indexes::related_intent(&page.query)
             && let Some(meaning) = self.indexes.meaning(&self.store)
-            && let Some(related) =
-                indexes::related(&self.store, &meaning, accounts, Scope::Kept, query, filter).await
+            && let Some(related) = indexes::related(&self.store, &meaning, page).await
         {
             // Words that are common in one language crowd out what was meant, so some of the
             // list is always for mail that is about it.
@@ -442,7 +427,11 @@ impl Work<'_> {
     async fn attention(&self) -> Result<Vec<Found>, String> {
         let items = self
             .store
-            .priority_items(self.accounts(), chrono::Utc::now().timestamp(), 100)
+            .priority_items(
+                self.config.account_ids(),
+                chrono::Utc::now().timestamp(),
+                100,
+            )
             .await
             .map_err(|error| error.to_string())?;
         if items.is_empty() {
@@ -451,7 +440,10 @@ impl Work<'_> {
         let ids = items.iter().map(|item| item.id).collect();
         let rows = self
             .store
-            .ranked_conversation_page(self.accounts(), Scope::Inbox, ids, None, 100)
+            .conversation_page(PageRequest {
+                hits: Some(ids),
+                ..PageRequest::newest(self.config.account_ids(), Scope::Inbox)
+            })
             .await
             .map_err(|error| error.to_string())?;
         Ok(rows
@@ -518,7 +510,7 @@ impl Work<'_> {
     async fn drafts(&self) -> Result<Vec<Unsent>, String> {
         let drafts = self
             .store
-            .drafts(self.accounts())
+            .drafts(self.config.account_ids())
             .await
             .map_err(|error| error.to_string())?;
         let mut unsent = Vec::new();

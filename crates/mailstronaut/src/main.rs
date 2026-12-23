@@ -16,6 +16,7 @@ mod conversation;
 mod faces;
 mod html_reader;
 mod html_worker;
+mod idle;
 mod indexes;
 mod instance;
 mod languages;
@@ -41,7 +42,7 @@ mod search_filters;
 mod translation;
 mod workspace;
 
-use std::{env, path::PathBuf, process::ExitCode, sync::Arc};
+use std::{env, path::PathBuf, process::ExitCode, sync::Arc, time::Duration};
 
 use gpui::{
     App, AppContext as _, Entity, GraphicalEnvironment, KeyBinding, QuitMode, WindowingModes,
@@ -96,13 +97,15 @@ gpui::actions!(
 
 fn main() -> ExitCode {
     let arguments: Vec<_> = env::args_os().skip(1).collect();
-    if arguments.as_slice() == ["--internal-project-threads"] {
-        return mailstronaut_core::threads::helper::run();
-    }
-    let demo = arguments.as_slice() == ["--demo"];
-    if !demo && let Some(status) = config_cli::dispatch(&arguments) {
-        return status;
-    }
+    let config_cli::Launch {
+        demo,
+        background,
+        config,
+        link,
+    } = match config_cli::launch(&arguments) {
+        Ok(launch) => launch,
+        Err(status) => return status,
+    };
     let Ok(runtime) = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -111,9 +114,6 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     };
     let runtime = Arc::new(runtime);
-    let config = config_cli::selected_path(&arguments);
-    let link = config_cli::mail_link(&arguments);
-    let background = arguments.first().is_some_and(|arg| arg == "--background");
     // Claim the session name before creating a toolkit, window or store owner.
     // A second launch only asks the existing process to activate its window.
     let instance =
@@ -158,8 +158,13 @@ fn run(
     let startup = background
         .then(|| runtime.block_on(Startup::load(config.clone())))
         .transpose()?;
-    let root = directories::BaseDirs::new()
-        .map(|directories| directories.data_local_dir().join("mailstronaut"));
+    // Looked up now, so that no window waits for the disk.
+    let installed = runtime.handle().clone();
+    runtime.spawn_blocking(move || {
+        _ = mailstronaut_spelling::installed();
+        _ = translation::Translation::installed(&installed);
+    });
+    let root = data_folder();
     let faces = faces::Faces::new(
         runtime.handle().clone(),
         root.as_ref().map(|root| root.join("faces")),
@@ -213,6 +218,27 @@ fn run(
     Ok(())
 }
 
+/// Where mail, search indexes and pictures are kept.
+fn data_folder() -> Option<PathBuf> {
+    directories::BaseDirs::new()
+        .map(|directories| directories.data_local_dir().join("mailstronaut"))
+}
+
+/// Open the mail on this computer, and see to what older versions did not yet write down.
+async fn open_store(root: PathBuf) -> Result<Arc<Worker>, String> {
+    let owner = Worker::open(root)
+        .await
+        .map_err(|error| error.to_string())?;
+    let store = owner.handle();
+    tokio::spawn(async move {
+        // A few at a time, so that opening mail never waits for this.
+        while matches!(store.look_for_files(10).await, Ok(true)) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    });
+    Ok(Arc::new(owner))
+}
+
 /// What the background service needs before it can work without a window.
 struct Startup {
     config: Arc<Config>,
@@ -238,16 +264,13 @@ impl Startup {
         if !config.background.enabled {
             return Err("Background operation is disabled in the native configuration.");
         }
-        let root = directories::BaseDirs::new()
-            .ok_or("Unable to locate local mail storage.")?
-            .data_local_dir()
-            .join("mailstronaut");
-        let owner = Worker::open(root)
+        let root = data_folder().ok_or("Unable to locate local mail storage.")?;
+        let owner = open_store(root)
             .await
             .map_err(|_| "Unable to open local mail storage.")?;
         Ok(Self {
             config: Arc::new(config),
-            owner: Arc::new(owner),
+            owner,
         })
     }
 }

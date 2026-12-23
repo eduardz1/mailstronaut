@@ -59,11 +59,7 @@ impl Rules {
             })
             .collect();
         Self {
-            accounts: config
-                .accounts
-                .iter()
-                .map(|account| account.id.clone())
-                .collect(),
+            accounts: config.account_ids(),
             own,
             zone: crate::mailbox::dates::local_zone(config.time_zone.as_deref())
                 .parse()
@@ -151,6 +147,21 @@ pub struct Note {
     pub reasons: Vec<String>,
 }
 
+/// The date that decides how long a message needs attention, or else the first certain one.
+fn certain_deadline(analysis: &Analysis) -> Option<&Deadline> {
+    let certain = |deadline: &&Deadline| deadline.ends_at.is_some();
+    let mut deadlines = analysis.deadlines.iter().filter(certain);
+    deadlines
+        .clone()
+        .find(|deadline| deadline.ends_at == analysis.expires_at)
+        .or_else(|| deadlines.next())
+}
+
+/// The deadline that [`note`] names.
+pub fn shown_deadline(analysis: &Analysis) -> Option<&Deadline> {
+    certain_deadline(analysis).or_else(|| analysis.deadlines.first())
+}
+
 /// One line about a message that wants something. Nothing is said about mail that wants
 /// nothing, such as an advertisement with a date in it.
 pub fn note(
@@ -169,13 +180,7 @@ pub fn note(
     if !analysis.priority && (because(Reason::BulkMail) || because(Reason::NoActionNeeded)) {
         return None;
     }
-    let certain = |deadline: &&Deadline| deadline.ends_at.is_some();
-    let nearest = analysis
-        .deadlines
-        .iter()
-        .find(|deadline| certain(deadline) && deadline.ends_at == analysis.expires_at)
-        .or_else(|| analysis.deadlines.iter().find(certain));
-    let headline = if let Some(deadline) = nearest {
+    let headline = if let Some(deadline) = certain_deadline(analysis) {
         let quote = deadline.quote.to_lowercase();
         let verb = if REPLY.iter().any(|word| quote.contains(word)) {
             "Reply by"
@@ -386,7 +391,7 @@ async fn batch(
     }
     let has_priority = results.iter().any(|result| result.expires_at.is_some());
     store
-        .store_analysis_while_active(results, cancel.clone())
+        .store_analysis(results, cancel.clone())
         .await
         .map_err(|_| ())?;
     Ok(Some(has_priority))

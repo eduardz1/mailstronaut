@@ -511,10 +511,7 @@ impl Store {
             &hash,
         )?;
         let subject = projection.headers.subject.as_deref().unwrap_or_default();
-        let preview = projection
-            .preview
-            .as_ref()
-            .map_or("", |value| value.text.as_str());
+        let preview = projection.preview.as_deref().unwrap_or_default();
         let sender = display_sender(&projection.headers);
         let id = if let Some(id) = existing {
             tx.execute("UPDATE messages SET message_id=?2, subject=?3, preview=?4, blob_hash=?5, sender=?6, metadata=?7, read_cleared=MAX(read_cleared, ?8) WHERE id=?1", params![id, projection.headers.message_id, subject, preview, hash, sender, metadata, membership.flags.seen])?;
@@ -556,36 +553,6 @@ impl Store {
         )?;
         tx.commit()?;
         Ok(id)
-    }
-
-    /// Query at most 100 immutable rows from all designated inbox folders. Empty
-    /// account selection returns no rows; disabled accounts are not displayed.
-    ///
-    /// # Errors
-    /// Rejects invalid page sizes and database failures.
-    pub fn inbox(
-        &self,
-        accounts: &[String],
-        after: Option<Cursor>,
-        limit: u32,
-    ) -> Result<Vec<Summary>, Error> {
-        if !(1..=100).contains(&limit) || accounts.len() > 256 {
-            return Err(Error::InvalidInput);
-        }
-        // Account filtering is parameterized with SQLite's bundled JSON table
-        // function; no user value becomes SQL text or an identifier.
-        let selected = serde_json::to_string(accounts)?;
-        let mut statement = self.connection.prepare_cached("SELECT m.id,m.account_id,m.subject,m.sender,m.preview,m.received_at,MIN(s.seen),MAX(s.starred) FROM messages m JOIN effective_memberships s ON s.message_id=m.id JOIN folders f ON f.id=s.folder_id AND f.account_id=m.account_id WHERE f.is_inbox=1 AND m.account_id IN (SELECT value FROM json_each(?1)) AND (?2 IS NULL OR m.received_at < ?2 OR (m.received_at=?2 AND m.id<?3)) GROUP BY m.id ORDER BY m.received_at DESC,m.id DESC LIMIT ?4")?;
-        let rows = statement.query_map(
-            params![
-                selected,
-                after.map(|value| value.received_at),
-                after.map(|value| value.message_id),
-                limit
-            ],
-            read_summary,
-        )?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(Error::from)
     }
 
     /// Read and verify the original for the selected local message.

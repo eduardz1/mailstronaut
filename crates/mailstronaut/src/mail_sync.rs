@@ -277,7 +277,7 @@ impl Session {
         let (Some(config), Some(announcer)) = (&self.config, &self.announcer) else {
             return;
         };
-        let Some(item) = config.accounts.iter().find(|item| item.id == account) else {
+        let Some(item) = config.account(account) else {
             return;
         };
         if mail.is_empty() || !config.notifications.enabled {
@@ -550,7 +550,7 @@ async fn watch_connection(
     reconnected: bool,
     cancel: &CancellationToken,
 ) -> Result<(), SyncFailure> {
-    let inbox = account.folders.inbox.as_deref().unwrap_or("INBOX");
+    let inbox = account.inbox();
     let mut connection = access.connect_watcher(account, cancel).await?;
     if !connection.supports("IDLE") {
         return Ok(());

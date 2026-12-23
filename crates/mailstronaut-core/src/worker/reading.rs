@@ -1,10 +1,10 @@
 //! Conversations and messages.
 
-use crate::store::flags::Counts;
 use crate::{
     mime::Projection,
     store::{
         self,
+        browse::PageRequest,
         mailbox::{Cursor, Summary},
     },
 };
@@ -47,77 +47,14 @@ impl Handle {
             .await
     }
 
-    /// Read at most 100 account-local conversation rows with unread/star aggregates.
+    /// Read a page of conversations, without opening any body.
     /// # Errors
-    /// Rejects excessive account/page selections and storage failures.
-    pub async fn conversation_inbox(
-        &self,
-        accounts: Vec<String>,
-        after: Option<Cursor>,
-        limit: u32,
-    ) -> Result<Vec<store::conversations::Summary>, Error> {
-        self.conversation_page(
-            accounts,
-            store::browse::Scope::Inbox,
-            String::new(),
-            after,
-            limit,
-        )
-        .await
-    }
-
-    /// Read a local conversation page in an enabled account/folder scope.
-    /// # Errors
-    /// Rejects scope/query/page limits and storage failures.
+    /// Rejects scope, query, filter and page limits, and storage failures.
     pub async fn conversation_page(
         &self,
-        accounts: Vec<String>,
-        scope: store::browse::Scope,
-        query: String,
-        after: Option<Cursor>,
-        limit: u32,
+        request: PageRequest,
     ) -> Result<Vec<store::conversations::Summary>, Error> {
-        self.ask(move |store| store.conversation_page(&accounts, &scope, &query, after, limit))
-            .await
-    }
-
-    /// Read a conversation page of messages an index has matched, in the given order.
-    /// # Errors
-    /// Rejects scope and page limits and storage failures.
-    pub async fn ranked_conversation_page(
-        &self,
-        accounts: Vec<String>,
-        scope: store::browse::Scope,
-        hits: Vec<i64>,
-        after: Option<Cursor>,
-        limit: u32,
-    ) -> Result<Vec<store::conversations::Summary>, Error> {
-        self.ask(move |store| {
-            store.ranked_conversation_page(&accounts, &scope, &hits, after, limit)
-        })
-        .await
-    }
-
-    /// Read originals matching explicit metadata restrictions and optional index hits.
-    /// # Errors
-    /// Rejects invalid filters, scopes, limits and storage failures.
-    pub async fn filtered_conversation_page(
-        &self,
-        request: store::browse::FilteredPage,
-    ) -> Result<Vec<store::conversations::Summary>, Error> {
-        self.ask(move |store| store.filtered_conversation_page(&request))
-            .await
-    }
-
-    /// Project semantic results only while their indexed source hashes remain current.
-    /// # Errors
-    /// Reports invalid requests/storage failures without opening or setting Seen.
-    pub async fn revisioned_conversation_page(
-        &self,
-        page: store::browse::FilteredPage,
-        sources: std::collections::BTreeMap<i64, String>,
-    ) -> Result<Vec<store::conversations::Summary>, Error> {
-        self.ask(move |store| store.revisioned_conversation_page(&page, &sources))
+        self.ask(move |store| store.conversation_page(&request))
             .await
     }
 
@@ -186,27 +123,6 @@ impl Handle {
         limit: u32,
     ) -> Result<Vec<Summary>, Error> {
         self.ask(move |store| store.conversation_member_page(&account, message, after, limit))
-            .await
-    }
-
-    /// Read enabled accounts' counts of pending, failed and outdated flag changes.
-    /// # Errors
-    /// Rejects oversized selections and storage failures.
-    pub async fn flag_counts(&self, accounts: Vec<String>) -> Result<Counts, Error> {
-        self.ask(move |store| store.flag_counts(&accounts)).await
-    }
-
-    /// Obtain an immutable, bounded page for currently enabled accounts.
-    ///
-    /// # Errors
-    /// Returns a redacted request, storage or worker error.
-    pub async fn inbox(
-        &self,
-        accounts: Vec<String>,
-        after: Option<Cursor>,
-        limit: u32,
-    ) -> Result<Vec<Summary>, Error> {
-        self.ask(move |store| store.inbox(&accounts, after, limit))
             .await
     }
 

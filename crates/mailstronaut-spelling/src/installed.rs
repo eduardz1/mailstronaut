@@ -1,7 +1,7 @@
 //! Dictionaries as every Hunspell program on the system finds them: `hunspell` folders in the
 //! data directories. On `NixOS` those come from `pkgs.hunspellDicts`.
 
-use std::{collections::HashMap, env, fs, path::PathBuf};
+use std::{collections::HashMap, env, fs, path::PathBuf, sync::LazyLock};
 
 use spellbook::Dictionary;
 
@@ -34,13 +34,17 @@ impl Installed {
     }
 }
 
-/// Where dictionaries are looked for, the user's own first.
+/// The dictionaries on this computer, by name, as they were when this was first asked.
 #[must_use]
-pub fn directories() -> Vec<PathBuf> {
-    data_directories()
-        .into_iter()
-        .map(|directory| directory.join("hunspell"))
-        .collect()
+pub fn installed() -> &'static [Installed] {
+    static INSTALLED: LazyLock<Vec<Installed>> = LazyLock::new(|| {
+        let directories: Vec<PathBuf> = data_directories()
+            .into_iter()
+            .map(|directory| directory.join("hunspell"))
+            .collect();
+        installed_in(&directories)
+    });
+    &INSTALLED
 }
 
 /// Where the programs on this computer keep shared data, the user's own folder first.
@@ -57,8 +61,7 @@ pub fn data_directories() -> Vec<PathBuf> {
 }
 
 /// The dictionaries in `directories`, by name. The same one under two names counts once.
-#[must_use]
-pub fn installed(directories: &[PathBuf]) -> Vec<Installed> {
+pub fn installed_in(directories: &[PathBuf]) -> Vec<Installed> {
     let mut found: HashMap<PathBuf, Installed> = HashMap::new();
     let mut names = Vec::new();
     for directory in directories {

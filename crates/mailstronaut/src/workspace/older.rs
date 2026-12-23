@@ -17,31 +17,17 @@ impl Workspace {
         let Some(config) = self.declaration.active() else {
             return Vec::new();
         };
-        let inbox_of = |account: &Account| {
-            let folder = account
-                .folders
-                .inbox
-                .clone()
-                .unwrap_or_else(|| "INBOX".into());
-            (account.clone(), folder, true)
-        };
+        let inbox_of = |account: &Account| (account.clone(), account.inbox().to_owned(), true);
         let targets: Vec<_> = match &self.scope {
             Scope::Inbox | Scope::Kept => config.accounts.iter().map(inbox_of).collect(),
-            Scope::Account(id) => config
-                .accounts
-                .iter()
-                .filter(|account| &account.id == id)
-                .map(inbox_of)
-                .collect(),
-            Scope::Folder { account, folder } => config
-                .accounts
-                .iter()
-                .filter(|item| &item.id == account)
-                .filter_map(|item| {
-                    let found = self.folders.iter().find(|row| &row.id == folder)?;
-                    Some((item.clone(), found.name.clone(), found.inbox))
-                })
-                .collect(),
+            Scope::Account(id) => config.account(id).map(inbox_of).into_iter().collect(),
+            Scope::Folder { account, folder } => {
+                let found = self.folders.iter().find(|row| &row.id == folder);
+                let of = config.account(account).zip(found);
+                of.map(|(account, found)| (account.clone(), found.name.clone(), found.inbox))
+                    .into_iter()
+                    .collect()
+            }
         };
         targets
             .into_iter()

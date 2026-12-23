@@ -65,10 +65,7 @@ mod tests {
         let result = mime::project(raw).expect("synthetic message");
         assert_eq!(result.text.as_deref(), Some("Caf\u{e9}  plain"));
         assert_eq!(result.html.as_deref(), Some("<b>HTML</b>"));
-        assert_eq!(
-            result.preview.as_ref().map(|preview| preview.text.as_str()),
-            Some("Caf\u{e9} plain")
-        );
+        assert_eq!(result.preview.as_deref(), Some("Caf\u{e9} plain"));
         assert_eq!(result.headers.from[0].name.as_deref(), Some("Ren\u{e9}"));
         assert_eq!(result.headers.to.len(), 2);
         assert_eq!(result.headers.subject.as_deref(), Some("Caf\u{e9}"));
@@ -80,10 +77,7 @@ mod tests {
     fn html_preview_attachments_and_duplicate_cid() {
         let raw = b"MIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=x\r\n\r\n--x\r\nContent-Type: text/html\r\n\r\n<p>Hello <b>world</b></p>\r\n--x\r\nContent-Type: image/png; name=a.png\r\nContent-ID: <same>\r\nContent-Transfer-Encoding: base64\r\n\r\nYWJj\r\n--x\r\nContent-Type: image/png; name=b.png\r\nContent-ID: <same>\r\n\r\nxyz\r\n--x--\r\n";
         let result = mime::project(raw).expect("synthetic message");
-        assert_eq!(
-            result.preview.as_ref().map(|preview| preview.text.as_str()),
-            Some("Hello world")
-        );
+        assert_eq!(result.preview.as_deref(), Some("Hello world"));
         assert_eq!(result.attachments.len(), 2);
         assert_eq!(
             &result.original[result.attachments[0].raw_body.clone()],
@@ -142,10 +136,7 @@ mod tests {
         let result = mime::project(b"\r\nhello\r\nworld").expect("headerless message");
         assert!(result.headers.message_id.is_none());
         assert_eq!(result.headers.from.len(), 0);
-        assert_eq!(
-            result.preview.as_ref().map(|preview| preview.text.as_str()),
-            Some("hello world")
-        );
+        assert_eq!(result.preview.as_deref(), Some("hello world"));
     }
     #[test]
     fn inline_encrypted_text_suppresses_all_alternatives() {
@@ -171,14 +162,6 @@ mod tests {
             assert!(result.html.is_none());
             assert!(result.preview.is_none());
         }
-    }
-
-    #[test]
-    fn preview_records_extracted_source_and_original_revision() {
-        let result = mime::project(b"\r\nhello").expect("message");
-        let preview = result.preview.expect("preview");
-        assert_eq!(preview.source, mime::PreviewSource::Extracted);
-        assert_eq!(preview.body_revision, result.revision);
     }
 
     #[test]
@@ -233,20 +216,13 @@ mod tests {
     }
 
     #[test]
-    fn changing_only_an_attachment_changes_the_original_and_preview_revision() {
+    fn changing_only_an_attachment_changes_the_revision() {
         let part = "--x\r\nContent-Type: application/pdf\r\nContent-Disposition: inline; filename=agenda.pdf\r\nContent-ID: <agenda>\r\n\r\nfirst\r\n";
         let first = mime::project(&inline_message(part)).expect("synthetic PDF");
         let second =
             mime::project(&inline_message(&part.replace("first", "later"))).expect("updated PDF");
         assert_ne!(first.revision, second.revision);
-        let (first_preview, second_preview) = (
-            first.preview.as_ref().expect("preview"),
-            second.preview.as_ref().expect("preview"),
-        );
-        assert_eq!(first_preview.text, second_preview.text);
-        assert_eq!(first_preview.body_revision, first.revision);
-        assert_eq!(second_preview.body_revision, second.revision);
-        assert_eq!(second_preview.source, mime::PreviewSource::Extracted);
+        assert_eq!(first.preview, second.preview);
         let listed = second.listed_attachments();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].1.name.as_deref(), Some("agenda.pdf"));

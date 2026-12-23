@@ -52,7 +52,7 @@ impl Workspace {
             (View::Inbox, Scope::Account(id)) => self
                 .declaration
                 .active()
-                .and_then(|config| config.accounts.iter().find(|account| &account.id == id))
+                .and_then(|config| config.account(id))
                 .map_or_else(|| id.clone(), |account| self.account_label(account)),
             (View::Inbox, Scope::Folder { folder, .. }) => self
                 .folders

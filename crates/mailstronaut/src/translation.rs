@@ -2,7 +2,7 @@
 
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex, OnceLock, PoisonError, atomic::AtomicBool},
+    sync::{Arc, Mutex, OnceLock, PoisonError, Weak, atomic::AtomicBool},
     time::{Duration, Instant},
 };
 
@@ -13,8 +13,8 @@ use mailstronaut_models::{
 use mailstronaut_render::Passage;
 use tokio::{runtime::Handle, sync::Notify};
 
-/// Long enough to go through several messages without loading a model again.
-const KEEP: Duration = Duration::from_mins(3);
+use crate::idle::{self, Idle};
+
 /// Letters translated between two looks at the page.
 const PORTION: usize = 900;
 
@@ -28,7 +28,18 @@ pub struct Translation {
     installed: Vec<Installed>,
     loaded: Mutex<Vec<Loaded>>,
     /// Told whenever a model was loaded, so that it is also released.
-    started: Notify,
+    started: Arc<Notify>,
+}
+
+impl Idle for Translation {
+    /// Long enough to go through several messages without loading a model again.
+    const KEEP: Duration = Duration::from_mins(3);
+
+    fn release(&self) -> bool {
+        let mut loaded = self.loaded.lock().unwrap_or_else(PoisonError::into_inner);
+        loaded.retain(|loaded| loaded.used.elapsed() < Self::KEEP);
+        loaded.is_empty()
+    }
 }
 
 impl Translation {
@@ -45,21 +56,11 @@ impl Translation {
                 if installed.is_empty() {
                     return None;
                 }
-                let translation = Arc::new(Self {
+                Some(Arc::new_cyclic(|translation: &Weak<Self>| Self {
                     installed,
                     loaded: Mutex::default(),
-                    started: Notify::new(),
-                });
-                let releasing = translation.clone();
-                runtime.spawn(async move {
-                    loop {
-                        if releasing.release_idle() {
-                            releasing.started.notified().await;
-                        }
-                        tokio::time::sleep(KEEP / 6).await;
-                    }
-                });
-                Some(translation)
+                    started: idle::watch(translation.clone(), runtime),
+                }))
             })
             .clone()
     }
@@ -91,12 +92,6 @@ impl Translation {
         drop(loaded);
         self.started.notify_one();
         Ok(translator)
-    }
-
-    fn release_idle(&self) -> bool {
-        let mut loaded = self.loaded.lock().unwrap_or_else(PoisonError::into_inner);
-        loaded.retain(|loaded| loaded.used.elapsed() < KEEP);
-        loaded.is_empty()
     }
 
     /// Translate passages in order, and hand over what is done so far after each portion.

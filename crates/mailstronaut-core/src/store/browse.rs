@@ -5,6 +5,7 @@ use super::{
     mailbox::{Cursor, Folder},
 };
 use rusqlite::params;
+use std::collections::BTreeMap;
 
 /// One explicit local scope. All reads remain restricted to enabled accounts.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -81,23 +82,76 @@ impl SearchFilter {
     }
 }
 
-/// One filtered conversation read. Ranked hits come from the local index.
+/// The most conversations in one page.
+pub const PAGE: u32 = 100;
+
+/// One page of conversations to read.
 #[derive(Clone)]
-pub struct FilteredPage {
+pub struct PageRequest {
     /// Enabled configuration account identities.
     pub accounts: Vec<String>,
     /// Selected account/folder/inbox scope.
     pub scope: Scope,
-    /// Literal fallback query, used only without ranked hits.
+    /// Words to look for, used only without `hits`.
     pub query: String,
-    /// Ranked originals, if the local search index answered.
+    /// The messages an index has matched. They keep this order, and the page after a cursor
+    /// continues from its place in it.
     pub hits: Option<Vec<i64>>,
+    /// The content that each of `hits` had in the index. A message that has changed since
+    /// keeps its place, but does not match.
+    pub sources: Option<BTreeMap<i64, String>>,
     /// Original-level metadata restrictions.
     pub filter: SearchFilter,
     /// Last returned original from the previous batch.
     pub after: Option<Cursor>,
-    /// Batch size, at most 100.
+    /// How many, at most [`PAGE`].
     pub limit: u32,
+}
+
+impl PageRequest {
+    /// The newest conversations in `scope`, as many as a page holds.
+    #[must_use]
+    pub fn newest(accounts: Vec<String>, scope: Scope) -> Self {
+        Self {
+            accounts,
+            scope,
+            query: String::new(),
+            hits: None,
+            sources: None,
+            filter: SearchFilter::default(),
+            after: None,
+            limit: PAGE,
+        }
+    }
+
+    /// The hits as `RANKED_PAGE` reads them.
+    fn ranked(&self, hits: &[i64]) -> Result<String, Error> {
+        #[derive(serde::Serialize)]
+        struct Hit<'a> {
+            id: i64,
+            source: &'a str,
+        }
+        let Some(sources) = &self.sources else {
+            return Ok(serde_json::to_string(hits)?);
+        };
+        if hits.len() > 1000 || sources.len() > 1000 {
+            return Err(Error::InvalidInput);
+        }
+        let hits = hits
+            .iter()
+            .map(|id| {
+                let source = sources.get(id).ok_or(Error::InvalidInput)?;
+                if *id <= 0
+                    || source.len() != 64
+                    || !source.bytes().all(|byte| byte.is_ascii_hexdigit())
+                {
+                    return Err(Error::InvalidInput);
+                }
+                Ok(Hit { id: *id, source })
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
+        Ok(serde_json::to_string(&hits)?)
+    }
 }
 
 /// Plain whitespace-separated terms, each quoted as an FTS5 phrase. Users do not
@@ -325,167 +379,47 @@ impl Store {
             .map_err(Error::from)
     }
 
-    /// Page local conversations in a configured inbox/account/folder scope.
-    /// Search opens the newest matching member while counts describe the complete
-    /// selected scope. Search never calls mail transports or accesses remote data.
+    /// Page local conversations in a configured inbox/account/folder scope. A search or
+    /// filter opens the matching member, while counts describe the complete selected scope.
+    /// Search never calls mail transports or accesses remote data.
     /// # Errors
-    /// Rejects disabled accounts, foreign folders, query/page limits and storage errors.
+    /// Rejects disabled accounts, foreign folders, invalid queries, filters, revisions and
+    /// page limits, and storage errors.
     pub fn conversation_page(
         &self,
-        accounts: &[String],
-        scope: &Scope,
-        query: &str,
-        after: Option<Cursor>,
-        limit: u32,
-    ) -> Result<Vec<super::conversations::Summary>, Error> {
-        let search = search_expression(query)?;
-        if search.is_none() {
-            return self.page(accounts, scope, &browse_page(), None, after, limit);
-        }
-        self.page(
-            accounts,
-            scope,
-            &LITERAL_PAGE.sql(),
-            search.as_deref(),
-            after,
-            limit,
-        )
-    }
-
-    /// Like [`Self::conversation_page`], for messages an index has already matched: they
-    /// keep the given order, and the page after a cursor continues from its place in it.
-    /// # Errors
-    /// Rejects disabled accounts, foreign folders, page limits and storage errors.
-    pub fn ranked_conversation_page(
-        &self,
-        accounts: &[String],
-        scope: &Scope,
-        hits: &[i64],
-        after: Option<Cursor>,
-        limit: u32,
-    ) -> Result<Vec<super::conversations::Summary>, Error> {
-        if hits.is_empty() {
-            return Ok(Vec::new());
-        }
-        let hits = serde_json::to_string(hits)?;
-        self.page(
-            accounts,
-            scope,
-            &RANKED_PAGE.sql(),
-            Some(&hits),
-            after,
-            limit,
-        )
-    }
-
-    fn page(
-        &self,
-        accounts: &[String],
-        scope: &Scope,
-        statement: &str,
-        search: Option<&str>,
-        after: Option<Cursor>,
-        limit: u32,
-    ) -> Result<Vec<super::conversations::Summary>, Error> {
-        self.filtered_page(
-            accounts,
-            scope,
-            statement,
-            search,
-            after,
-            limit,
-            &SearchFilter::default(),
-        )
-    }
-
-    /// Read filtered originals before conversation grouping, preserving complete
-    /// in-scope unread counts and selecting a matching original for opening.
-    /// # Errors
-    /// Rejects invalid ranges, limits, scopes and storage failures.
-    pub fn filtered_conversation_page(
-        &self,
-        request: &FilteredPage,
+        request: &PageRequest,
     ) -> Result<Vec<super::conversations::Summary>, Error> {
         request.filter.validate()?;
         let (statement, search) = match &request.hits {
             Some(hits) if hits.is_empty() => return Ok(Vec::new()),
-            Some(hits) => (RANKED_PAGE.sql(), Some(serde_json::to_string(hits)?)),
-            None => (LITERAL_PAGE.sql(), search_expression(&request.query)?),
-        };
-        self.filtered_page(
-            &request.accounts,
-            &request.scope,
-            &statement,
-            search.as_deref(),
-            request.after,
-            request.limit,
-            &request.filter,
-        )
-    }
-
-    /// Read semantic-ranked originals only if their exact indexed sources still
-    /// match. Revision checks and grouping share one SQLite query.
-    /// Stale hits keep their rank/cursor positions but cannot match or be opened.
-    /// # Errors
-    /// Rejects missing/invalid revisions, oversized hit lists, filters and storage errors.
-    pub fn revisioned_conversation_page(
-        &self,
-        request: &FilteredPage,
-        sources: &std::collections::BTreeMap<i64, String>,
-    ) -> Result<Vec<super::conversations::Summary>, Error> {
-        #[derive(serde::Serialize)]
-        struct Hit<'a> {
-            id: i64,
-            source: &'a str,
-        }
-        request.filter.validate()?;
-        let ids = request.hits.as_ref().ok_or(Error::InvalidInput)?;
-        if ids.len() > 1000 || sources.len() > 1000 {
-            return Err(Error::InvalidInput);
-        }
-        let hits = ids
-            .iter()
-            .map(|id| {
-                let source = sources.get(id).ok_or(Error::InvalidInput)?;
-                if *id <= 0
-                    || source.len() != 64
-                    || !source.bytes().all(|byte| byte.is_ascii_hexdigit())
-                {
-                    return Err(Error::InvalidInput);
+            Some(hits) => (RANKED_PAGE.sql(), Some(request.ranked(hits)?)),
+            None => {
+                let search = search_expression(&request.query)?;
+                if search.is_none() && request.filter.is_empty() {
+                    (browse_page(), None)
+                } else {
+                    (LITERAL_PAGE.sql(), search)
                 }
-                Ok(Hit { id: *id, source })
-            })
-            .collect::<Result<Vec<_>, Error>>()?;
-        if hits.is_empty() {
-            return Ok(Vec::new());
-        }
-        let hits = serde_json::to_string(&hits)?;
-        self.filtered_page(
-            &request.accounts,
-            &request.scope,
-            &RANKED_PAGE.sql(),
-            Some(&hits),
-            request.after,
-            request.limit,
-            &request.filter,
-        )
+            }
+        };
+        self.page(request, &statement, search.as_deref())
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Internal SQL bindings share the existing bounded page inputs and metadata filters."
-    )]
-    fn filtered_page(
+    fn page(
         &self,
-        accounts: &[String],
-        scope: &Scope,
+        request: &PageRequest,
         statement: &str,
         search: Option<&str>,
-        after: Option<Cursor>,
-        limit: u32,
-        filter: &SearchFilter,
     ) -> Result<Vec<super::conversations::Summary>, Error> {
-        if accounts.len() > 256 || !(1..=100).contains(&limit) {
+        let PageRequest {
+            accounts,
+            scope,
+            filter,
+            after,
+            limit,
+            ..
+        } = request;
+        if accounts.len() > 256 || !(1..=PAGE).contains(limit) {
             return Err(Error::InvalidInput);
         }
         let (account, folder, inbox_only) = scope.parts(accounts)?;

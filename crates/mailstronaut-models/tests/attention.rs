@@ -95,7 +95,7 @@ fn the_model_finds_more_of_what_needs_attention_than_rules_alone() {
         std::env::var_os("MAILSTRONAUT_TEST_MODEL_DIR").expect("explicit model directory"),
     );
     let encoder = Encoder::load(&directory).expect("encoder");
-    let corpora = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../experiments/p09-priority");
+    let corpora = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../checks/priority");
     for name in ["priority-corpus.json", "semantic-challenges.json"] {
         let text = fs::read_to_string(corpora.join(name)).expect("corpus");
         let corpus: Corpus = serde_json::from_str(&text).expect("labelled messages");

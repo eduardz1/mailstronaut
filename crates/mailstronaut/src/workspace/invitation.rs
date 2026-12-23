@@ -238,8 +238,7 @@ impl Workspace {
     fn open_account(&self) -> Option<Account> {
         let row = self.selected.as_ref()?;
         let config = self.declaration.active()?;
-        let mut accounts = config.accounts.iter();
-        accounts.find(|account| account.id == row.account).cloned()
+        config.account(&row.account).cloned()
     }
 
     fn answer_invitation(&mut self, choice: Choice, window: &mut Window, cx: &mut Context<Self>) {

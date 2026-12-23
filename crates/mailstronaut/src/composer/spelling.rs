@@ -5,7 +5,7 @@ use std::{cell::RefCell, ops::Range, path::PathBuf, rc::Rc};
 
 use gpui::{App, Context, SharedString, component::input::SpellChecker};
 use mailstronaut_config::Spelling as Settings;
-use mailstronaut_spelling::{Speller, directories, installed};
+use mailstronaut_spelling::{Speller, installed};
 
 use super::Composer;
 
@@ -55,7 +55,7 @@ impl Composer {
         let expected = settings.clone();
         let chosen = settings.dictionaries.clone();
         let loading = self.runtime.spawn_blocking(move || {
-            let mut found = installed(&directories());
+            let mut found = installed().to_vec();
             if let Some(chosen) = chosen {
                 found.retain(|dictionary| chosen.contains(&dictionary.name));
             }

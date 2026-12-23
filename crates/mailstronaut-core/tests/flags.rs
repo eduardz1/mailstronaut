@@ -4,7 +4,8 @@ use core::num::NonZeroU32;
 
 use mailstronaut_core::store::{
     Error, Store,
-    mailbox::{Flags, Membership},
+    browse::{PageRequest, Scope},
+    mailbox::{Flags, Membership, Summary},
 };
 use mailstronaut_mail::imap::{FlagChange, Metadata};
 
@@ -43,6 +44,28 @@ fn setup() -> (tempfile::TempDir, Store, i64, i64) {
     }
     (root, store, message, folder)
 }
+/// What the inbox holds, newest first.
+fn inbox_rows(store: &Store, accounts: &[&str]) -> Vec<Summary> {
+    let accounts = accounts.iter().map(|&account| account.into()).collect();
+    store
+        .conversation_page(&PageRequest::newest(accounts, Scope::Inbox))
+        .expect("inbox")
+        .into_iter()
+        .map(|row| row.latest)
+        .collect()
+}
+/// How many of an account's changes are in this state.
+fn changes(root: &tempfile::TempDir, account: &str, state: &str) -> u32 {
+    rusqlite::Connection::open(root.path().join("mail.sqlite3"))
+        .and_then(|database| {
+            database.query_row(
+                "SELECT COUNT(*) FROM pending_operations WHERE account_id=?1 AND state=?2",
+                [account, state],
+                |row| row.get(0),
+            )
+        })
+        .expect("inspect")
+}
 fn observation(uid: u32, seen: bool, starred: bool) -> Metadata {
     Metadata {
         uid: nz(uid),
@@ -60,7 +83,7 @@ fn observation(uid: u32, seen: bool, starred: bool) -> Metadata {
 )]
 fn explicit_read_targets_current_copies_and_sent_original_without_marking_siblings() {
     use mailstronaut_core::store::browse::Scope;
-    let (_root, mut store, original, _) = setup();
+    let (root, mut store, original, _) = setup();
     let archive = store
         .ensure_folder("a", "Archive", false)
         .expect("archive")
@@ -120,7 +143,10 @@ fn explicit_read_targets_current_copies_and_sent_original_without_marking_siblin
         .set_flag("a", sent_message, FlagChange::Seen, true, CONTEXT)
         .expect("explicit Sent read");
     let rows = store
-        .conversation_page(&["a".into()], &Scope::Account("a".into()), "", None, 100)
+        .conversation_page(&PageRequest::newest(
+            vec!["a".into()],
+            Scope::Account("a".into()),
+        ))
         .expect("all cached originals");
     assert!(
         rows.iter()
@@ -160,13 +186,7 @@ fn explicit_read_targets_current_copies_and_sent_original_without_marking_siblin
         store.set_flag("a", sent_message, FlagChange::Seen, false, CONTEXT),
         Err(Error::MissingMessage)
     ));
-    assert_eq!(
-        store
-            .flag_counts(&["b".into()])
-            .expect("other account")
-            .pending,
-        0
-    );
+    assert_eq!(changes(&root, "b", "pending"), 0);
 }
 #[test]
 fn offline_flags_overlay_all_inbox_copies_and_survive_restart_without_touching_other_accounts() {
@@ -181,22 +201,13 @@ fn offline_flags_overlay_all_inbox_copies_and_survive_restart_without_touching_o
     store
         .set_flag("a", message, FlagChange::Starred, true, CONTEXT)
         .expect("local star");
-    let rows = store.inbox(&["a".into()], None, 100).expect("inbox");
+    let rows = inbox_rows(&store, &["a"]);
     assert!(rows[0].seen && rows[0].starred);
-    assert_eq!(store.flag_counts(&["a".into()]).expect("counts").pending, 4);
-    assert_eq!(
-        store
-            .flag_counts(&["b".into()])
-            .expect("other counts")
-            .pending,
-        0
-    );
+    assert_eq!(changes(&root, "a", "pending"), 4);
+    assert_eq!(changes(&root, "b", "pending"), 0);
     drop(store);
     let store = Store::open(root.path()).expect("restart");
-    assert_eq!(
-        store.inbox(&["a".into()], None, 100).expect("offline rows"),
-        rows
-    );
+    assert_eq!(inbox_rows(&store, &["a"]), rows);
 }
 #[test]
 fn opposite_edit_while_submitted_survives_old_ack_and_stale_callback_cannot_complete_new_attempt() {
@@ -218,7 +229,7 @@ fn opposite_edit_while_submitted_survives_old_ack_and_stale_callback_cannot_comp
     store
         .confirm_flag(&first, &observation(first.uid.get(), true, true))
         .expect("old ack");
-    assert!(!store.inbox(&["a".into()], None, 100).expect("rows")[0].seen);
+    assert!(!inbox_rows(&store, &["a"])[0].seen);
     let newer = store
         .begin_flag("a", CONTEXT)
         .expect("claim newer")
@@ -239,12 +250,12 @@ fn opposite_edit_while_submitted_survives_old_ack_and_stale_callback_cannot_comp
         .confirm_flag(&second, &observation(second.uid.get(), false, false))
         .expect("copy ack");
     assert!(store.begin_flag("a", CONTEXT).expect("drained").is_none());
-    let row = &store.inbox(&["a".into()], None, 100).expect("rows")[0];
+    let row = &inbox_rows(&store, &["a"])[0];
     assert!(!row.seen && row.starred);
 }
 #[test]
 fn failure_requires_explicit_retry_and_unknown_confirmation_is_not_success() {
-    let (_root, mut store, message, _) = setup();
+    let (root, mut store, message, _) = setup();
     store
         .set_flag("a", message, FlagChange::Seen, true, CONTEXT)
         .expect("read");
@@ -257,7 +268,7 @@ fn failure_requires_explicit_retry_and_unknown_confirmation_is_not_success() {
         Err(Error::InvalidInput)
     ));
     store.fail_flag(&first, false).expect("failed");
-    assert_eq!(store.flag_counts(&["a".into()]).expect("counts").failed, 1);
+    assert_eq!(changes(&root, "a", "failed"), 1);
     // The other copy may proceed, but the failed one is never silently retried.
     let other = store
         .begin_flag("a", CONTEXT)
@@ -286,7 +297,7 @@ fn failure_requires_explicit_retry_and_unknown_confirmation_is_not_success() {
 }
 #[test]
 fn changed_server_or_uid_namespace_retires_old_work_without_rebinding_identical_uid_numbers() {
-    let (_root, mut store, message, folder) = setup();
+    let (root, mut store, message, folder) = setup();
     store
         .set_flag("a", message, FlagChange::Seen, true, CONTEXT)
         .expect("read");
@@ -316,10 +327,7 @@ fn changed_server_or_uid_namespace_retires_old_work_without_rebinding_identical_
         store.set_flag("a", message, FlagChange::Seen, true, OTHER),
         Err(Error::MissingMessage)
     ));
-    assert_eq!(
-        store.flag_counts(&["a".into()]).expect("retired").conflicts,
-        2
-    );
+    assert_eq!(changes(&root, "a", "conflict"), 2);
     assert!(
         store.message("a", message).is_ok(),
         "original/user state retained"
@@ -351,55 +359,6 @@ async fn only_the_exclusive_owner_recovers_interrupted_idempotent_flags() {
     assert_eq!(new.uid, old.uid);
     assert_eq!(new.flag, FlagChange::Starred);
     owner.shutdown().await.expect("shutdown");
-}
-
-#[test]
-fn undo_is_local_only_before_submission_and_never_revives_priority_read_history() {
-    let (root, mut store, message, _) = setup();
-    store
-        .set_flag("a", message, FlagChange::Seen, true, CONTEXT)
-        .expect("read");
-    store
-        .set_flag("a", message, FlagChange::Starred, true, CONTEXT)
-        .expect("star");
-    assert!(matches!(
-        store.undo_flags("b", message),
-        Err(Error::OperationConflict)
-    ));
-    store.undo_flags("a", message).expect("undo unsent");
-    let rows = store.inbox(&["a".into()], None, 100).expect("rows");
-    assert!(!rows[0].seen && !rows[0].starred);
-    let db = rusqlite::Connection::open(root.path().join("mail.sqlite3")).expect("inspect");
-    assert!(
-        db.query_row(
-            "SELECT read_cleared FROM messages WHERE id=?1",
-            [message],
-            |row| row.get::<_, bool>(0)
-        )
-        .expect("sticky read history")
-    );
-    store
-        .set_flag("a", message, FlagChange::Seen, true, CONTEXT)
-        .expect("read again");
-    let attempt = store
-        .begin_flag("a", CONTEXT)
-        .expect("claim")
-        .expect("attempt");
-    assert!(matches!(
-        store.undo_flags("a", message),
-        Err(Error::OperationConflict)
-    ));
-    store.fail_flag(&attempt, false).expect("unknown failure");
-    store
-        .set_flag("a", message, FlagChange::Seen, false, CONTEXT)
-        .expect("newer opposite intent");
-    assert!(
-        matches!(
-            store.undo_flags("a", message),
-            Err(Error::OperationConflict)
-        ),
-        "a newer edit cannot erase earlier possible STORE delivery"
-    );
 }
 
 #[test]

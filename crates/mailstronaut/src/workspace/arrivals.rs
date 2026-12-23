@@ -1,10 +1,12 @@
 //! What something outside the window asked to open.
 
-use crate::mailbox::Row;
 use gpui::{Context, Window};
-use mailstronaut_core::{mailto::Mailto, store::browse::Scope};
+use mailstronaut_core::{
+    mailto::Mailto,
+    store::browse::{PageRequest, Scope},
+};
 
-use super::Workspace;
+use super::{Workspace, say};
 
 /// Something explicitly opened from outside the window, waiting until it can be shown.
 #[derive(Clone)]
@@ -20,8 +22,8 @@ pub enum PendingOpen {
 }
 
 impl Workspace {
-    /// Route a notification click after configuration and the store are ready.
-    pub(crate) fn open_notification(
+    /// Show what was asked for, once the configuration and the store are ready.
+    pub(crate) fn open_pending(
         &mut self,
         target: PendingOpen,
         window: &mut Window,
@@ -40,7 +42,10 @@ impl Workspace {
                     return;
                 }
                 match click.message {
-                    Some(mail) => self.open_new_mail(&click.account, &mail, window, cx),
+                    Some(mail) => {
+                        let message = (click.account, mail.id);
+                        self.open_original(async move { Some(message) }, window, cx);
+                    }
                     None => self.go_to(Scope::Inbox, window, cx),
                 }
             }
@@ -48,90 +53,51 @@ impl Workspace {
                 let Some(handle) = self.handle() else {
                     return;
                 };
-                let revision = self.declaration.revision();
                 let accounts = self.accounts.clone();
-                let job = self.runtime.spawn(async move {
-                    crate::reminders::resolve_original(handle, accounts, record).await
-                });
-                cx.spawn_in(window, async move |this, cx| {
-                    let result = job.await;
-                    _ = this.update_in(cx, |this, window, cx| {
-                        if revision != this.declaration.revision() {
-                            return;
-                        }
-                        if let Ok(Ok(Some(record))) = result {
-                            this.open_reminder(&record, window, cx);
-                        } else {
-                            this.status = "This reminder changed or is unavailable.".into();
-                            cx.notify();
-                        }
-                    });
-                })
-                .detach();
+                let current = async move {
+                    let current = crate::reminders::resolve_original(handle, accounts, record);
+                    let record = current.await.ok()??;
+                    Some((record.account, record.message))
+                };
+                self.open_original(current, window, cx);
             }
         }
     }
 
-    /// A click on a new-mail notification opens the message it announced, like any explicit open.
-    fn open_new_mail(
-        &mut self,
-        account: &str,
-        mail: &mailstronaut_core::store::analysis::NewMail,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+    /// Open a message, given by its account and number, that need not be in the list. This is
+    /// an explicit open like any other.
+    fn open_original(
+        &self,
+        message: impl Future<Output = Option<(String, i64)>> + Send + 'static,
+        window: &Window,
+        cx: &Context<Self>,
     ) {
-        self.go_to(Scope::Inbox, window, cx);
-        self.open(
-            Row {
-                account: account.to_owned(),
-                id: mail.id,
-                conversation: None,
-                sender: mail.sender.clone(),
-                address: None,
-                recipients: None,
-                subject: mail.subject.clone(),
-                preview: String::new(),
-                unread: 0,
-                messages: 1,
-                received_at: mail.received_at,
-                seen: false,
-                starred: false,
-                files: false,
-                expires_at: None,
-            },
-            window,
-            cx,
-        );
-    }
-
-    /// A reminder names one exact original; opening it is an explicit open like any other.
-    fn open_reminder(
-        &mut self,
-        record: &mailstronaut_core::store::reminders::Reminder,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.go_to(Scope::Inbox, window, cx);
-        self.open(
-            Row {
-                account: record.account.clone(),
-                id: record.message,
-                conversation: None,
-                sender: record.account.clone(),
-                address: None,
-                recipients: None,
-                subject: record.title.clone(),
-                preview: String::new(),
-                unread: 0,
-                messages: 1,
-                received_at: record.due_at,
-                seen: false,
-                starred: false,
-                files: false,
-                expires_at: None,
-            },
-            window,
-            cx,
-        );
+        let Some(handle) = self.handle() else {
+            return;
+        };
+        let revision = self.declaration.revision();
+        let job = self.runtime.spawn(async move {
+            let (account, id) = message.await?;
+            let page = PageRequest {
+                hits: Some(vec![id]),
+                ..PageRequest::newest(vec![account.clone()], Scope::Account(account))
+            };
+            handle.conversation_page(page).await.ok()?.pop()
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let found = job.await.ok().flatten();
+            _ = this.update_in(cx, |this, window, cx| {
+                if revision != this.declaration.revision() {
+                    return;
+                }
+                this.go_to(Scope::Inbox, window, cx);
+                if let Some(row) = found {
+                    this.open(row.into(), window, cx);
+                } else {
+                    say("This message is no longer available.", window, cx);
+                }
+            });
+        })
+        .detach();
     }
 }

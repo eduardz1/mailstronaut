@@ -11,37 +11,12 @@ use gpui::{
 };
 use mailstronaut_config::{Appearance, Config, source};
 use mailstronaut_core::{store::browse::Scope, worker::Worker};
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{path::PathBuf, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
 use crate::preferences::{Preferences, values::Snapshot};
 
 use super::{View, Workspace, saving::AttachmentDownload, sync_view};
-
-/// Concurrent window initialization shares one profile owner, including an
-/// initialization that outlives the window which requested it.
-pub(super) async fn open_shared_store(
-    shared: &crate::SharedStore,
-    root: PathBuf,
-) -> Result<Arc<Worker>, String> {
-    shared
-        .get_or_try_init(|| async move {
-            let owner = Worker::open(root)
-                .await
-                .map(Arc::new)
-                .map_err(|error| error.to_string())?;
-            let store = owner.handle();
-            tokio::spawn(async move {
-                // A few at a time, so that opening mail never waits for this.
-                while matches!(store.look_for_files(10).await, Ok(true)) {
-                    tokio::time::sleep(Duration::from_millis(50)).await;
-                }
-            });
-            Ok(owner)
-        })
-        .await
-        .cloned()
-}
 
 /// A configuration as it was read, with the store it is for.
 struct Loaded {
@@ -70,11 +45,10 @@ impl Loaded {
         let owner = if owner.is_some() || config.is_err() {
             owner
         } else {
-            let root = directories::BaseDirs::new()
-                .ok_or("Unable to locate local mail storage.")?
-                .data_local_dir()
-                .join("mailstronaut");
-            Some(open_shared_store(&shared, root).await?)
+            // Windows share one store, also one whose opening outlives the window that asked.
+            let root = crate::data_folder().ok_or("Unable to locate local mail storage.")?;
+            let opened = shared.get_or_try_init(|| crate::open_store(root));
+            Some(opened.await?.clone())
         };
         Ok(Self {
             owner,
@@ -165,17 +139,13 @@ impl Workspace {
             self.view = View::Accounts;
             self.read_gate.visibility(false);
         } else if let Some(target) = self.pending_open.take() {
-            self.open_notification(target, window, cx);
+            self.open_pending(target, window, cx);
         }
     }
 
     /// Hand a new configuration to everything that depends on it.
     fn apply(&mut self, config: &Arc<Config>, window: &mut Window, cx: &mut Context<Self>) {
-        self.accounts = config
-            .accounts
-            .iter()
-            .map(|account| account.id.clone())
-            .collect();
+        self.accounts = config.account_ids();
         if let Scope::Account(account) | Scope::Folder { account, .. } = &self.scope
             && !self.accounts.contains(account)
         {
@@ -254,7 +224,9 @@ impl Workspace {
                 move |this, _, event: &crate::accounts::Event, window, cx| {
                     if revision == this.declaration.revision() {
                         match event {
-                            crate::accounts::Event::CacheChanged => this.refresh_rows(window, cx),
+                            crate::accounts::Event::CheckMail => {
+                                this.sync_session.read(cx).retry(&account_id);
+                            }
                             crate::accounts::Event::CacheEvicted => {
                                 if this
                                     .selected
@@ -477,22 +449,17 @@ mod tests {
         let root = tempfile::tempdir().expect("private profile");
         let shared: crate::SharedStore = Arc::new(tokio::sync::OnceCell::new());
         let (first, second) = tokio::join!(
-            open_shared_store(&shared, root.path().to_owned()),
-            open_shared_store(&shared, root.path().to_owned()),
+            shared.get_or_try_init(|| crate::open_store(root.path().to_owned())),
+            shared.get_or_try_init(|| crate::open_store(root.path().to_owned())),
         );
-        let first = first.expect("first owner");
-        let second = second.expect("same owner");
-        assert!(Arc::ptr_eq(&first, &second));
-        drop(first);
-        drop(second);
-        let reopened = open_shared_store(&shared, root.path().to_owned())
-            .await
-            .expect("reopened view");
+        assert!(Arc::ptr_eq(
+            first.expect("first owner"),
+            second.expect("same owner")
+        ));
         assert!(matches!(
             Worker::open(root.path().to_owned()).await,
             Err(mailstronaut_core::worker::Error::ProfileInUse)
         ));
-        drop(reopened);
         let cell = Arc::try_unwrap(shared).unwrap_or_else(|_| panic!("unexpected session owner"));
         let owner = cell.into_inner().expect("initialized owner");
         let owner = Arc::try_unwrap(owner).unwrap_or_else(|_| panic!("unexpected worker owner"));

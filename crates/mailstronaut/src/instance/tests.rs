@@ -86,7 +86,7 @@ async fn mail_links(primary: &Primary, client: &Connection) {
 }
 
 #[tokio::test]
-#[ignore = "requires the private session bus from experiments/p08-reminders/instance.sh"]
+#[ignore = "requires checks/private-session.sh"]
 async fn private_ownership_activation_conflicts_shutdown_and_timeout() {
     private_bus();
     let primary = launch_profile(b"synthetic-profile".to_vec(), Duration::from_secs(2))

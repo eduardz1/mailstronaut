@@ -224,7 +224,7 @@ pub struct Workspace {
     theme_override: Option<ThemeMode>,
     sync_session: Entity<crate::mail_sync::Session>,
     /// Fuzzy search once the store is open; literal search answers until then.
-    fuzzy: Option<crate::mail_search::MailSearch>,
+    words: Option<crate::mail_search::MailSearch>,
     meaning: Option<crate::mail_semantic::Meaning>,
     indexes: crate::indexes::Indexes,
     desk: crate::assistant::Desk,
@@ -266,7 +266,7 @@ struct ReaderNotice;
 
 /// Say something that passes in the corner. On the page it would push the message away from
 /// the pointer.
-fn say(notice: impl Into<gpui::SharedString>, window: &mut Window, cx: &mut App) {
+pub fn say(notice: impl Into<gpui::SharedString>, window: &mut Window, cx: &mut App) {
     window.push_notification(
         Notification::new()
             .id::<ReaderNotice>()
@@ -322,13 +322,7 @@ impl Workspace {
             )
         });
         let reminders = cx.new(|cx| {
-            crate::reminders::Reminders::new(
-                runtime.clone(),
-                lifetime.child_token(),
-                services.reminders,
-                window,
-                cx,
-            )
+            crate::reminders::Reminders::new(runtime.clone(), services.reminders, window, cx)
         });
         let preferences = cx.new(|cx| {
             crate::preferences::Preferences::new(
@@ -408,7 +402,7 @@ impl Workspace {
             demo,
             theme_override: None,
             sync_session: services.sync,
-            fuzzy: None,
+            words: None,
             meaning: None,
             search_pause: Task::ready(()),
             priority: None,
@@ -488,7 +482,7 @@ impl Workspace {
             }),
             cx.subscribe_in(&self.reminders, window, |this, _, event, window, cx| {
                 if let crate::reminders::Event::Open(record) = event {
-                    this.open_notification(PendingOpen::Reminder(record.clone()), window, cx);
+                    this.open_pending(PendingOpen::Reminder(record.clone()), window, cx);
                 }
                 cx.notify();
             }),
@@ -500,7 +494,7 @@ impl Workspace {
                         this.sync_update(update.clone(), window, cx);
                     }
                     crate::mail_sync::Event::Open(click) => {
-                        this.open_notification(PendingOpen::Mail(click.clone()), window, cx);
+                        this.open_pending(PendingOpen::Mail(click.clone()), window, cx);
                     }
                 },
             ),

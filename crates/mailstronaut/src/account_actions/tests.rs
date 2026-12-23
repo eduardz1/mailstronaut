@@ -4,29 +4,8 @@ use mailstronaut_core::worker::Worker;
 
 use super::*;
 
-#[test]
-fn only_a_lost_connection_is_repeated_and_cancellation_never_is() {
-    let open = CancellationToken::new();
-    assert!(dropped(
-        sync::Error::Transport(imap::Error::Disconnected),
-        &open
-    ));
-    assert!(dropped(sync::Error::Transport(imap::Error::Network), &open));
-    assert!(!dropped(
-        sync::Error::Transport(imap::Error::Authentication),
-        &open
-    ));
-    assert!(!dropped(sync::Error::Transport(imap::Error::Tls), &open));
-    let cancelled = CancellationToken::new();
-    cancelled.cancel();
-    assert!(!dropped(
-        sync::Error::Transport(imap::Error::Disconnected),
-        &cancelled
-    ));
-}
-
 #[tokio::test]
-#[ignore = "requires the explicitly isolated credentials.sh bus and XDG profile"]
+#[ignore = "requires checks/private-session.sh"]
 async fn private_cancellation_and_validation_never_unlock() {
     let root =
         PathBuf::from(std::env::var_os("MAILSTRONAUT_SECRET_TEST_ROOT").expect("private root"));
@@ -63,22 +42,8 @@ async fn private_cancellation_and_validation_never_unlock() {
             .is_err()
     );
     assert!(access.sign_in(account, false, &active).await.is_err());
-    let worker = Worker::open(root.join("cancel-store"))
-        .await
-        .expect("private store");
-    let handle = worker.handle();
-    assert!(
-        access
-            .sync(&handle, &config, account, None, true, &active)
-            .await
-            .is_err()
-    );
     assert_eq!(
-        access
-            .sync(&handle, &config, account, None, false, &cancel)
-            .await
-            .err()
-            .as_deref(),
+        access.unlock(&cancel).await.err().as_deref(),
         Some(CANCELLED)
     );
     assert!(access.opened.lock().await.is_none());
@@ -108,7 +73,7 @@ async fn private_cancellation_and_validation_never_unlock() {
     println!("Cancelled/invalid account actions left the keyring unopened and mailbox empty.");
 }
 #[tokio::test]
-#[ignore = "requires the isolated real keyring from credentials.sh"]
+#[ignore = "requires checks/private-session.sh"]
 async fn private_automatic_access_never_unlocks() {
     let root =
         PathBuf::from(std::env::var_os("MAILSTRONAUT_SECRET_TEST_ROOT").expect("private root"));
