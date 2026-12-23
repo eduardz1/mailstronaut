@@ -48,14 +48,13 @@ mod older;
 mod opening;
 mod places;
 mod priority;
-mod saving;
 mod warnings;
 mod writing;
 
 pub use arrivals::PendingOpen;
 use opening::WebImages;
 use writing::Replying;
-mod attachment_open;
+mod attachments;
 mod deadlines;
 mod invitation;
 mod move_picker;

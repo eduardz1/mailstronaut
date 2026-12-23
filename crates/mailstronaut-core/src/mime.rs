@@ -96,31 +96,27 @@ impl Attachment {
     /// A safe name for a copy of this file: the sender's, else one that says what it is.
     #[must_use]
     pub fn file_name(&self) -> String {
-        let given = self
-            .name
-            .as_deref()
-            .unwrap_or_default()
-            .replace(|c: char| c.is_control() || matches!(c, '/' | '\\'), "_");
-        if mailstronaut_mail::compose::valid_attachment_name(&given) {
-            return given;
-        }
-        match self
-            .media_type
-            .as_deref()
-            .unwrap_or_default()
-            .to_ascii_lowercase()
-            .as_str()
-        {
-            "message/rfc822" => "message.eml",
-            "text/calendar" => "invitation.ics",
-            "application/pdf" => "document.pdf",
-            "image/jpeg" => "image.jpg",
-            "image/png" => "image.png",
-            "image/gif" => "image.gif",
-            _ => "attachment",
-        }
-        .into()
+        safe_file_name(self.name.as_deref(), self.media_type.as_deref())
     }
+}
+
+pub(crate) fn safe_file_name(name: Option<&str>, media_type: Option<&str>) -> String {
+    let given = name
+        .unwrap_or_default()
+        .replace(|c: char| c.is_control() || matches!(c, '/' | '\\'), "_");
+    if mailstronaut_mail::compose::valid_attachment_name(&given) {
+        return given;
+    }
+    match media_type.unwrap_or_default().to_ascii_lowercase().as_str() {
+        "message/rfc822" => "message.eml",
+        "text/calendar" => "invitation.ics",
+        "application/pdf" => "document.pdf",
+        "image/jpeg" => "image.jpg",
+        "image/png" => "image.png",
+        "image/gif" => "image.gif",
+        _ => "attachment",
+    }
+    .into()
 }
 
 /// Transfer-decoded bytes of a part the HTML shows inline; pixel validation belongs to the renderer.

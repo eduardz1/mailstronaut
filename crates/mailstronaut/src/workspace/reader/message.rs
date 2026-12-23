@@ -390,7 +390,7 @@ impl Workspace {
                     .when(!omitted.attachments.is_empty(), |view| {
                         view.child(AttachmentGroup::new("remote-attachments").with_edge_fade(cx.theme().background).children(
                             omitted.attachments.iter().enumerate().map(|(index, part)| {
-                                let name = part.name.clone().unwrap_or_else(|| "Attachment".into());
+                                let name = part.file_name();
                                 let size = usize::try_from(part.size).unwrap_or(usize::MAX);
                                 Attachment::new()
                                     .media(AttachmentMedia::new().child(AssetIcon::FileText))
