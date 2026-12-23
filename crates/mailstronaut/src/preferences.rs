@@ -59,6 +59,8 @@ struct Values {
     spelling: bool,
     /// Names of the dictionaries in use, or every one.
     dictionaries: Option<Vec<String>>,
+    /// The language to read mail in, or none for that of the desktop.
+    into: String,
 }
 
 impl Values {
@@ -82,6 +84,7 @@ impl Values {
             priority: config.priority.enabled,
             spelling: config.spelling.enabled,
             dictionaries: config.spelling.dictionaries.clone(),
+            into: config.translation.into.clone().unwrap_or_default(),
         }
     }
 
@@ -160,6 +163,10 @@ impl Values {
         }
         if self.spelling != baseline.spelling {
             native::merge(&mut patch, json!({"spelling": {"enabled": self.spelling}}));
+        }
+        if self.into != baseline.into {
+            let into = (!self.into.is_empty()).then_some(&self.into);
+            native::merge(&mut patch, json!({"translation": {"into": into}}));
         }
         if self.dictionaries != baseline.dictionaries {
             native::merge(
@@ -738,6 +745,56 @@ impl Preferences {
                 .disabled(disabled || !checking),
             )
         })
+    }
+
+    /// Which directions are installed, and the language to read mail in.
+    pub fn translation(
+        view: &Entity<Self>,
+        installed: Option<&crate::translation::Translation>,
+        cx: &App,
+    ) -> SettingGroup {
+        const KEYWORDS: [&str; 4] = ["translate", "translation", "language", "model"];
+        let disabled = !view.read(cx).editable() || view.read(cx).busy();
+        let group = SettingGroup::new().title("Translation");
+        let Some(installed) = installed else {
+            return group.item(
+                SettingItem::render(|_, _, cx| {
+                    Label::new("No translation models are installed. With Home Manager, name some in programs.mailstronaut.translations, such as \"fr-en\" for French to English.")
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                })
+                .keywords(KEYWORDS),
+            );
+        };
+        let name = crate::languages::name;
+        let mut known: Vec<&str> = installed.directions().map(|(_, to)| to).collect();
+        known.sort_unstable();
+        known.dedup();
+        let choices = std::iter::once(("".into(), "Desktop language".into()))
+            .chain(
+                known
+                    .into_iter()
+                    .map(|to| (to.to_owned().into(), name(to).to_owned().into())),
+            )
+            .collect();
+        let directions: Vec<String> = installed
+            .directions()
+            .map(|(from, to)| format!("{} to {}", name(from), name(to)))
+            .collect();
+        let (get, set) = Self::bind::<SharedString>(
+            view,
+            |v| v.into.clone().into(),
+            |v, value| v.into = value.to_string(),
+        );
+        group.item(
+            SettingItem::new("Read mail in", SettingField::dropdown(choices, get, set))
+                .description(format!(
+                    "Mail in another language can be translated on this computer. Installed: {}.",
+                    directions.join(", ")
+                ))
+                .keywords(KEYWORDS)
+                .disabled(disabled),
+        )
     }
 
     fn uses(&self, dictionary: &str) -> bool {

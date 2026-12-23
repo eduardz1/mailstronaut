@@ -50,6 +50,9 @@ pub struct Config {
     /// Checking the spelling of what is written.
     #[serde(default)]
     pub spelling: Spelling,
+    /// Reading mail in another language.
+    #[serde(default)]
+    pub translation: Translation,
     /// Local priority configuration.
     #[serde(default)]
     pub priority: Priority,
@@ -190,6 +193,15 @@ impl Default for Spelling {
             dictionaries: None,
         }
     }
+}
+/// Translation with the models installed on this computer.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+#[non_exhaustive]
+pub struct Translation {
+    /// The language to read mail in, such as `en`. Absent or null follows the desktop.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub into: Option<String>,
 }
 /// Default reminder times in local time.
 #[derive(Clone, Debug, Deserialize, Serialize)]

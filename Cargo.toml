@@ -67,6 +67,7 @@ mailstronaut-search = { path = "crates/mailstronaut-search" }
 mailstronaut-spelling = { path = "crates/mailstronaut-spelling" }
 mailstronaut-models = { path = "crates/mailstronaut-models" }
 encoding_rs = "0.8"
+whatlang = "0.18"
 spellbook = "0.4.2"
 strsim = "0.11"
 rayon = "1.12"

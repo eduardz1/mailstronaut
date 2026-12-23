@@ -11,6 +11,9 @@ categories.workspace = true
 readme.workspace = true
 
 [dependencies]
+base64.workspace = true
+whatlang.workspace = true
+regex.workspace = true
 candle-core.workspace = true
 candle-nn.workspace = true
 candle-transformers.workspace = true

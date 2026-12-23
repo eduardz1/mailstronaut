@@ -1,0 +1,20 @@
+Bonjour à toutes et à tous,
+
+Je me permets de vous relancer au sujet du dossier d'inscription : il manque encore votre
+attestation d'assurance et un justificatif de domicile de moins de trois mois. Merci de nous les
+faire parvenir au plus tard le vendredi 16 janvier à 12h, faute de quoi votre inscription ne pourra
+pas être prise en compte.
+
+La réunion d'équipe est décalée d'une demi-heure, on se retrouve donc à 14h30 en salle B204.
+Le secrétariat sera fermé du 24 décembre au 4 janvier inclus.
+
+- déposer les pièces : https://example.test/dossier?id=42
+- écrire à secretariat@example.test en cas de question
+
+1. Vérifier l'adresse
+2. Signer le formulaire
+
+Pourriez-vous me faire un retour sur le compte rendu avant que je ne le transmette à M. Martin ?
+
+Bien cordialement,
+Alice

@@ -57,6 +57,7 @@ mod panes;
 mod reader;
 mod selection;
 mod sync_view;
+mod translate;
 
 const fn folder_icon(folder: &Folder) -> AssetIcon {
     match folder.role {
@@ -129,6 +130,9 @@ gpui::actions!(
         #[derive(Eq)]
         /// Toggle the star on the open original.
         ToggleStar,
+        #[derive(Eq)]
+        /// Read the open message in another language, or as its sender wrote it.
+        Translate,
         #[derive(Eq)]
         /// Move the open conversation to the account's archive.
         Archive,
@@ -230,6 +234,7 @@ pub struct Workspace {
     corrected_deadline: Option<mailstronaut_core::store::analysis::DeadlineCorrection>,
     /// The opening whose message could not be formatted, and is plain text instead.
     unformatted: Option<u64>,
+    reading: translate::Reading,
     headers_open: bool,
     link_cancel: Option<CancellationToken>,
     preview_cancel: Option<CancellationToken>,
@@ -852,6 +857,7 @@ impl Workspace {
             opened_analysis: None,
             corrected_deadline: None,
             unformatted: None,
+            reading: translate::Reading::default(),
             headers_open: false,
             link_cancel: None,
             preview_cancel: None,
@@ -1762,6 +1768,7 @@ impl Workspace {
                             this.corrected_deadline = corrected;
                             let text = message.readable_text().unwrap_or_default();
                             let text = crate::mailbox::display_text(&text);
+                            this.reading = translate::Reading::of(&text);
                             this.text_reader
                                 .update(cx, |reader, cx| reader.set_value(text, window, cx));
                             this.body.clear();
@@ -1818,7 +1825,7 @@ impl Workspace {
         self.html_reader.update(cx, |reader, cx| {
             reader.show(content, self.reading_generation, cx);
         });
-        cx.notify();
+        self.show_language(cx);
     }
 
     fn html_event(
@@ -1863,6 +1870,7 @@ impl Workspace {
             cancel.cancel();
         }
         self.web_images = WebImages::Left;
+        self.reading = translate::Reading::default();
     }
 
     /// Fetch the images this message shows from the web. Only a click leads here.
@@ -2144,6 +2152,7 @@ impl Workspace {
             KeyBinding::new("alt-f", Forward, Some("Mailstronaut")),
             KeyBinding::new("alt-u", ToggleRead, Some("Mailstronaut")),
             KeyBinding::new("alt-s", ToggleStar, Some("Mailstronaut")),
+            KeyBinding::new("alt-t", Translate, Some("Mailstronaut")),
             KeyBinding::new("alt-e", Archive, Some("Mailstronaut")),
             KeyBinding::new("alt-d", Trash, Some("Mailstronaut")),
             // Only where Delete cannot mean a character.
@@ -2654,6 +2663,11 @@ impl Workspace {
                 ))
                 .group(crate::preferences::Preferences::spelling(
                     &self.preferences,
+                    cx,
+                ))
+                .group(crate::preferences::Preferences::translation(
+                    &self.preferences,
+                    crate::translation::Translation::installed(self.runtime.handle()).as_deref(),
                     cx,
                 ))
                 .group(crate::preferences::Preferences::times(
@@ -3405,6 +3419,7 @@ impl Workspace {
                 this.toggle_commanded(FlagChange::Starred, window, cx);
             }
         }))
+        .on_action(cx.listener(Self::toggle_translation))
         .on_action(cx.listener(|this, _: &Archive, window, cx| {
             let rows = this.commanded(window, cx);
             this.move_to_role(rows, FolderRole::Archive, window, cx);

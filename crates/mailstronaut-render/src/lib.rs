@@ -3,12 +3,14 @@
 mod fonts;
 mod links;
 mod night;
+mod passages;
 #[cfg(test)]
 mod privacy;
 mod quotes;
 mod resources;
 mod viewport;
 pub use links::{Link, MAX_LINK_BYTES, MAX_LINKS};
+pub use passages::{Passage, Piece};
 pub use resources::{
     InlineImage, MAX_IMAGE_BYTES, MAX_INLINE_IMAGES, MAX_RESOURCE_BYTES, RemoteImage,
 };

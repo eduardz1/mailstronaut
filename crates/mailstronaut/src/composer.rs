@@ -4,6 +4,7 @@ mod format;
 mod lists;
 mod recipients;
 mod spelling;
+mod translate;
 
 use std::{sync::Arc, time::Duration};
 
@@ -1245,6 +1246,7 @@ impl Composer {
                     .on_click(cx.listener(|this, _, window, cx| this.attach(window, cx))),
             )
             .content(self.format_buttons(cx))
+            .content(div().children(self.translate_button(cx)))
             .content(
                 div().flex_1().min_w_0().px_2().child(
                     Label::new(self.status.clone())

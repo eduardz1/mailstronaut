@@ -85,6 +85,7 @@ pub struct HtmlReader {
     quote: bool,
     extent: gpui::Size<Pixels>,
     content: Option<Arc<Content>>,
+    translation: Option<Arc<Vec<Vec<String>>>>,
     epoch: u64,
     serial: u64,
     requested: Option<View>,
@@ -158,6 +159,7 @@ impl HtmlReader {
             quote: false,
             extent: gpui::size(px(1.), px(1.)),
             content: None,
+            translation: None,
             epoch: 0,
             serial: 0,
             requested: None,
@@ -220,6 +222,7 @@ impl HtmlReader {
     pub fn hide(&mut self, cx: &mut Context<Self>) {
         self.serial = self.serial.wrapping_add(1);
         self.content = None;
+        self.translation = None;
         self.requested = None;
         self.reset_selection();
         self.retire_tile();
@@ -287,6 +290,7 @@ impl HtmlReader {
             serial: self.serial,
             epoch: self.epoch,
             content: content.clone(),
+            translation: self.translation.clone(),
             view,
             action,
         }));
@@ -370,6 +374,14 @@ impl HtmlReader {
     /// The same message with more to show. What is on screen stays there until then.
     pub fn complete(&mut self, content: Arc<Content>, cx: &mut Context<Self>) {
         self.content = Some(content);
+        self.reset_selection();
+        self.requested = None;
+        cx.notify();
+    }
+
+    /// The same page with these texts in its first passages, or as the sender wrote it.
+    pub fn translate(&mut self, texts: Option<Arc<Vec<Vec<String>>>>, cx: &mut Context<Self>) {
+        self.translation = texts;
         self.reset_selection();
         self.requested = None;
         cx.notify();

@@ -120,10 +120,10 @@ impl Workspace {
                     .overflow_y_scroll()
                     .track_scroll(&self.page)
                     .child(
-                        Label::new(if row.subject.trim().is_empty() {
-                            "(no subject)".to_owned()
-                        } else {
-                            row.subject.clone()
+                        Label::new(match self.reading.subject() {
+                            Some(subject) => subject.to_owned(),
+                            None if row.subject.trim().is_empty() => "(no subject)".to_owned(),
+                            None => row.subject.clone(),
                         })
                         .px_6()
                         .pt_4()
@@ -249,6 +249,7 @@ impl Workspace {
             .child(self.reader_header(row, cx))
             .when_some(self.opened_message.as_ref(), |view, message| {
                 view.children(self.attention(cx))
+                    .children(self.translate_line(cx))
                     .child(self.received_attachments(message, cx))
                     .child(self.remote_attachments(cx))
             })
@@ -790,6 +791,12 @@ impl Workspace {
         let workspace = cx.entity().downgrade();
         let plain = self.reader_mode == ReaderMode::Text;
         let formatted = self.has_page();
+        // Mail in the reader's own language has no line that offers this.
+        let languages = if self.offers_translation() {
+            Vec::new()
+        } else {
+            self.readable_in().map_or_else(Vec::new, |(_, to)| to)
+        };
         Button::new("message-more-menu")
             .ghost()
             .icon(AssetIcon::Ellipsis)
@@ -797,6 +804,13 @@ impl Workspace {
             .tooltip("More")
             .disabled(!formatted)
             .dropdown_menu(move |menu, _, _| {
+                let menu = languages.iter().fold(menu, |menu, to| {
+                    let (workspace, to) = (workspace.clone(), to.clone());
+                    let label = format!("Translate to {}", crate::languages::name(&to));
+                    menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                        _ = workspace.update(cx, |this, cx| this.translate_to(&to, window, cx));
+                    }))
+                });
                 let workspace = workspace.clone();
                 menu.item(
                     PopupMenuItem::new("View as plain text")

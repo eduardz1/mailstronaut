@@ -83,7 +83,7 @@
           };
           # fetchCargoVendor hashes its staging output. Keep its source limited
           # to Cargo.lock so application edits do not change dependency inputs.
-          cargoHash = "sha256-IlsSCdVyyp3pETCDjwOQVmAWnFjk7i70vwCHh0n80Jg=";
+          cargoHash = "sha256-joJ/Aghs1oWLYB8NnrKrO5neXJ+DCdgPPy854Kp2eJo=";
           cargoDeps =
             (pkgs.rustPlatform.fetchCargoVendor {
               inherit pname version;
@@ -202,7 +202,8 @@
               }/share/applications/*.desktop -t "$out/share/applications"
             '';
             postFixup = ''
-              wrapProgram "$out/bin/mailstronaut" --prefix LD_LIBRARY_PATH : ${pkgs.lib.makeLibraryPath (runtimeLibraries pkgs)}
+              wrapProgram "$out/bin/mailstronaut" --set-default CANDLE_NUM_THREADS 1 \
+                --prefix LD_LIBRARY_PATH : ${pkgs.lib.makeLibraryPath (runtimeLibraries pkgs)}
             '';
             preCheck = ''
               export XDG_RUNTIME_DIR="$NIX_BUILD_TOP/renderer-runtime"
@@ -275,7 +276,7 @@
               paths = [ application ];
               nativeBuildInputs = [ pkgs.makeWrapper ];
               postBuild = ''
-                wrapProgram "$out/bin/mailstronaut" --set-default CANDLE_NUM_THREADS 1 \
+                wrapProgram "$out/bin/mailstronaut" \
                   --set-default MAILSTRONAUT_MODEL_DIR ${self.packages.${system}.semantic-model}
               '';
             };
@@ -293,6 +294,11 @@
         }
       );
 
+      # Models of up to 600 MB each, so not among the packages that `nix flake check` builds.
+      legacyPackages = forAllSystems (system: {
+        translations = import ./nix/translations.nix { pkgs = pkgsFor system; };
+      });
+
       checks = forAllSystems (
         system:
         let
@@ -304,7 +310,7 @@
           # itself supplies only option plumbing here, so it is stubbed, not activated.
           home-manager-module = import ./nix/home-manager-check.nix { inherit self pkgs; };
           nix-format = pkgs.runCommand "mailstronaut-nix-format" { nativeBuildInputs = [ pkgs.nixfmt ]; } ''
-            nixfmt --check ${self}/flake.nix ${self}/examples/config.nix ${self}/examples/home-manager.nix ${self}/nix/home-manager.nix ${self}/nix/home-manager-check.nix ${self}/nix/semantic-model.nix
+            nixfmt --check ${self}/flake.nix ${self}/examples/config.nix ${self}/examples/home-manager.nix ${self}/nix/home-manager.nix ${self}/nix/home-manager-check.nix ${self}/nix/semantic-model.nix ${self}/nix/translations.nix
             touch "$out"
           '';
           ci-lint =

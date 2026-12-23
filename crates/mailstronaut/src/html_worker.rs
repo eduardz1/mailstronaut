@@ -16,6 +16,11 @@ pub enum Content {
 }
 
 impl Content {
+    /// The paragraphs of the message, in the order its page takes a translation of them.
+    pub fn passages(&self) -> Option<Vec<mailstronaut_render::Passage>> {
+        Some(self.prepare().ok()?.passages())
+    }
+
     fn prepare(&self) -> Result<Document, mailstronaut_render::Error> {
         let (html, images) = match self {
             Self::Demo => (
@@ -57,6 +62,8 @@ pub struct Request {
     pub serial: u64,
     pub epoch: u64,
     pub content: Arc<Content>,
+    /// Texts to show in place of the first passages, or none to show the original.
+    pub translation: Option<Arc<Vec<Vec<String>>>>,
     pub view: View,
     pub action: Action,
 }
@@ -126,9 +133,35 @@ struct Active {
     epoch: u64,
     content: Arc<Content>,
     prepared: Result<Document, mailstronaut_render::Error>,
+    translation: Option<Arc<Vec<Vec<String>>>>,
 }
 
 impl Active {
+    fn new(request: &Request) -> Self {
+        Self {
+            epoch: request.epoch,
+            content: request.content.clone(),
+            prepared: request.content.prepare(),
+            translation: None,
+        }
+    }
+
+    /// Show this translation, or the original. Returns whether the page changed.
+    fn speak(&mut self, translation: Option<&Arc<Vec<Vec<String>>>>) -> bool {
+        let same = match (&self.translation, translation) {
+            (None, None) => true,
+            (Some(shown), Some(wanted)) => Arc::ptr_eq(shown, wanted),
+            _ => false,
+        };
+        if !same {
+            self.translation = translation.cloned();
+            if let Ok(document) = &mut self.prepared {
+                document.rewrite(translation.map_or(&[], |texts| texts.as_slice()));
+            }
+        }
+        !same
+    }
+
     /// Only what is on screen can be pointed at, in the layout it was painted with.
     fn over_link(&mut self, view: View, (epoch, (x, y)): (u64, (f64, f64))) -> Option<Reply> {
         let document = self.prepared.as_mut().ok()?;
@@ -180,15 +213,14 @@ fn run(
             .as_ref()
             .is_none_or(|active| !Arc::ptr_eq(&active.content, &request.content))
         {
-            active = Some(Active {
-                epoch: request.epoch,
-                content: request.content.clone(),
-                prepared: request.content.prepare(),
-            });
+            active = Some(Active::new(&request));
             painted = None;
         }
         if let Some(active) = &mut active {
             active.epoch = request.epoch;
+            if active.speak(request.translation.as_ref()) {
+                painted = None;
+            }
         }
         if let Action::Link {
             point: (x, y),
@@ -295,6 +327,7 @@ mod tests {
             serial,
             epoch: serial,
             content,
+            translation: None,
             view: View {
                 width: 64,
                 height: 64,

@@ -27,6 +27,7 @@ mailstronaut-config.workspace = true
 mailstronaut-core.workspace = true
 mailstronaut-render.workspace = true
 mailstronaut-mail.workspace = true
+mailstronaut-models.workspace = true
 mailstronaut-priority.workspace = true
 mailstronaut-search.workspace = true
 mailstronaut-spelling.workspace = true

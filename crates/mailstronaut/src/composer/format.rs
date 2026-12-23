@@ -266,7 +266,12 @@ impl Composer {
     }
 
     /// Edit the text for the user, as one step of Undo, and take its formatting along.
-    fn change_text(&mut self, edits: &Edits, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn change_text(
+        &mut self,
+        edits: &Edits,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(draft) = &mut self.draft else { return };
         let content = &mut draft.content;
         self.formatting.remember(&content.body, &content.styles);
@@ -294,6 +299,14 @@ impl Composer {
         self.show_styles(cx);
         self.schedule_autosave(cx);
         cx.notify();
+    }
+
+    /// The formatting changed after the text did, as part of the same step.
+    pub(super) fn keep_styles(&mut self, cx: &mut Context<Self>) {
+        let Some(draft) = &self.draft else { return };
+        self.formatting
+            .remember(&draft.content.body, &draft.content.styles);
+        self.show_styles(cx);
     }
 
     pub(super) fn text_area(&self, cx: &Context<Self>) -> impl IntoElement {
