@@ -42,17 +42,12 @@ impl Workspace {
     }
 
     pub(super) fn show_compose(&mut self, cx: &mut Context<Self>) {
-        self.cancel_reader_requests();
-        self.view = View::Compose;
+        self.leave_mail(View::Compose, cx);
         self.replying = None;
-        self.composer
-            .update(cx, |composer, cx| composer.set_inline(false, cx));
-        self.read_gate.visibility(false);
-        self.html_reader
-            .update(cx, crate::html_reader::HtmlReader::hide);
-        self.composer
-            .update(cx, |composer, cx| composer.refresh_lists(cx));
-        cx.notify();
+        self.composer.update(cx, |composer, cx| {
+            composer.set_inline(false, cx);
+            composer.refresh_lists(cx);
+        });
     }
 
     pub(super) fn compose(&mut self, window: &Window, cx: &mut Context<Self>) {

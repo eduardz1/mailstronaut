@@ -264,10 +264,7 @@ impl AccountPane {
     }
 
     fn authentication(&self, outgoing: bool, cx: &Context<Self>) -> impl IntoElement {
-        let password = matches!(
-            account_actions::selected_auth(&self.account, outgoing),
-            Auth::Password { .. }
-        );
+        let password = matches!(self.account.auth_for(outgoing), Auth::Password { .. });
         div()
             .flex()
             .items_center()

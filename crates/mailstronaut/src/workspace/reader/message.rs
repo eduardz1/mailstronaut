@@ -475,7 +475,7 @@ impl Workspace {
                     window.defer(cx, move |window, cx| {
                         _ = workspace.update(cx, |this, cx| {
                             if epoch == this.reading_generation
-                                && this.view == View::Inbox
+                                && this.view == View::Mail
                                 && this.reader_mode == ReaderMode::Html
                                 && this.link_cancel.is_none()
                             {

@@ -115,7 +115,7 @@ impl Workspace {
             };
             // With no initial selection, Escape and outside dismissal have no value.
             let [name] = values.as_slice() else { return };
-            if this.view != View::Inbox
+            if this.view != View::Mail
                 || generation != this.reading_generation
                 || revision != this.declaration.revision()
                 || scope != this.scope

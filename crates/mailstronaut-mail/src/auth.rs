@@ -149,7 +149,7 @@ impl Session {
         cancel: &CancellationToken,
         automatic: bool,
     ) -> Result<Credential, Error> {
-        let auth = selected(account, outgoing);
+        let auth = account.auth_for(outgoing);
         if let Auth::Password { secret_ref } = auth {
             let key = Key::new(&account.id, secret_ref, Purpose::Password)?;
             let secret = cancel
@@ -269,7 +269,7 @@ impl Session {
     /// Invalidate a rejected cached bearer token before a later explicit reconnect.
     /// No network request or credential deletion happens here.
     pub async fn invalidate(&self, account: &Account, outgoing: bool) {
-        let Auth::Oauth2 { secret_ref, .. } = selected(account, outgoing) else {
+        let Auth::Oauth2 { secret_ref, .. } = account.auth_for(outgoing) else {
             return;
         };
         let entry = self
@@ -288,7 +288,7 @@ impl Session {
         account: &Account,
         outgoing: bool,
     ) -> Result<(Key, Arc<Mutex<State>>, String), Error> {
-        let auth = selected(account, outgoing);
+        let auth = account.auth_for(outgoing);
         let Auth::Oauth2 { secret_ref, .. } = auth else {
             return Err(Error::Configuration);
         };
@@ -328,13 +328,6 @@ impl State {
                 until,
             });
         secret
-    }
-}
-fn selected(account: &Account, outgoing: bool) -> &Auth {
-    if outgoing {
-        account.smtp_auth.as_ref().unwrap_or(&account.auth)
-    } else {
-        &account.auth
     }
 }
 

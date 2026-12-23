@@ -41,6 +41,14 @@ pub struct Account {
 }
 
 impl Account {
+    /// How to sign in: outgoing mail has its own way only if one is given.
+    #[must_use]
+    pub fn auth_for(&self, outgoing: bool) -> &Auth {
+        self.smtp_auth
+            .as_ref()
+            .filter(|_| outgoing)
+            .unwrap_or(&self.auth)
+    }
     /// Effective submission endpoint, always requiring implicit TLS or STARTTLS.
     #[must_use]
     pub fn outgoing_endpoint(&self) -> Option<Endpoint> {

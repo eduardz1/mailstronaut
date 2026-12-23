@@ -23,7 +23,7 @@ impl Gate {
             false
         }
     }
-    pub const fn suppress(&mut self, _generation: u64, _reading: u64) {
+    pub const fn suppress(&mut self) {
         self.clicked = None;
     }
 }
@@ -63,7 +63,7 @@ mod tests {
         gate.visibility(true);
         assert!(!gate.take(1, 1, true));
         gate.clicked(1, 2);
-        gate.suppress(1, 2);
+        gate.suppress();
         assert!(!gate.take(1, 2, true));
         gate.visibility(false);
         gate.visibility(true);

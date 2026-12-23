@@ -14,6 +14,7 @@ use crate::mailbox::Row;
 
 /// More messages than this are not listed. The rest can still be found by searching.
 const MAX_MEMBERS: usize = 500;
+const PAGE: u32 = 100;
 /// With more earlier messages than this, those in the middle are first one line.
 const EARLIER: usize = 3;
 
@@ -23,9 +24,9 @@ async fn members(handle: &Handle, account: String, id: i64) -> Result<Vec<Summar
     let mut after = None;
     loop {
         let batch = handle
-            .conversation_member_page(account.clone(), id, after, 100)
+            .conversation_member_page(account.clone(), id, after, PAGE)
             .await?;
-        let full = batch.len() == 100;
+        let full = batch.len() == PAGE as usize;
         after = batch.last().map(Summary::cursor);
         rows.extend(batch);
         if !full || rows.len() >= MAX_MEMBERS {

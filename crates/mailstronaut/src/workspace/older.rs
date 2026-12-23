@@ -42,7 +42,7 @@ impl Workspace {
     }
 
     pub(super) fn can_fetch_older(&self) -> bool {
-        self.view == View::Inbox
+        self.view == View::Mail
             && self.query.trim().is_empty()
             && self.filter.is_empty()
             && self.handle().is_some()

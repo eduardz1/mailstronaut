@@ -20,8 +20,8 @@ use super::{Panes, View, Workspace};
 impl Workspace {
     fn shown(&self, panes: Panes, cx: &Context<Self>) -> gpui::AnyElement {
         match self.view {
-            View::Accounts => self.account_settings(cx).into_any_element(),
-            View::Inbox => self.mailbox(panes, cx).into_any_element(),
+            View::Settings => self.account_settings(cx).into_any_element(),
+            View::Mail => self.mailbox(panes, cx).into_any_element(),
             View::Compose => self.composer.clone().into_any_element(),
             View::Reminders => self.reminders.clone().into_any_element(),
         }
