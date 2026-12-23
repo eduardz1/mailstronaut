@@ -131,8 +131,7 @@ impl Session {
     /// Resolve a credential without creating a keyring item during token rotation.
     ///
     /// # Errors
-    /// Refuses file-backed OAuth refresh when safe non-creating rotation is unavailable,
-    /// and reports missing, locked, revoked, cancelled or unavailable credentials.
+    /// Reports missing, locked, revoked, cancelled or unavailable credentials.
     pub async fn resolve_automatic(
         &self,
         account: &Account,
@@ -336,10 +335,10 @@ mod tests {
     use secrecy::{ExposeSecret as _, SecretString};
     use tokio_util::sync::CancellationToken;
 
-    use super::{Error, Session};
-    use crate::credentials::{self, Store};
+    use super::{Error, Session, oauth};
+    use crate::credentials::Store;
 
-    /// An OAuth account whose token endpoint is a local listener, so any contact is observable.
+    /// An OAuth account whose token endpoint is a port of this computer.
     fn account(token_port: u16) -> Account {
         serde_json::from_value(serde_json::json!({
             "id": "file-backed-synthetic",
@@ -363,7 +362,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn automatic_refresh_on_a_file_backed_store_is_refused_before_provider_contact() {
+    async fn a_sandbox_keeps_its_sign_in_while_offline_and_never_brings_back_a_deleted_one() {
         let directory = tempfile::tempdir().expect("private directory");
         let store = Store::file_backed_for_tests(
             &directory.path().join("default.keyring"),
@@ -371,40 +370,28 @@ mod tests {
         )
         .await
         .expect("file-backed keyring");
-        let listener = TcpListener::bind("127.0.0.1:0").expect("token listener");
-        listener
-            .set_nonblocking(true)
-            .expect("nonblocking listener");
-        let port = listener.local_addr().expect("listener address").port();
-        let account = account(port);
+        let nobody = TcpListener::bind("127.0.0.1:0").expect("free port");
+        let account = account(nobody.local_addr().expect("address").port());
+        drop(nobody);
         let session = Session::new(store.clone());
-        let (key, _entry, _fingerprint) = session.entry(&account, false).await.expect("entry");
-        store
-            .put(
-                &key,
-                &SecretString::from("SYNTHETIC-REFRESH-TOKEN-NOT-REAL"),
-            )
-            .await
-            .expect("stored refresh token");
+        let (key, ..) = session.entry(&account, false).await.expect("entry");
+        let token = SecretString::from("SYNTHETIC-REFRESH-TOKEN-NOT-REAL");
+        store.put(&key, &token).await.expect("stored refresh token");
 
-        let refused = session
+        let offline = session
             .resolve_automatic(&account, false, &CancellationToken::new())
             .await;
+        assert_eq!(offline.err(), Some(Error::OAuth(oauth::Error::Network)));
+        let kept = store.get(&key).await.expect("readable").expect("present");
+        assert_eq!(kept.expose_secret(), token.expose_secret());
 
-        assert_eq!(
-            refused.err(),
-            Some(Error::Credential(credentials::Error::Unavailable))
-        );
-        assert_eq!(
-            listener.accept().err().map(|error| error.kind()),
-            Some(std::io::ErrorKind::WouldBlock),
-            "automatic refresh contacted the token endpoint"
-        );
-        let stored = store
-            .get(&key)
-            .await
-            .expect("stored token readable")
-            .expect("stored token present");
-        assert_eq!(stored.expose_secret(), "SYNTHETIC-REFRESH-TOKEN-NOT-REAL");
+        let rotated = SecretString::from("SYNTHETIC-ROTATED-TOKEN-NOT-REAL");
+        assert_eq!(store.replace_existing(&key, &rotated).await, Ok(true));
+        let kept = store.get(&key).await.expect("readable").expect("present");
+        assert_eq!(kept.expose_secret(), rotated.expose_secret());
+
+        store.delete(&key).await.expect("deleted");
+        assert_eq!(store.replace_existing(&key, &token).await, Ok(false));
+        assert!(store.get(&key).await.expect("readable").is_none());
     }
 }

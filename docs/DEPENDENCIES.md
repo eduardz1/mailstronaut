@@ -5,7 +5,7 @@ writing something new, and do not write our own MIME, TLS, OAuth, HTML engine, N
 
 | For | Library | Worth knowing |
 | --- | --- | --- |
-| Interface | `gpui-kit` | Brings its own GPUI, icons and theme. Import GPUI through it, or two versions meet. Built without its JavaScript. It compiles X11 in, but Mailstronaut only asks for Wayland. |
+| Interface | `gpui-kit` | Brings its own GPUI, icons and theme. Import GPUI through it, or two versions meet. Built without its JavaScript. It compiles X11 in, but Mailstronaut only asks for Wayland. The packages carry one small correction of it ([third-party](../third-party/README.md)). |
 | | `jiff` | The date fields of Kit use it; `civil.rs` converts. |
 | Drawing mail | `blitz-dom`, `-html`, `-paint`, `-traits`, `parley` | Layout, without network, SVG or forms. One version for all ([RENDERING.md](RENDERING.md)). |
 | | `anyrender`, `anyrender_vello_cpu`, `peniko` | Paints on the CPU. `night.rs` changes colours in between. |

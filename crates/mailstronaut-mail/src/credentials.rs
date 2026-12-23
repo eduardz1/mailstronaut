@@ -284,6 +284,9 @@ impl Store {
     /// Replace an existing item without creating one, which could ask for a new keyring.
     /// A missing item returns `false`.
     ///
+    /// In the file of a sandbox, an item deleted at the same moment would come back. Whoever
+    /// deletes one has to hold the lock of the account in `auth::Session`, as a renewal does.
+    ///
     /// # Errors
     /// Rejects invalid values, ambiguous or locked items, timeouts and storage failures.
     pub async fn replace_existing(&self, key: &Key, value: &SecretString) -> Result<bool, Error> {

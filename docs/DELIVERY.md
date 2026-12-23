@@ -20,7 +20,8 @@ After every change of `Cargo.lock`, `cargoHash` in `flake.nix` has to change too
 store can hide that, so `ci/nix-check.sh` compares the lock files first. To get the new hash, put a wrong one
 in and build `.#mailstronaut-without-model.cargoDeps`.
 
-`third-party/` has the source of the exact revision of Snix, for the time its server cannot be reached.
+`third-party/` has the source of the exact revision of Snix, for the time its server cannot be reached,
+and a correction of GPUI.
 
 ## Checks on GitHub
 

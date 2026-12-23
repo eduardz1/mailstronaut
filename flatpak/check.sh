@@ -9,6 +9,6 @@ installed() {
 }
 installed --version
 installed config check --path "$PWD/examples/config.nix"
-(($#)) || set -- package/portals accounts/adding mailbox/reading reader/files settings/settings reminders/choose \
+(($#)) || set -- package/{portals,sandbox} accounts/{adding,oauth} background/reopening mailbox/reading reader/files settings/settings reminders/choose \
   accessibility/names
 APP=flatpak/in-sandbox.sh bash checks/run.sh "$@"

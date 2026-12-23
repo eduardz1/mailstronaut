@@ -22,6 +22,8 @@ use crate::{
 struct Requests {
     closed: bool,
     activate: bool,
+    /// The leave of the desktop to take the focus.
+    token: Option<String>,
     target: Option<PendingOpen>,
 }
 
@@ -113,7 +115,7 @@ impl Launch {
 /// Ways other programs reach this one.
 pub struct Outside<Disconnected> {
     /// A second launch, which shows the window of the first.
-    pub activations: async_channel::Receiver<()>,
+    pub activations: async_channel::Receiver<Option<String>>,
     pub links: async_channel::Receiver<Mailto>,
     pub drafts: async_channel::Receiver<Prepared>,
     /// Resolves when the session bus closes.
@@ -178,7 +180,7 @@ fn listen<T: 'static>(
 
 /// Come to the front when asked, and stop if the session bus closes.
 fn listen_for_activation(
-    activations: async_channel::Receiver<()>,
+    activations: async_channel::Receiver<Option<String>>,
     disconnected: impl Future<Output = ()> + 'static,
     bell: Bell,
     cx: &App,
@@ -199,8 +201,11 @@ fn listen_for_activation(
                     break;
                 }
                 request = activations.recv() => {
-                    if request.is_err() { break; }
-                    bell.ring(|requests| requests.activate = true);
+                    let Ok(token) = request else { break };
+                    bell.ring(|requests| {
+                        requests.activate = true;
+                        requests.token = token;
+                    });
                 }
             }
         }
@@ -261,7 +266,7 @@ impl Application {
             let request = std::mem::take(&mut *self.bell.requests.borrow_mut());
             let empty = cx.update(|cx| cx.windows().is_empty());
             if request.activate || request.target.is_some() {
-                if empty && let Err(error) = self.reopen(cx).await {
+                if empty && let Err(error) = self.reopen(request.token, cx).await {
                     eprintln!("{error}");
                     self.bell.put_back(request.target);
                     self.leave_display(cx).await?;
@@ -285,9 +290,12 @@ impl Application {
         Ok(())
     }
 
-    async fn reopen(&mut self, cx: &AsyncApp) -> Result<(), &'static str> {
+    async fn reopen(&mut self, token: Option<String>, cx: &AsyncApp) -> Result<(), &'static str> {
         if self.headless {
-            let environment = self.launch.environment.clone();
+            let environment = GraphicalEnvironment {
+                activation_token: token,
+                ..self.launch.environment.clone()
+            };
             cx.update(|cx| cx.request_windowing(WindowingRequest::Windowed(environment)))
                 .await
                 .map_err(|_| "Unable to reconnect to the native Wayland session.")?;

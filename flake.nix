@@ -113,6 +113,8 @@
                 # Crane reads root config.toml. Keep sources at one immutable store
                 # path across builders: CI's unsandboxed temporary paths differ.
                 buildCommand = old.buildCommand + ''
+                  chmod -R u+w "$out/source-registry-0/gpui_platform_linux-0.3.0"
+                  patch -d "$out/source-registry-0/gpui_platform_linux-0.3.0" -p1 < ${./third-party/gpui-keymap.patch}
                   substitute "$out/.cargo/config.toml" "$out/config.toml" \
                     --subst-var-by vendor "$out"
                 '';
