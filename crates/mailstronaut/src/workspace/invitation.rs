@@ -23,8 +23,9 @@ use mailstronaut_mail::{
     smtp::Outcome,
 };
 
-use super::{Workspace, say};
+use super::Workspace;
 use crate::account_actions::Sent;
+use crate::notices::say;
 
 const CHOICES: [(Choice, &str); 3] = [
     (Choice::Accepted, "Accept"),

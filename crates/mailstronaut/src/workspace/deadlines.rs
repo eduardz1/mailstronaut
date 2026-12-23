@@ -6,7 +6,6 @@ use gpui::component::{
     button::{Button, ButtonVariants as _},
     date_picker::{DatePicker, DatePickerState, DateTime},
     label::Label,
-    notification::{Notification, NotificationDelivery},
     time_field::TimePrecision,
     tooltip::Tooltip,
 };
@@ -181,11 +180,9 @@ impl Workspace {
                         zone,
                     };
                     if edit.resolve().is_none() {
-                        window.push_notification(
-                            Notification::error(
-                                "Choose an unambiguous date and time in this timezone.",
-                            )
-                            .delivery(NotificationDelivery::InApp),
+                        crate::notices::complain(
+                            "Choose an unambiguous date and time in this timezone.",
+                            window,
                             cx,
                         );
                         return false;
@@ -225,11 +222,7 @@ impl Workspace {
                         }
                         this.refresh_rows(window, cx);
                     }
-                    _ => window.push_notification(
-                        Notification::error("Unable to save the deadline.")
-                            .delivery(NotificationDelivery::InApp),
-                        cx,
-                    ),
+                    _ => crate::notices::complain("Unable to save the deadline.", window, cx),
                 }
                 cx.notify();
             });

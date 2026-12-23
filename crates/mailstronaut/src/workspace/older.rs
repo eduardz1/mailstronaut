@@ -1,9 +1,5 @@
 //! Fetching mail older than what is kept here.
 
-use gpui::component::{
-    WindowExt as _,
-    notification::{Notification, NotificationDelivery},
-};
 use gpui::{Context, Window};
 use mailstronaut_config::Account;
 use mailstronaut_core::store::browse::Scope;
@@ -105,12 +101,7 @@ impl Workspace {
                     }
                     Err(_) => "Fetching older mail was interrupted.".to_owned(),
                 };
-                window.push_notification(
-                    Notification::new()
-                        .message(notice)
-                        .delivery(NotificationDelivery::InApp),
-                    cx,
-                );
+                crate::notices::say(notice, window, cx);
                 this.refresh_rows(window, cx);
             });
         })

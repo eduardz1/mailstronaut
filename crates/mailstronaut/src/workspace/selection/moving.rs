@@ -1,16 +1,13 @@
 //! Moving conversations, and taking that back.
 
 use crate::mailbox::Row;
-use gpui::component::{
-    WindowExt as _,
-    button::Button,
-    notification::{Notification, NotificationDelivery},
-};
+use gpui::component::{WindowExt as _, button::Button, notification::NotificationType};
 use gpui::{Context, Window};
 use mailstronaut_core::store::{self, browse::Scope, folders::FolderRole, moves::Source};
 
-use super::super::{UNDO_GRACE, View, Workspace, say};
+use super::super::{UNDO_GRACE, View, Workspace};
 use super::conversations;
+use crate::notices::{notice, say};
 
 impl Workspace {
     pub(in crate::workspace) fn move_to_role(
@@ -191,8 +188,7 @@ impl Workspace {
             .collect();
         let workspace = cx.entity().downgrade();
         window.push_notification(
-            Notification::info(message)
-                .delivery(NotificationDelivery::InApp)
+            notice(NotificationType::Info, message)
                 .action(move |_, _, cx| {
                     let (workspace, undo) = (workspace.clone(), undo.clone());
                     Button::new("undo-move").label("Undo").on_click(cx.listener(

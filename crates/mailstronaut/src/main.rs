@@ -32,6 +32,7 @@ mod mail_search;
 mod mail_semantic;
 mod mail_sync;
 mod mailbox;
+mod notices;
 mod onboarding;
 #[cfg(test)]
 mod portal_fixture;

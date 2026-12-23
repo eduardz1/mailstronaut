@@ -8,7 +8,8 @@ use mailstronaut_mail::imap::FlagChange;
 use std::{fmt::Write as _, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
-use super::{ReaderMode, View, Workspace, invitation, say, translate};
+use super::{ReaderMode, View, Workspace, invitation, translate};
+use crate::notices::say;
 
 /// Images on the web that the open message shows.
 pub(super) enum WebImages {

@@ -1,15 +1,12 @@
 //! Writing: new messages, answers below a conversation, and links to write to someone.
 
 use crate::mailbox::Row;
-use gpui::component::{
-    WindowExt as _,
-    button::Button,
-    notification::{Notification, NotificationDelivery},
-};
+use gpui::component::{WindowExt as _, button::Button, notification::NotificationType};
 use gpui::{App, Context, Window};
 use mailstronaut_core::{mailto::Mailto, reply::Kind};
 
-use super::{View, Workspace, say};
+use super::{View, Workspace};
+use crate::notices::{notice, say};
 
 /// A message being answered below its conversation.
 pub(super) struct Replying {
@@ -26,17 +23,15 @@ impl Workspace {
     ) {
         let workspace = cx.entity().downgrade();
         window.push_notification(
-            Notification::error(reason)
-                .delivery(NotificationDelivery::InApp)
-                .action(move |_, _, cx| {
-                    let workspace = workspace.clone();
-                    Button::new("open-outbox")
-                        .label("Open outbox")
-                        .on_click(cx.listener(move |notification, _, window, cx| {
-                            _ = workspace.update(cx, Self::show_compose);
-                            notification.dismiss(window, cx);
-                        }))
-                }),
+            notice(NotificationType::Error, reason).action(move |_, _, cx| {
+                let workspace = workspace.clone();
+                Button::new("open-outbox")
+                    .label("Open outbox")
+                    .on_click(cx.listener(move |notification, _, window, cx| {
+                        _ = workspace.update(cx, Self::show_compose);
+                        notification.dismiss(window, cx);
+                    }))
+            }),
             cx,
         );
     }
@@ -105,7 +100,10 @@ impl Workspace {
             self.composer
                 .update(cx, |composer, cx| composer.refresh_lists(cx));
             window.push_notification(
-                Notification::info("Your assistant left a draft in Drafts & outbox."),
+                notice(
+                    NotificationType::Info,
+                    "Your assistant left a draft in Drafts & outbox.",
+                ),
                 cx,
             );
             return;

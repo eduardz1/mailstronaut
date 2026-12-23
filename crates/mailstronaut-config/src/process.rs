@@ -45,14 +45,15 @@ pub enum EvaluationError {
 impl fmt::Display for EvaluationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match *self {
-            Self::Cancelled => "configuration evaluation cancelled",
-            Self::InvalidResponse => "invalid configuration helper response",
-            Self::RelativeExecutable => "configuration helper requires an absolute executable path",
-            Self::Rejected => "invalid configuration expression or schema",
-            Self::SourceTooLarge => "configuration exceeds the source size limit",
-            Self::Spawn => "unable to start configuration helper",
-            Self::TimedOut => "configuration evaluation exceeded its time limit",
-            Self::Transport => "configuration helper failed",
+            Self::Cancelled => "Reading the configuration was cancelled",
+            Self::Rejected => {
+                "The configuration file has a syntax error, or a setting that does not exist or is out of range"
+            }
+            Self::SourceTooLarge => "The configuration file is too long",
+            Self::TimedOut => "Reading the configuration took too long",
+            Self::RelativeExecutable | Self::Spawn | Self::InvalidResponse | Self::Transport => {
+                "The configuration could not be read"
+            }
         })
     }
 }
