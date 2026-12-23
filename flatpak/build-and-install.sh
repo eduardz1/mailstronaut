@@ -4,10 +4,6 @@
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$root"
-builder_options=()
-if [[ ${MAILSTRONAUT_FLATPAK_DISABLE_ROFILES_FUSE:-0} == 1 ]]; then
-  builder_options+=(--disable-rofiles-fuse)
-fi
 # One full build at a time. The build machine has a lock which all checkouts share.
 gate_lock_path=/builds/.mailstronaut-nix-gate.lock
 [[ -d /builds ]] || gate_lock_path=target/package-gate.lock
@@ -23,7 +19,8 @@ if { bash flatpak/prepare.sh &&
   bash flatpak/isolated.sh bash flatpak/preflight.sh;
 } > target/flatpak-build.log 2>&1; then
   {
-    bash flatpak/isolated.sh flatpak-builder --force-clean --disable-download "${builder_options[@]}" \
+    # Tools from Nix may not mount; without rofiles-fuse the builder copies.
+    bash flatpak/isolated.sh flatpak-builder --force-clean --disable-download --disable-rofiles-fuse \
       --state-dir=target/flatpak/state --repo=target/flatpak/repo \
       target/flatpak/build flatpak/io.github.eduardz1.Mailstronaut.json &&
     # Preflight verified the installed runtime. Deploy only the app from the local repo.
