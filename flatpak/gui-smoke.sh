@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Called only by credentials.sh: starts the installed Flatpak application inside the private
+# Run by checks/run.sh: starts the installed Flatpak application inside the private
 # headless Wayland session, with its network unshared, and checks that its window appears. The
 # configuration holds no accounts, so no mail or server is used.
 set -euo pipefail
@@ -28,8 +28,8 @@ exec env HOME="$artifacts/home" FLATPAK_USER_DIR="$flatpak_user_dir" flatpak run
 WRAP
 chmod +x "$binary"
 # shellcheck source-path=SCRIPTDIR
-# shellcheck source=../experiments/wayland-session.sh
-source "$(dirname "${BASH_SOURCE[0]}")/../experiments/wayland-session.sh"
+# shellcheck source=../checks/wayland-session.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../checks/wayland-session.sh"
 trap session_cleanup EXIT
 start flatpak
 window_open || { printf '%s\n' 'The Flatpak application did not open a window' >&2; exit 1; }

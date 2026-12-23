@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Called only by credentials.sh: a sandboxed Flatpak process reaches the desktop portal on this private
+# Run by checks/run.sh: a sandboxed Flatpak process reaches the desktop portal on this private
 # bus through the sandbox's D-Bus proxy, and reads the versions of the FileChooser and Notification
 # portals that the protocol-accurate fixture serves. This proves reachability only. The sandbox has no
 # keyring route, so the configured account cannot activate here, and no chooser or notification flow
@@ -11,7 +11,7 @@ artifacts="$root/flatpak-portal"
 home="$artifacts/home"
 mkdir -p "$home"
 flatpak_user_dir=${MAILSTRONAUT_FLATPAK_USER_DIR:?isolated Flatpak installation}
-chooser_fixture=$(realpath "${MAILSTRONAUT_PORTAL_FIXTURE:?prebuilt application test executable}")
+chooser_fixture=$(realpath "${APP_TESTS:?run through checks/run.sh}")
 # dbus-send from the Platform runtime, inside the sandbox, with network unshared and a private HOME.
 send="$artifacts/dbus-send-in-sandbox"
 cat > "$send" <<WRAP

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run a command against this working tree on the CI server instead of the laptop:
 #   bash ci/remote.sh nix develop --command bash ci/check.sh
-#   bash ci/remote.sh --fetch 'target/p06.*/*.png' nix develop .#gui-test --command ...
+#   bash ci/remote.sh --fetch 'target/box.*/*.png' nix develop .#gui-test --command ...
 # Each checkout should set its own MAILSTRONAUT_REMOTE_DIR, because the synced tree
 # (and its Cargo target) mirrors exactly one working tree. New files need `git add -N`
 # before a flake can see them, exactly as in a local nix develop. A linked worktree's

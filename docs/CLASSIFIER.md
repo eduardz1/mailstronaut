@@ -18,7 +18,7 @@ to `priority.maxTtlHours`. Only unread inbox mail of the last 30 days is looked 
 
 ## How good it is
 
-On the messages in `experiments/p09-priority` (the classifier was not trained on them, but the weights of the
+On the messages in `checks/priority` (the classifier was not trained on them, but the weights of the
 rules were adjusted after seeing the first result):
 
 | Held-out set | Rules alone | Rules and classifier |

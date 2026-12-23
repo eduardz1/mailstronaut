@@ -63,7 +63,7 @@ uses the default, `mailstronaut-dev`.
 
 ```sh
 bash ci/remote.sh nix develop --command bash ci/check.sh
-bash ci/remote.sh --fetch 'target/p06.*/*.png' nix develop .#gui-test --command ...
+bash ci/remote.sh --fetch 'target/box.*/*.png' nix develop .#gui-test --command ...
 ```
 
 Agent threads may work at the same time in separate checkouts after agreeing who

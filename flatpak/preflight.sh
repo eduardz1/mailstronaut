@@ -3,7 +3,7 @@
 set -euo pipefail
 root=$(git rev-parse --show-toplevel)
 cd "$root"
-state="$root/target/p01-flatpak"
+state="$root/target/flatpak-sdk"
 if [[ ${FLATPAK_USER_DIR:-} != "$state/installation" ]]; then
   printf '%s\n' 'Run this through flatpak/isolated.sh' >&2
   exit 2
