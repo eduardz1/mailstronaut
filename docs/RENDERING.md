@@ -200,7 +200,7 @@ falls back to text. Successfully presenting a current frame can consume an
 existing explicit-open authorization for Seen; layout completion, passive focus,
 theme changes and page restoration cannot create one.
 
-The independent privacy probe is `experiments/p01-blitz/privacy.sh` in the pinned
+The independent privacy probe is `checks/reader/privacy.sh` in the pinned
 `renderer-probe` shell. It uses an isolated network namespace and observes actual
 file/network syscalls with strace. Actual DNS resolution, TCP redirect response
 and four readable-file controls precede the denied fixture matrix. The namespace

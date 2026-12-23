@@ -5,7 +5,7 @@ set -euo pipefail
 
 project_root=$(git rev-parse --show-toplevel)
 cd "$project_root"
-state="$project_root/target/p01-flatpak"
+state="$project_root/target/flatpak-sdk"
 mkdir -p "$state"/{runtime,cache,data,config,system}
 chmod 700 "$state/runtime"
 export FLATPAK_USER_DIR="$state/installation"

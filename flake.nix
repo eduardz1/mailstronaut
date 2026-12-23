@@ -76,9 +76,9 @@
               ./assets
               ./examples
               ./docs/CONFIGURATION.md
-              ./experiments/p02-accounts/credentials.sh
-              ./experiments/p01-blitz/portal.sh
-              ./experiments/p08-reminders/instance.sh
+              ./checks/private-session.sh
+              ./checks/accounts/credentials.sh
+              ./checks/bus.sh
             ];
           };
           # fetchCargoVendor hashes its staging output. Keep its source limited
@@ -230,22 +230,16 @@
               print(paths[0])
               ' "$NIX_BUILD_TOP/private-fixtures.json" "$1"
               }
-              credential_fixture="$(fixture_path credentials)"
-              oauth_fixture="$(fixture_path oauth)"
-              account_fixture="$(fixture_path mailstronaut)"
-              MAILSTRONAUT_CREDENTIAL_FIXTURE="$credential_fixture" \
-                MAILSTRONAUT_ACCOUNT_ACTION_FIXTURE="$account_fixture" \
-                bash experiments/p02-accounts/credentials.sh
-              MAILSTRONAUT_CREDENTIAL_FIXTURE="$credential_fixture" \
-                MAILSTRONAUT_OAUTH_FIXTURE="$oauth_fixture" \
-                bash experiments/p02-accounts/credentials.sh
-              MAILSTRONAUT_CREDENTIAL_FIXTURE="$credential_fixture" \
-                MAILSTRONAUT_QUIET_ACTION_FIXTURE="$account_fixture" \
-                bash experiments/p02-accounts/credentials.sh
-              MAILSTRONAUT_LINK_PORTAL_FIXTURE="$account_fixture" \
-                bash experiments/p01-blitz/portal.sh
-              MAILSTRONAUT_INSTANCE_FIXTURE="$account_fixture" \
-                bash experiments/p08-reminders/instance.sh
+              export CREDENTIAL_TESTS="$(fixture_path credentials)"
+              export APP_TESTS="$(fixture_path mailstronaut)"
+              for test in \
+                "$CREDENTIAL_TESTS private_secret_service_round_trip_isolation_rotation_and_lock" \
+                "$(fixture_path oauth) private_secret_service_oauth_rotation_is_serialized_and_revocation_stops_retries" \
+                "$APP_TESTS account_actions::tests::private_cancellation_and_validation_never_unlock" \
+                "$APP_TESTS account_actions::tests::private_automatic_access_never_unlocks"; do
+                bash checks/private-session.sh bash checks/accounts/credentials.sh $test
+              done
+              bash checks/private-session.sh bash checks/bus.sh
             '';
             meta = {
               description = "Native Wayland email client built with GPUI Kit and Blitz; development prototype";
@@ -323,13 +317,8 @@
               }
               ''
                 actionlint ${self}/.github/workflows/ci.yml
-                shellcheck ${
-                  pkgs.lib.concatMapStringsSep " " (path: pkgs.lib.escapeShellArg "${self}/${path}") (
-                    pkgs.lib.filter (path: path != "") (
-                      pkgs.lib.splitString "\n" (builtins.readFile ./ci/shell-scripts.txt)
-                    )
-                  )
-                }
+                cd ${self}
+                find ci checks flatpak nix -name '*.sh' -exec shellcheck -x {} +
                 touch "$out"
               '';
         }
@@ -382,7 +371,7 @@
               (pkgs.wlrctl.overrideAttrs (old: {
                 # Keep a stable pointer capability for the isolated headless
                 # fixture. The opt-in test tool mode does not patch the app.
-                patches = (old.patches or [ ]) ++ [ ./experiments/p01-gpui/wlrctl-headless.patch ];
+                patches = (old.patches or [ ]) ++ [ ./nix/wlrctl-headless.patch ];
               }))
               pkgs.wl-clipboard
               pkgs.imagemagick

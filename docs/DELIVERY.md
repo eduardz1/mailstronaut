@@ -42,7 +42,7 @@ Its dependency source is lock-only; both dependency and package
 passes use identical toolchain, native inputs, target and profile. Final strict
 Clippy and actual tests remain mandatory. Revalidate source-only artifact reuse
 for changes to the graph or builder. The project-local probe
-`nix develop --command bash experiments/p01-nix/cache-reuse.sh` changes observable
+`nix develop --command bash checks/package/cache-reuse.sh` changes observable
 CLI behavior in a disposable source-only
 fixture, rejects third-party recompilation in either real package build, and checks
 tests, installed configuration and runtime closure. For CI-equivalent validation,

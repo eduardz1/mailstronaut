@@ -39,13 +39,13 @@
       "sources": [
         {
           "type": "archive",
-          "path": "../target/p10-flatpak/app-source.tar.xz",
+          "path": "../target/flatpak/app-source.tar.xz",
           "sha256": "b94976889bacb7f5c99386be13a111d81f4610e735d53511b2b66bf39b1a8ea9",
           "strip-components": 0
         },
         {
           "type": "archive",
-          "path": "../target/p10-flatpak/vendor.tar.xz",
+          "path": "../target/flatpak/vendor.tar.xz",
           "sha256": "d77893cae25f7c974b10becb3837c66d9966ae0a5768dfe58fef86984130130a",
           "strip-components": 0
         },

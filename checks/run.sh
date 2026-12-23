@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Run checks which use the application as a person does: in a window on a private desktop, with
+# made-up mail on private servers. Nothing of yours is read or changed.
+#   bash checks/run.sh                          all of them
+#   bash checks/run.sh sync/idle compose/gui    only these
+# A check leaves its log and pictures in target/checks/NAME. CHECKS_AT_ONCE says how many run
+# side by side, APP which program is checked.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+checks=(
+  window bus accounts/gui accessibility/tree background/{gui,lifecycle,sync}
+  compose/{actions:full,actions:no-move,actions:neither,attachments,delivery,discard,failures,forward,gui,identity,sent-copy}
+  mailbox/offline:{mailbox,navigation,continuous,appearance,instance,reminders,onboarding,preferences,export,login,history,index,retry,long-thread}
+  onboarding/{auth-gui,oauth-gui} priority/gui reader/{reader,performance,privacy} search/{filters,gui,meaning}
+  sync/{archive,faults,gui,history,idle,large,multi-progress,notify:private,notify:preview,notify:disabled,older}
+)
+
+if [[ -z ${CHECKS_READY:-} ]]; then
+  # The programs come from the ordinary shell: the other one would compile everything again.
+  mkdir -p target/checks
+  nix develop --command bash -c 'cargo build --offline --locked --quiet &&
+    cargo test --workspace --all-features --offline --locked --no-run --message-format=json --quiet' > target/checks/programs.json
+  CHECKS_READY=1 exec nix develop .#gui-test --command bash checks/run.sh "$@"
+fi
+
+program() {
+  python3 - "$1" <<'PY'
+import json, sys
+found = {item['executable'] for item in map(json.loads, open('target/checks/programs.json'))
+         if item.get('reason') == 'compiler-artifact' and item.get('executable')
+         and item['profile']['test'] and item['target']['name'] == sys.argv[1]}
+assert len(found) == 1, (sys.argv[1], found)
+print(found.pop())
+PY
+}
+APP=$(realpath "${APP:-target/debug/mailstronaut}")
+APP_TESTS=$(program mailstronaut) CREDENTIAL_TESTS=$(program credentials) IMAP_TESTS=$(program imap_tls)
+SMTP_TESTS=$(program smtp) OAUTH_TESTS=$(program oauth) WORKER_TESTS=$(program worker)
+THREAD_TESTS=$(program thread_gui_seed) RENDER_TESTS=$(program mailstronaut_render)
+export APP APP_TESTS CREDENTIAL_TESTS IMAP_TESTS SMTP_TESTS OAUTH_TESTS WORKER_TESTS THREAD_TESTS RENDER_TESTS
+
+one() {
+  local name=$1 script=checks/${1%%:*}.sh variant='' log
+  [[ $name == *:* ]] && variant=${name#*:}
+  log=target/checks/${name//[\/:]/-}.log
+  local began=$SECONDS result=ok
+  # shellcheck disable=SC2016
+  bash checks/private-session.sh bash -c 'exec bash "$1" "$APP" "$MAILSTRONAUT_SECRET_TEST_ROOT" ${2:+"$2"}' - \
+    "$script" "$variant" > "$log" 2>&1 || result=FAILED
+  printf '%-6s %4ss  %s%s\n' "$result" "$((SECONDS - began))" "$name" "$([[ $result == ok ]] || printf '  (%s)' "$log")"
+  [[ $result == ok ]]
+}
+export -f one
+(($#)) || set -- "${checks[@]}"
+printf '%s\0' "$@" | xargs -0 -P "${CHECKS_AT_ONCE:-4}" -I{} bash -c 'one {}'

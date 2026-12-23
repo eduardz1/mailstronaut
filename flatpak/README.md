@@ -6,7 +6,7 @@ Use the optional pinned tools without adding Flatpak tools to the default shell:
 nix develop .#flatpak
 ```
 
-The SDK goes into an installation of its own below `target/p01-flatpak`, which
+The SDK goes into an installation of its own below `target/flatpak-sdk`, which
 `flatpak/isolated.sh` selects, so your own Flatpak installation is not touched.
 Install the four parts once, from inside the shell above:
 
@@ -39,7 +39,7 @@ the nightly development Cargo settings. The vendor configuration's placeholder
 is resolved for the SDK's path, and app/vendor remain siblings. Archives use
 normalized metadata and multithreaded XZ compression with fixed block boundaries;
 temporary copies are removed on success and failure. Only the two compressed archives are
-retained in `target/p10-flatpak/`. The target can reside on the larger CI disk.
+retained in `target/flatpak/`. The target can reside on the larger CI disk.
 
 When a maintainer changes application source or Cargo.lock, review those changes
 and explicitly refresh the archive hashes, then commit the manifest:
@@ -67,8 +67,8 @@ from the local repository using the preinstalled runtime. On a host where the
 builder cannot mount `rofiles-fuse`, set
 `MAILSTRONAUT_FLATPAK_DISABLE_ROFILES_FUSE=1` to use the builder's copy-based cache.
 Its fresh numeric
-receipt is `target/p10-flatpak-build.status`; read the complete
-`target/p10-flatpak-build.log` as well. `0` proves build/install, not GUI or real
+receipt is `target/flatpak-build.status`; read the complete
+`target/flatpak-build.log` as well. `0` proves build/install, not GUI or real
 desktop portal acceptance. Use the private native smoke/portal/attachment
 walkthroughs separately:
 

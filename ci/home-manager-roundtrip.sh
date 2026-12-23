@@ -80,7 +80,7 @@ keyring_check() {
 KEYRING
 }
 keyring_check seed
-private_session bash "$root/experiments/p02-config/ownership-gui.sh" \
+private_session bash "$root/checks/settings/ownership-gui.sh" \
     "$mutable/home-path/bin/mailstronaut" "$config" "$work/wayland"
 [[ $(value 'c.sync.pollSeconds') == 120 && $(value 'c.notifications.showPreview') == true ]]
 [[ $(value 'c.sync ? initialDays') == false ]]

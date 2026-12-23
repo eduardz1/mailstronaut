@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Called only by credentials.sh: inside the installed Flatpak, an account whose password sits in the
+# Run by checks/run.sh: inside the installed Flatpak, an account whose password sits in the
 # encrypted keyring is active through the Secret portal, and the composer attaches a file through the
 # FileChooser portal to a draft. The Secret and FileChooser portals are the protocol-accurate fixture on
 # this private bus. The keyring, password and attachment are synthetic, and no server is contacted.
@@ -11,8 +11,8 @@ inputs="$artifacts/inputs"
 home="$artifacts/home"
 mkdir -p "$home" "$inputs"
 flatpak_user_dir=${MAILSTRONAUT_FLATPAK_USER_DIR:?isolated Flatpak installation}
-chooser_fixture=$(realpath "${MAILSTRONAUT_PORTAL_FIXTURE:?prebuilt application test executable}")
-seed_fixture=$(realpath "${MAILSTRONAUT_SEED_FIXTURE:?prebuilt keyring helper test executable}")
+chooser_fixture=$(realpath "${APP_TESTS:?run through checks/run.sh}")
+seed_fixture=$(realpath "${KEYRING_TESTS:?run through checks/run.sh}")
 # The sandboxed application keeps its data under its private HOME, and its keyring beside it.
 data="$home/.var/app/io.github.eduardz1.Mailstronaut/data"
 database="$data/mailstronaut/mail.sqlite3"
@@ -59,8 +59,8 @@ WRAP
 chmod +x "$wrapper"
 binary=$wrapper
 # shellcheck source-path=SCRIPTDIR
-# shellcheck source=../experiments/wayland-session.sh
-source "$(dirname "${BASH_SOURCE[0]}")/../experiments/wayland-session.sh"
+# shellcheck source=../checks/wayland-session.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../checks/wayland-session.sh"
 portal=''
 cleanup() {
   session_cleanup

@@ -9,7 +9,7 @@ case "${1:-}" in
   *) printf 'Usage: %s [--update-pins]\n' "$0" >&2; exit 2 ;;
 esac
 cd "$(git rev-parse --show-toplevel)"
-state="$PWD/target/p10-flatpak"
+state="$PWD/target/flatpak"
 mkdir -p "$state"
 exec {prepare_lock}>"$state/.prepare.lock"
 flock "$prepare_lock"
@@ -55,7 +55,7 @@ module = next(module for module in data['modules'] if module['name'] == 'mailstr
 changed = False
 for name in ('app-source.tar.xz', 'vendor.tar.xz'):
     source = next(source for source in module['sources']
-                  if source.get('path') == '../target/p10-flatpak/' + name)
+                  if source.get('path') == '../target/flatpak/' + name)
     with (staging / name).open('rb') as archive:
         digest = hashlib.file_digest(archive, 'sha256').hexdigest()
     print(f'{name}: {digest}')
