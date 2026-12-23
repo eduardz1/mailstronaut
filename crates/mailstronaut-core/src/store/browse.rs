@@ -570,7 +570,10 @@ impl Store {
 mod tests {
     use super::*;
     use crate::{
-        store::mailbox::{Flags, FolderRole, Membership},
+        store::{
+            mailbox::{Flags, FolderRole, Membership},
+            moves::Source,
+        },
         threads,
     };
     use core::num::NonZeroU32;
@@ -955,7 +958,7 @@ mod tests {
                     .expect("star"),
                 7 => {
                     // A message with nothing left to move is fine here.
-                    _ = store.queue_move(account, *id, None, "Archive", CONTEXT);
+                    _ = store.queue_move(account, *id, Source::Inbox, "Archive", CONTEXT);
                 }
                 _ => {}
             }
@@ -1249,7 +1252,7 @@ mod tests {
             "a read not yet on the server already counts as read"
         );
         store
-            .queue_move("a", third, None, "Archive", CONTEXT)
+            .queue_move("a", third, Source::Inbox, "Archive", CONTEXT)
             .expect("move");
         assert_eq!(
             counts(&store, &["a"]),

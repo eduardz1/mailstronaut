@@ -1524,30 +1524,31 @@ impl Composer {
     }
 
     fn placeholder(&self, cx: &Context<Self>) -> impl IntoElement {
-        div()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(
-                Empty::new()
-                    .header(
-                        EmptyHeader::new()
-                            .title(EmptyTitle::new().child("No draft open"))
-                            .description(EmptyDescription::new().child(
-                                "Start a new message, or open a saved draft from the list.",
-                            )),
-                    )
-                    .child(
-                        Button::new("new-message-empty")
-                            .primary()
-                            .label("New message")
-                            .disabled(self.store.is_none() || self.identities.is_empty())
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.compose_new(window, cx)),
-                            ),
-                    ),
-            )
+        let place = div().size_full().flex().items_center().justify_center();
+        if self.activity == Activity::Loading {
+            // Large files of a forwarded message take a moment to copy.
+            return place.child(Empty::new().header(
+                EmptyHeader::new().title(EmptyTitle::new().child("Preparing the message…")),
+            ));
+        }
+        place.child(
+            Empty::new()
+                .header(
+                    EmptyHeader::new()
+                        .title(EmptyTitle::new().child("No draft open"))
+                        .description(
+                            EmptyDescription::new()
+                                .child("Start a new message, or open a saved draft from the list."),
+                        ),
+                )
+                .child(
+                    Button::new("new-message-empty")
+                        .primary()
+                        .label("New message")
+                        .disabled(self.store.is_none() || self.identities.is_empty())
+                        .on_click(cx.listener(|this, _, window, cx| this.compose_new(window, cx))),
+                ),
+        )
     }
 }
 

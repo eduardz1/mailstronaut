@@ -6,6 +6,7 @@ use mailstronaut_core::store::{
     Error, Store,
     analysis::AnalysisResult,
     mailbox::{Flags, Membership, UidSnapshot},
+    moves::Source,
     reminders::Schedule,
 };
 
@@ -86,7 +87,7 @@ fn a_queued_move_hides_at_once_and_a_failure_brings_the_message_back() {
     let second = add(&mut f, inbox, 42, 2, "second@example.test");
     assert_eq!(
         f.store
-            .queue_move("a", first, None, "Archive", CONTEXT)
+            .queue_move("a", first, Source::Inbox, "Archive", CONTEXT)
             .expect("queue"),
         1
     );
@@ -144,7 +145,7 @@ fn undo_works_only_before_the_server_could_have_seen_it() {
     let inbox = f.inbox;
     let message = add(&mut f, inbox, 42, 1, "undo@example.test");
     f.store
-        .queue_move("a", message, None, "Archive", CONTEXT)
+        .queue_move("a", message, Source::Inbox, "Archive", CONTEXT)
         .expect("queue");
     f.store.undo_move("a", message).expect("undo unsent move");
     assert_eq!(inbox_ids(&f.store), [message]);
@@ -155,7 +156,7 @@ fn undo_works_only_before_the_server_could_have_seen_it() {
     ));
 
     f.store
-        .queue_move("a", message, None, "Archive", CONTEXT)
+        .queue_move("a", message, Source::Inbox, "Archive", CONTEXT)
         .expect("queue again");
     let attempt = f
         .store
@@ -187,7 +188,7 @@ fn moving_leaves_copies_in_other_folders_and_rejects_bad_requests() {
         "same original in two folders"
     );
     f.store
-        .queue_move("a", message, None, "Archive", CONTEXT)
+        .queue_move("a", message, Source::Inbox, "Archive", CONTEXT)
         .expect("queue");
     let attempt = f
         .store
@@ -212,16 +213,18 @@ fn moving_leaves_copies_in_other_folders_and_rejects_bad_requests() {
     );
 
     assert!(matches!(
-        f.store.queue_move("a", message, None, "Missing", CONTEXT),
+        f.store
+            .queue_move("a", message, Source::Inbox, "Missing", CONTEXT),
         Err(Error::InvalidInput)
     ));
     assert!(matches!(
-        f.store.queue_move("a", message, None, "Archive", OTHER),
+        f.store
+            .queue_move("a", message, Source::Inbox, "Archive", OTHER),
         Err(Error::StaleMailbox)
     ));
     assert!(matches!(
         f.store
-            .queue_move("a", message, Some(inbox), "Archive", CONTEXT),
+            .queue_move("a", message, Source::Folder(inbox), "Archive", CONTEXT),
         Err(Error::MissingMessage)
     ));
 }
@@ -232,7 +235,7 @@ fn a_changed_configuration_drops_queued_moves_instead_of_moving_other_mail() {
     let inbox = f.inbox;
     let message = add(&mut f, inbox, 42, 1, "context@example.test");
     f.store
-        .queue_move("a", message, None, "Archive", CONTEXT)
+        .queue_move("a", message, Source::Inbox, "Archive", CONTEXT)
         .expect("queue");
     assert!(f.store.begin_move("a", OTHER).expect("claim").is_none());
     assert_eq!(inbox_ids(&f.store), [message], "visible again");
@@ -254,7 +257,7 @@ fn no_sync_pass_can_claim_a_move_during_its_undo_window() {
     .expect("clock")
         + 3600;
     f.store
-        .queue_move_after("a", message, None, "Archive", CONTEXT, later)
+        .queue_move_after("a", message, Source::Inbox, "Archive", CONTEXT, later)
         .expect("queue");
     assert!(
         f.store.begin_move("a", CONTEXT).expect("claim").is_none(),
@@ -263,7 +266,7 @@ fn no_sync_pass_can_claim_a_move_during_its_undo_window() {
     f.store.undo_move("a", message).expect("Undo still works");
     // Queued again with its window over, the same message can now be claimed.
     f.store
-        .queue_move_after("a", message, None, "Archive", CONTEXT, 0)
+        .queue_move_after("a", message, Source::Inbox, "Archive", CONTEXT, 0)
         .expect("queue");
     assert!(f.store.begin_move("a", CONTEXT).expect("claim").is_some());
 }
@@ -274,7 +277,7 @@ fn a_move_given_up_on_shows_the_message_and_is_never_tried_again() {
     let inbox = f.inbox;
     let message = add(&mut f, inbox, 42, 1, "refused@example.test");
     f.store
-        .queue_move("a", message, None, "Archive", CONTEXT)
+        .queue_move("a", message, Source::Inbox, "Archive", CONTEXT)
         .expect("queue");
     assert_eq!(inbox_ids(&f.store), Vec::<i64>::new());
     let attempt = f
@@ -324,7 +327,7 @@ fn a_transient_move_failure_leaves_no_permanent_warning_and_rebind_retires_it() 
     let inbox = f.inbox;
     let message = add(&mut f, inbox, 42, 1, "temporary@example.test");
     f.store
-        .queue_move("a", message, None, "Archive", CONTEXT)
+        .queue_move("a", message, Source::Inbox, "Archive", CONTEXT)
         .expect("queue");
     let attempt = f
         .store
@@ -379,7 +382,7 @@ fn a_reminder_a_dismissal_and_the_analysis_follow_the_message_through_a_move() {
         .expect("reminder");
     f.store.dismiss_priority(message).expect("dismissed");
     f.store
-        .queue_move("a", message, None, "Archive", CONTEXT)
+        .queue_move("a", message, Source::Inbox, "Archive", CONTEXT)
         .expect("queued");
     let attempt = f
         .store
@@ -467,10 +470,10 @@ fn archiving_without_an_archive_waits_for_the_new_folder_and_survives_a_refusal(
     let late = add(&mut f, inbox, 42, 2, "late@example.test");
     assert!(!f.store.archive_wanted("a", CONTEXT).expect("nothing waits"));
     f.store
-        .queue_move("a", first, None, NEW_ARCHIVE, CONTEXT)
+        .queue_move("a", first, Source::Inbox, NEW_ARCHIVE, CONTEXT)
         .expect("queue");
     f.store
-        .queue_move_after("a", late, None, NEW_ARCHIVE, CONTEXT, i64::MAX)
+        .queue_move_after("a", late, Source::Inbox, NEW_ARCHIVE, CONTEXT, i64::MAX)
         .expect("still within Undo");
     assert_eq!(inbox_ids(&f.store), [0_i64; 0], "both disappear at once");
     assert!(f.store.archive_wanted("a", CONTEXT).expect("waits"));
@@ -498,4 +501,50 @@ fn archiving_without_an_archive_waits_for_the_new_folder_and_survives_a_refusal(
     assert!(f.store.begin_move("a", CONTEXT).expect("claim").is_none());
     f.store.undo_move("a", late).expect("Undo still works");
     assert_eq!(inbox_ids(&f.store), [late]);
+}
+
+#[test]
+fn a_whole_accounts_list_moves_mail_from_wherever_it_is_and_the_inbox_first() {
+    let mut f = fixture();
+    let (inbox, sent) = (f.inbox, f.sent);
+    let only_sent = add(&mut f, sent, 44, 1, "only-sent@example.test");
+    let both = add(&mut f, inbox, 42, 2, "both@example.test");
+    assert_eq!(add(&mut f, sent, 44, 2, "both@example.test"), both);
+    let source = |f: &mut Fixture| {
+        let attempt = f.store.begin_move("a", CONTEXT).expect("claim");
+        let attempt = attempt.expect("queued move");
+        f.store.finish_move(&attempt, true).expect("moved");
+        attempt.folder
+    };
+
+    assert!(
+        matches!(
+            f.store
+                .queue_move("a", only_sent, Source::Inbox, "Archive", CONTEXT),
+            Err(Error::MissingMessage)
+        ),
+        "the inbox never held it"
+    );
+    f.store
+        .queue_move("a", only_sent, Source::Anywhere, "Archive", CONTEXT)
+        .expect("from Sent");
+    assert_eq!(source(&mut f), "Sent");
+
+    f.store
+        .queue_move("a", both, Source::Anywhere, "Archive", CONTEXT)
+        .expect("from the inbox");
+    f.store
+        .queue_move("a", both, Source::Anywhere, "Archive", CONTEXT)
+        .expect(
+            "what is still listed is the sent copy, also before the server has moved the first",
+        );
+    let mut sources = [source(&mut f), source(&mut f)];
+    sources.sort_unstable();
+    assert_eq!(sources, ["INBOX", "Sent"]);
+    assert!(f.store.begin_move("a", CONTEXT).expect("claim").is_none());
+    assert!(matches!(
+        f.store
+            .queue_move("a", both, Source::Anywhere, "Archive", CONTEXT),
+        Err(Error::MissingMessage)
+    ));
 }

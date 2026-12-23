@@ -78,9 +78,20 @@ fn read_attempt(row: &Row<'_>) -> rusqlite::Result<MoveAttempt> {
     })
 }
 
+/// Which copies of a conversation a move takes along.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Source {
+    /// Those in the inbox.
+    Inbox,
+    /// Those in one folder.
+    Folder(i64),
+    /// Those in the inbox, and if there are none, those in the folder this message is in: a
+    /// list of a whole account also shows mail that was never in the inbox.
+    Anywhere,
+}
+
 impl Store {
-    /// Queue moving this original and the rest of its conversation out of `source`, or
-    /// out of the inbox when `source` is None. Copies in other folders stay where they
+    /// Queue moving this original and the rest of its conversation out of `source`. Copies in other folders stay where they
     /// are, so moving a thread out of the inbox does not touch its Sent ancestors. No
     /// network I/O occurs, and the rows disappear from local queries immediately.
     ///
@@ -90,7 +101,7 @@ impl Store {
         &mut self,
         account: &str,
         message: i64,
-        source: Option<i64>,
+        source: Source,
         destination: &str,
         context: &str,
     ) -> Result<u32, Error> {
@@ -106,7 +117,7 @@ impl Store {
         &mut self,
         account: &str,
         message: i64,
-        source: Option<i64>,
+        source: Source,
         destination: &str,
         context: &str,
         not_before: i64,
@@ -133,6 +144,25 @@ impl Store {
             )
             .optional()?
             .ok_or(Error::InvalidInput)?
+        };
+        let source: Option<i64> = match source {
+            Source::Inbox => None,
+            Source::Folder(folder) => Some(folder),
+            // A copy already on its way elsewhere no longer counts.
+            Source::Anywhere => tx
+                .query_row(
+                    "SELECT f.id FROM effective_memberships s JOIN folders f ON f.id=s.folder_id AND f.account_id=s.account_id AND f.uidvalidity=s.uidvalidity
+                     WHERE s.account_id=?1 AND s.folder_id!=?3 AND (s.message_id=?2 OR f.is_inbox=1 AND s.message_id IN (
+                       SELECT other.message_id FROM conversation_members mine
+                       JOIN conversation_members other ON other.account_id=mine.account_id AND other.conversation_id=mine.conversation_id
+                       WHERE mine.account_id=?1 AND mine.message_id=?2))
+                     ORDER BY f.is_inbox DESC,COALESCE(f.role,'') IN ('junk','trash'),f.id LIMIT 1",
+                    params![account, message, target],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .ok_or(Error::MissingMessage)
+                .map(Some)?,
         };
         let selected = {
             let mut query = tx.prepare(
