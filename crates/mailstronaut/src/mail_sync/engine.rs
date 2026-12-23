@@ -16,7 +16,7 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-use super::{Failure, Fetch, Update};
+use super::{Failure, Fetch, Help, Update};
 use crate::account_actions::{Access, Report, SyncFailure};
 
 const FIRST_RETRY: Duration = Duration::from_secs(15);
@@ -148,13 +148,16 @@ async fn run(work: Loop, cancel: CancellationToken) {
     let automatic = work.config.sync.automatic;
     let mut wait = automatic.then_some(Duration::ZERO);
     let mut retry = FIRST_RETRY;
+    let mut locked = false;
     let mut watcher: Option<JoinHandle<()>> = None;
     loop {
         tokio::select! {
             () = cancel.cancelled() => return,
             () = work.wake.notified() => {}
             () = tokio::time::sleep(wait.unwrap_or_default()), if wait.is_some() => {}
+            () = work.access.keyring_opened(&cancel), if locked => {}
         }
+        locked = false;
         let id = work.account.id.clone();
         if !crate::cancellable_send::send(&work.updates, Update::Started(id.clone()), &cancel).await
         {
@@ -201,23 +204,20 @@ async fn run(work: Loop, cancel: CancellationToken) {
             Err(SyncFailure::Retry(message)) => {
                 wait = automatic.then_some(retry);
                 retry = next_retry(retry);
-                Update::Finished(
-                    id,
-                    Err(Failure {
-                        message,
-                        retry_after: wait,
-                    }),
-                )
+                failed(id, message, wait, Help::Retry)
+            }
+            Err(SyncFailure::Locked(message)) => {
+                wait = None;
+                locked = automatic;
+                failed(id, message, None, Help::Unlock)
+            }
+            Err(SyncFailure::SignIn(message)) => {
+                wait = None;
+                failed(id, message, None, Help::SignIn)
             }
             Err(SyncFailure::Stop(message)) => {
                 wait = None;
-                Update::Finished(
-                    id,
-                    Err(Failure {
-                        message,
-                        retry_after: None,
-                    }),
-                )
+                failed(id, message, None, Help::Retry)
             }
             Err(SyncFailure::Cancelled) => {
                 // Avoid resuming on the fast backfill timer after cancellation.
@@ -239,6 +239,22 @@ async fn run(work: Loop, cancel: CancellationToken) {
     }
 }
 
+const fn failed(
+    account: String,
+    message: String,
+    retry_after: Option<Duration>,
+    help: Help,
+) -> Update {
+    Update::Finished(
+        account,
+        Err(Failure {
+            message,
+            retry_after,
+            help,
+        }),
+    )
+}
+
 /// Keep an IDLE connection open on the inbox, and reconnect it when it fails. A
 /// reconnect may have missed anything, so it always asks for one cycle.
 async fn watch(access: Access, account: Account, wake: Arc<Notify>, cancel: CancellationToken) {
@@ -253,7 +269,13 @@ async fn watch(access: Access, account: Account, wake: Arc<Notify>, cancel: Canc
                 cancel.cancelled().await;
                 return;
             }
-            Err(SyncFailure::Stop(_) | SyncFailure::Cancelled) => return,
+            // The account's loop starts another one after its next good cycle.
+            Err(
+                SyncFailure::Locked(_)
+                | SyncFailure::SignIn(_)
+                | SyncFailure::Stop(_)
+                | SyncFailure::Cancelled,
+            ) => return,
             Err(SyncFailure::Retry(_)) => {}
         }
         if began.elapsed() >= MAX_RETRY {

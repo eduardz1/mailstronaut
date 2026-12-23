@@ -385,6 +385,8 @@
             MAILSTRONAUT_ATSPI_LIBEXEC = "${pkgs.at-spi2-core}/libexec";
             # The desktop portals, their dialogs, and what keeps the key of a sandbox.
             MAILSTRONAUT_PORTALS = "${pkgs.xdg-desktop-portal} ${pkgs.xdg-desktop-portal-gtk} ${pkgs.gnome-keyring}";
+            # Asks for the password of a keyring.
+            MAILSTRONAUT_PROMPTER = "${pkgs.gcr_3}/libexec/gcr-prompter";
             # Checks written in Python read the accessibility tree over D-Bus.
             PYTHONPATH = "${pkgs.python3Packages.jeepney}/${pkgs.python3.sitePackages}";
             FONTCONFIG_FILE = "${pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; }}";

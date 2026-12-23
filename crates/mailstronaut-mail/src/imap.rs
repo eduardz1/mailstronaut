@@ -416,6 +416,8 @@ fn protocol_error(error: async_imap::error::Error) -> Error {
 }
 fn auth_error(error: async_imap::error::Error) -> Error {
     match error {
+        // RFC 5530: something the server needs is down, which says nothing about the password.
+        async_imap::error::Error::No(text) if text.contains("[UNAVAILABLE]") => Error::Network,
         async_imap::error::Error::No(_) | async_imap::error::Error::Bad(_) => Error::Authentication,
         other => protocol_error(other),
     }

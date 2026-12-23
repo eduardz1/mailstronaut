@@ -290,8 +290,10 @@ impl Workspace {
     }
 
     pub(super) fn account_settings(&self, cx: &Context<Self>) -> impl IntoElement {
-        let settings = Settings::new(("mail-settings", self.declaration.revision()))
-            .default_selected_index(self.preferences.read(cx).page_after_reload())
+        let preferences = self.preferences.read(cx);
+        let shown = self.declaration.revision() + preferences.times_shown();
+        let settings = Settings::new(("mail-settings", shown))
+            .default_selected_index(preferences.first_page())
             .sidebar_width(px(220.))
             .page(self.general_settings(cx))
             .pages(

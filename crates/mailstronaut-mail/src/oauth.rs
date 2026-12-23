@@ -54,7 +54,7 @@ impl fmt::Display for Error {
             Self::Callback => "OAuth callback was rejected",
             Self::TimedOut => "OAuth authorization timed out",
             Self::Cancelled => "OAuth authorization cancelled",
-            Self::Network => "OAuth connection or token response failed",
+            Self::Network => "the server for signing in could not be reached",
         })
     }
 }

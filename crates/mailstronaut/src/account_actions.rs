@@ -6,13 +6,13 @@ mod sending;
 
 pub use cycle::{Cycle, Report};
 
-use std::{collections::HashMap, num::NonZeroU32, sync::Arc};
+use std::{collections::HashMap, num::NonZeroU32, sync::Arc, time::Duration};
 
 use mailstronaut_config::{Account, Auth, Config};
 use mailstronaut_core::sync;
 use mailstronaut_mail::{
     auth,
-    credentials::{Key, Purpose, Store},
+    credentials::{self, Key, Purpose, Store},
     imap, oauth,
     smtp::Outcome,
 };
@@ -23,6 +23,9 @@ const CANCELLED: &str = "Account operation cancelled.";
 
 /// Four active accounts at one connection each, per the architecture's initial target.
 const MAX_CONNECTIONS: usize = 4;
+
+/// How often a locked keyring is looked at. It is only asked whether it is open.
+const KEYRING_LOOK: Duration = Duration::from_secs(5);
 
 #[derive(Clone)]
 struct Open {
@@ -39,8 +42,13 @@ pub enum Sent {
 }
 
 /// Whether trying again later could help without the user changing anything.
+#[derive(Debug)]
 pub enum SyncFailure {
     Retry(String),
+    /// Passwords cannot be read until the keyring is unlocked.
+    Locked(String),
+    /// Only the user can help: a password or a permission is missing or was refused.
+    SignIn(String),
     Stop(String),
     Cancelled,
 }
@@ -52,19 +60,38 @@ impl SyncFailure {
         let text = error.to_string();
         match error {
             imap::Error::Cancelled => Self::Cancelled,
-            imap::Error::Authentication
-            | imap::Error::AuthenticationUnavailable
+            imap::Error::Authentication => Self::SignIn(text),
+            imap::Error::AuthenticationUnavailable
             | imap::Error::Configuration
             | imap::Error::StarttlsRequired
-            | imap::Error::Tls
             | imap::Error::TrustStore => Self::Stop(text),
+            // This includes a certificate which is not the server's, as in a hotel's network
+            // before one signed in there. Nothing was sent, so trying again risks nothing.
             _ => Self::Retry(text),
+        }
+    }
+
+    fn from_auth(error: auth::Error) -> Self {
+        let text = error.to_string();
+        match error {
+            auth::Error::OAuth(oauth::Error::Cancelled) => Self::Cancelled,
+            // A computer that just woke up may have no network yet.
+            auth::Error::OAuth(oauth::Error::Network | oauth::Error::TimedOut) => Self::Retry(text),
+            auth::Error::OAuth(oauth::Error::Reauthenticate) | auth::Error::Missing => {
+                Self::SignIn(text)
+            }
+            auth::Error::Credential(
+                credentials::Error::Locked
+                | credentials::Error::TimedOut
+                | credentials::Error::Unavailable,
+            ) => Self::Locked(text),
+            _ => Self::Stop(text),
         }
     }
 
     fn text(self) -> String {
         match self {
-            Self::Retry(text) | Self::Stop(text) => text,
+            Self::Retry(text) | Self::Locked(text) | Self::SignIn(text) | Self::Stop(text) => text,
             Self::Cancelled => CANCELLED.into(),
         }
     }
@@ -101,32 +128,30 @@ impl Default for Access {
 }
 
 impl Access {
-    async fn background(&self, cancel: &CancellationToken) -> Result<Open, String> {
+    async fn background(&self, cancel: &CancellationToken) -> Result<Open, SyncFailure> {
         let mut current = cancel
             .run_until_cancelled(self.opened.lock())
             .await
-            .ok_or(CANCELLED)?;
+            .ok_or(SyncFailure::Cancelled)?;
         if let Some(opened) = current.as_ref() {
             let mut opened = opened.clone();
             opened.automatic = true;
             return Ok(opened);
         }
         // A sandbox keeps its keyring behind the Secret portal, which needs no prompt, so
-        // automatic work may open that store silently. Its file-backed store cannot replace
-        // items natively, so automatic OAuth refresh stays refused before provider contact.
-        let store = if ashpd::is_sandboxed() {
-            cancel
-                .run_until_cancelled(Store::connect_sandboxed())
-                .await
-                .ok_or(CANCELLED)?
-                .map_err(|error| error.to_string())?
-        } else {
-            cancel
-                .run_until_cancelled(Store::connect_native_background())
-                .await
-                .ok_or(CANCELLED)?
-                .map_err(|error| error.to_string())?
+        // automatic work may open that store silently.
+        let opening = async {
+            if ashpd::is_sandboxed() {
+                Store::connect_sandboxed().await
+            } else {
+                Store::connect_native_background().await
+            }
         };
+        let store = cancel
+            .run_until_cancelled(opening)
+            .await
+            .ok_or(SyncFailure::Cancelled)?
+            .map_err(|error| SyncFailure::from_auth(error.into()))?;
         let opened = Open {
             session: auth::Session::new(store.clone()),
             store,
@@ -166,6 +191,22 @@ impl Access {
         *current = Some(opened.clone());
         drop(current);
         Ok(opened)
+    }
+
+    /// Wait until the keyring can be read, without ever asking for its password. In a sandbox
+    /// only the desktop can tell, and might ask every time, so there it is left to the user.
+    pub async fn keyring_opened(&self, cancel: &CancellationToken) {
+        if ashpd::is_sandboxed() {
+            return std::future::pending().await;
+        }
+        loop {
+            tokio::time::sleep(KEYRING_LOOK).await;
+            if let Ok(opened) = self.background(cancel).await
+                && opened.store.ready().await.is_ok()
+            {
+                return;
+            }
+        }
     }
 
     /// Open the keyring, asking for its password if it is locked.
@@ -268,6 +309,23 @@ impl Access {
         download: bool,
         cancel: &CancellationToken,
     ) -> Result<imap::Connection, SyncFailure> {
+        let first = Self::connect_once(opened, account, download, cancel).await;
+        // A token can be refused before its time. Asking for a new one tells whether the
+        // permission itself was withdrawn.
+        if matches!(first, Err(SyncFailure::SignIn(_)))
+            && matches!(account.auth, Auth::Oauth2 { .. })
+        {
+            return Self::connect_once(opened, account, download, cancel).await;
+        }
+        first
+    }
+
+    async fn connect_once(
+        opened: &Open,
+        account: &Account,
+        download: bool,
+        cancel: &CancellationToken,
+    ) -> Result<imap::Connection, SyncFailure> {
         let credential = if opened.automatic {
             opened
                 .session
@@ -276,7 +334,7 @@ impl Access {
         } else {
             opened.session.resolve(account, false, cancel).await
         }
-        .map_err(|error| SyncFailure::Stop(error.to_string()))?;
+        .map_err(SyncFailure::from_auth)?;
         let endpoint = account
             .incoming_endpoint()
             .ok_or_else(|| SyncFailure::Stop("Incoming server is not configured.".into()))?;
@@ -306,7 +364,7 @@ impl Access {
         account: &Account,
         cancel: &CancellationToken,
     ) -> Result<imap::Connection, SyncFailure> {
-        let opened = self.background(cancel).await.map_err(SyncFailure::Stop)?;
+        let opened = self.background(cancel).await?;
         let _permit = cancel
             .run_until_cancelled(self.connections.acquire())
             .await

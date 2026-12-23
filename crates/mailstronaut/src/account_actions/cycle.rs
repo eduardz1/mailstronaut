@@ -78,7 +78,7 @@ impl Access {
         report: Reporter<'_>,
         cancel: &CancellationToken,
     ) -> Result<Cycle, SyncFailure> {
-        let opened = self.background(cancel).await.map_err(SyncFailure::Stop)?;
+        let opened = self.background(cancel).await?;
         let _permit = cancel
             .run_until_cancelled(self.connections.acquire())
             .await
@@ -308,8 +308,8 @@ impl Work<'_> {
             .map_err(|failure| {
                 sync::Error::Transport(match failure {
                     SyncFailure::Cancelled => imap::Error::Cancelled,
-                    SyncFailure::Stop(_) => imap::Error::Authentication,
-                    SyncFailure::Retry(_) => imap::Error::Disconnected,
+                    SyncFailure::SignIn(_) | SyncFailure::Stop(_) => imap::Error::Authentication,
+                    SyncFailure::Retry(_) | SyncFailure::Locked(_) => imap::Error::Disconnected,
                 })
             })
     }
@@ -447,7 +447,7 @@ mod tests {
             sync::Error::Transport(imap::Error::Authentication),
             &open
         ));
-        assert!(!dropped(sync::Error::Transport(imap::Error::Tls), &open));
+        assert!(dropped(sync::Error::Transport(imap::Error::Tls), &open));
         let cancelled = CancellationToken::new();
         cancelled.cancel();
         assert!(!dropped(

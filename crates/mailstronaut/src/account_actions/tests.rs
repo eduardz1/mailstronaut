@@ -113,10 +113,10 @@ async fn private_automatic_access_never_unlocks() {
     let cancelled = CancellationToken::new();
     cancelled.cancel();
     let unopened = Access::default();
-    assert_eq!(
-        unopened.background(&cancelled).await.err().as_deref(),
-        Some(CANCELLED)
-    );
+    assert!(matches!(
+        unopened.background(&cancelled).await,
+        Err(SyncFailure::Cancelled)
+    ));
     assert!(unopened.opened.lock().await.is_none());
 
     let connection = zbus::Connection::session().await.expect("private bus");
@@ -147,7 +147,7 @@ async fn private_automatic_access_never_unlocks() {
     )
     .await
     .expect("cached automatic access must not prompt");
-    assert!(matches!(outcome, Err(SyncFailure::Stop(message)) if message.contains("locked")));
+    assert!(matches!(outcome, Err(SyncFailure::Locked(_))));
     let fresh = Access::default();
     let outcome = tokio::time::timeout(
         Duration::from_secs(3),
@@ -155,7 +155,7 @@ async fn private_automatic_access_never_unlocks() {
     )
     .await
     .expect("fresh watcher must not prompt");
-    assert!(matches!(outcome, Err(SyncFailure::Stop(message)) if message.contains("locked")));
+    assert!(matches!(outcome, Err(SyncFailure::Locked(_))));
     assert!(fresh.opened.lock().await.is_none());
     store.shutdown().await.expect("stop private worker");
     println!(

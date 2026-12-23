@@ -70,7 +70,7 @@ async fn round_trip() {
     assert!(store.get(&a).await.expect("empty").is_none());
     assert!(
         !store
-            .replace_existing_native(&a, &SecretString::from("synthetic-no-create"))
+            .replace_existing(&a, &SecretString::from("synthetic-no-create"))
             .await
             .expect("missing item")
     );
@@ -89,7 +89,7 @@ async fn round_trip() {
         .expect("save refresh token");
     assert!(
         store
-            .replace_existing_native(&refresh, &SecretString::from("synthetic-refresh-rotated"))
+            .replace_existing(&refresh, &SecretString::from("synthetic-refresh-rotated"))
             .await
             .expect("replace existing")
     );
@@ -216,7 +216,7 @@ async fn ambiguity_and_lock(store: &Store, b: &Key, refresh: &Key) {
     assert!(matches!(store.get(b).await, Err(Error::Ambiguous)));
     assert!(matches!(
         store
-            .replace_existing_native(b, &SecretString::from("synthetic-replacement"))
+            .replace_existing(b, &SecretString::from("synthetic-replacement"))
             .await,
         Err(Error::Ambiguous)
     ));
@@ -236,7 +236,7 @@ async fn ambiguity_and_lock(store: &Store, b: &Key, refresh: &Key) {
     assert!(matches!(store.get(refresh).await, Err(Error::Locked)));
     assert!(matches!(
         store
-            .replace_existing_native(refresh, &SecretString::from("synthetic-new"))
+            .replace_existing(refresh, &SecretString::from("synthetic-new"))
             .await,
         Err(Error::Locked)
     ));
