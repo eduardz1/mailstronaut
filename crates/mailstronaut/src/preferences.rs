@@ -10,10 +10,13 @@ use std::sync::Arc;
 use gpui::component::{
     combobox::{ComboboxEvent, ComboboxState},
     searchable_list::SearchableVec,
-    setting::SelectIndex,
+    setting::{SelectIndex, SettingGroup},
     time_field::{HourCycle, TimeFieldEvent, TimeFieldState},
 };
-use gpui::{AppContext as _, Context, Entity, EventEmitter, SharedString, Subscription, Window};
+use gpui::{
+    AppContext as _, Context, Entity, EventEmitter, SharedString, Styled as _, Subscription,
+    Window, px,
+};
 use mailstronaut_config::{Account, source::Ownership};
 use mailstronaut_spelling::installed;
 use tokio::runtime::Runtime;
@@ -52,6 +55,11 @@ pub struct Preferences {
 }
 
 impl EventEmitter<Event> for Preferences {}
+
+/// A group of settings, no wider than one can follow from a name to its switch.
+pub fn group() -> SettingGroup {
+    SettingGroup::new().max_w(px(760.))
+}
 
 impl Preferences {
     pub fn new(

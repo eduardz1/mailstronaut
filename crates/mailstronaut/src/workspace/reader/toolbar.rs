@@ -6,6 +6,7 @@ use gpui::component::{
     ActiveTheme as _, Disableable as _, IconName, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     menu::{DropdownMenu as _, PopupMenuItem},
+    separator::Separator,
     toolbar::{Toolbar, ToolbarGroup},
 };
 use gpui::{
@@ -110,6 +111,7 @@ impl Workspace {
                 this.move_to_role(rows, role, window, cx);
             }
         };
+        let line = || Separator::vertical().h_4().mx_1();
         Toolbar::new("message-actions")
             .flex_none()
             .px_4()
@@ -157,6 +159,7 @@ impl Workspace {
                         .disabled(unavailable),
                     ),
             )
+            .content(line())
             .content(
                 ToolbarGroup::new("message-move")
                     .label("Move")
@@ -177,15 +180,15 @@ impl Workspace {
                         relocate(FolderRole::Trash),
                         cx,
                     ))
-                    .content(self.move_picker_control()),
+                    .content(div().flex_none().child(self.move_picker_control())),
             )
+            .content(line())
             .content(self.state_controls(row, cx))
             .content(div().flex_1())
             .content(
                 ToolbarGroup::new("message-more")
                     .label("More")
                     .with_size(gpui::component::Size::Medium)
-                    .content(self.web_images_button(cx))
                     .content(div().children(self.link_menu(cx)))
                     .content(self.more_menu(cx)),
             )

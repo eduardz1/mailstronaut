@@ -7,7 +7,7 @@ use std::sync::{
 
 use gpui::assets::IconName as AssetIcon;
 use gpui::component::{
-    ActiveTheme as _, Icon, Sizable as _, StyledExt as _,
+    ActiveTheme as _, Sizable as _, StyledExt as _,
     button::{Button, ButtonVariants as _},
     label::Label,
     menu::{DropdownMenu as _, PopupMenuItem},
@@ -132,56 +132,44 @@ impl Workspace {
         };
         let workspace = cx.entity().downgrade();
         Some(
-            div()
-                .flex_none()
-                .mx_6()
-                .my_3()
-                .pl_3()
-                .pr_1()
-                .py_1()
-                .flex()
-                .items_center()
-                .gap_2()
-                .rounded(cx.theme().radius)
-                .bg(cx.theme().muted)
-                .child(
-                    Icon::new(AssetIcon::Languages)
+            super::reader::notice(
+                AssetIcon::Languages,
+                cx.theme().muted_foreground,
+                cx.theme().muted,
+            )
+            .mb_3()
+            .child(
+                div()
+                    .id("message-language")
+                    .role(Role::Note)
+                    .aria_label(words.clone())
+                    .flex_1()
+                    .min_w_0()
+                    .child(Label::new(words).truncate().text_sm().font_medium()),
+            )
+            .child(button.ghost().small())
+            .when(!others.is_empty(), |view| {
+                view.child(
+                    Button::new("translate-other")
+                        .ghost()
                         .small()
-                        .flex_none()
-                        .text_color(cx.theme().muted_foreground),
+                        .icon(AssetIcon::ChevronDown)
+                        .accessibility_label("Translate to another language")
+                        .tooltip("Translate to another language")
+                        .dropdown_menu(move |menu, _, _| {
+                            others.iter().fold(menu, |menu, to| {
+                                let (workspace, to) = (workspace.clone(), to.clone());
+                                menu.item(PopupMenuItem::new(name(&to).to_owned()).on_click(
+                                    move |_, window, cx| {
+                                        _ = workspace.update(cx, |this, cx| {
+                                            this.translate_to(&to, window, cx);
+                                        });
+                                    },
+                                ))
+                            })
+                        }),
                 )
-                .child(
-                    div()
-                        .id("message-language")
-                        .role(Role::Note)
-                        .aria_label(words.clone())
-                        .flex_1()
-                        .min_w_0()
-                        .child(Label::new(words).truncate().text_sm().font_medium()),
-                )
-                .child(button.ghost().small())
-                .when(!others.is_empty(), |view| {
-                    view.child(
-                        Button::new("translate-other")
-                            .ghost()
-                            .small()
-                            .icon(AssetIcon::ChevronDown)
-                            .accessibility_label("Translate to another language")
-                            .tooltip("Translate to another language")
-                            .dropdown_menu(move |menu, _, _| {
-                                others.iter().fold(menu, |menu, to| {
-                                    let (workspace, to) = (workspace.clone(), to.clone());
-                                    menu.item(PopupMenuItem::new(name(&to).to_owned()).on_click(
-                                        move |_, window, cx| {
-                                            _ = workspace.update(cx, |this, cx| {
-                                                this.translate_to(&to, window, cx);
-                                            });
-                                        },
-                                    ))
-                                })
-                            }),
-                    )
-                }),
+            }),
         )
     }
 

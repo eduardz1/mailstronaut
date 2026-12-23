@@ -21,9 +21,9 @@ use crate::faces::Faces;
 
 use dates::{date_heading, mailbox_today};
 
-const ROW_HEIGHT: Pixels = px(78.);
+const ROW_HEIGHT: Pixels = px(80.);
 
-const SECTION_HEIGHT: Pixels = px(32.);
+const SECTION_HEIGHT: Pixels = px(36.);
 
 #[derive(Clone)]
 pub struct Row {

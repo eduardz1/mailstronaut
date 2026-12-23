@@ -189,7 +189,7 @@ fi
 # Closing while the first sync is still running: the window closes and the sync stops at once.
 rm -rf "$XDG_DATA_HOME/mailstronaut"
 start closing
-await 'the first sync began a history pass' 1 'SELECT count(*) FROM backfill'
+await 'the first sync began a history pass' 1 'SELECT count(*) > 0 FROM backfill'
 pending=$(query "SELECT count(*) FROM backfill WHERE finished_at IS NULL" || echo 0)
 started=$(date +%s%N)
 close_window

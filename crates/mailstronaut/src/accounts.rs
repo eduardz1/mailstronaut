@@ -5,8 +5,9 @@ use std::sync::Arc;
 use gpui::component::{
     Disableable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
+    form::{Field, Form},
     input::{Input, InputState},
-    setting::{SettingGroup, SettingItem, SettingPage},
+    setting::{SettingItem, SettingPage},
 };
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
@@ -318,7 +319,7 @@ impl AccountPane {
             .description(description)
             .resettable(false)
             .group(
-                SettingGroup::new()
+                crate::preferences::group()
                     .title("Signing in")
                     .description("Passwords are kept in the encrypted keyring of your desktop.")
                     .item(
@@ -337,53 +338,73 @@ impl AccountPane {
     }
 }
 
+impl AccountPane {
+    fn save_logins(&self, window: &Window, cx: &mut Context<Self>) {
+        let incoming = self.login.read(cx).value().trim().to_owned();
+        let outgoing = self.smtp_login.read(cx).value().trim().to_owned();
+        let id = self.account.id.clone();
+        self.preferences.update(cx, |preferences, cx| {
+            preferences.save_logins(
+                id,
+                incoming,
+                (!outgoing.is_empty()).then_some(outgoing),
+                window,
+                cx,
+            );
+        });
+    }
+}
+
 impl Render for AccountPane {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let fixed = !self.preferences.read(cx).editable() || self.preferences.read(cx).busy();
+        let separate = self.account.smtp_auth.is_some();
         div()
             .flex()
             .flex_col()
-            .gap_3()
-            .child(self.authentication(false, cx))
-            .when(self.account.smtp_auth.is_some(), |view| {
-                view.child(div().text_sm().child("Separate outgoing authentication"))
-                    .child(self.authentication(true, cx))
-            })
-            .child(div().text_sm().child("Incoming login"))
+            .items_start()
+            .gap_4()
             .child(
-                Input::new(&self.login)
-                    .aria_label("Incoming login")
-                    .disabled(
-                        !self.preferences.read(cx).editable() || self.preferences.read(cx).busy(),
-                    ),
-            )
-            .child(div().text_sm().child("Outgoing login"))
-            .child(
-                Input::new(&self.smtp_login)
-                    .aria_label("Outgoing login")
-                    .disabled(
-                        !self.preferences.read(cx).editable() || self.preferences.read(cx).busy(),
+                Form::vertical()
+                    .columns(2)
+                    .child(
+                        Field::new()
+                            .col_span(2)
+                            .label(if separate {
+                                "Incoming mail"
+                            } else {
+                                "Password"
+                            })
+                            .child(self.authentication(false, cx)),
+                    )
+                    .when(separate, |form| {
+                        form.child(
+                            Field::new()
+                                .col_span(2)
+                                .label("Outgoing mail")
+                                .child(self.authentication(true, cx)),
+                        )
+                    })
+                    .child(
+                        Field::new().label("Incoming login").child(
+                            Input::new(&self.login)
+                                .aria_label("Incoming login")
+                                .disabled(fixed),
+                        ),
+                    )
+                    .child(
+                        Field::new().label("Outgoing login").child(
+                            Input::new(&self.smtp_login)
+                                .aria_label("Outgoing login")
+                                .disabled(fixed),
+                        ),
                     ),
             )
             .child(
                 Button::new("save-logins")
                     .label("Save login names")
-                    .disabled(
-                        !self.preferences.read(cx).editable() || self.preferences.read(cx).busy(),
-                    )
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        let incoming = this.login.read(cx).value().trim().to_owned();
-                        let outgoing = this.smtp_login.read(cx).value().trim().to_owned();
-                        let id = this.account.id.clone();
-                        this.preferences.update(cx, |preferences, cx| {
-                            preferences.save_logins(
-                                id,
-                                incoming,
-                                (!outgoing.is_empty()).then_some(outgoing),
-                                window,
-                                cx,
-                            );
-                        });
-                    })),
+                    .disabled(fixed)
+                    .on_click(cx.listener(|this, _, window, cx| this.save_logins(window, cx))),
             )
             .child(
                 div()

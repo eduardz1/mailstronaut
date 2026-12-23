@@ -11,20 +11,22 @@ pub mod desktop;
 
 use std::sync::Arc;
 
+use gpui::assets::IconName as AssetIcon;
 use gpui::base::StyledExt as _;
 use gpui::component::{
-    ActiveTheme as _, Disableable as _, WindowExt as _,
+    ActiveTheme as _, Disableable as _, Icon, Sizable as _, WindowExt as _,
     alert::Alert,
     button::{Button, ButtonVariants as _},
     date_picker::{DatePicker, DatePickerState, DateTime},
-    empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle},
+    empty::{Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle},
     label::Label,
+    tag::Tag,
     time_field::TimePrecision,
 };
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
-    div, prelude::FluentBuilder as _,
+    div, prelude::FluentBuilder as _, px,
 };
 use mailstronaut_config::Config;
 use mailstronaut_core::{
@@ -273,87 +275,120 @@ impl Reminders {
     fn row(index: usize, record: &Reminder, cx: &Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
         let state = match record.state {
-            State::Pending if record.due_at <= now() => "Overdue",
-            State::Pending | State::Delivering => "Scheduled",
-            State::Delivered => "Notified",
-            State::Failed => "Notification failed",
-            State::Cancelled => "Cancelled",
-            State::Unavailable => "Original unavailable",
+            State::Pending if record.due_at <= now() => Some("Overdue"),
+            State::Pending | State::Delivering | State::Unavailable => None,
+            State::Delivered => Some("Notified"),
+            State::Failed => Some("Notification failed"),
+            State::Cancelled => Some("Cancelled"),
         };
         let when = crate::mailbox::dates::date(record.due_at, &record.time_zone);
+        div()
+            .id(("reminder", index))
+            .w_full()
+            .max_w(px(760.))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_3()
+            .p_4()
+            .rounded(cx.theme().radius_lg)
+            .border_1()
+            .border_color(cx.theme().border)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(220.))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(Label::new(record.title.clone()).font_medium().truncate())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .when_some(state, |view, state| {
+                                view.child(
+                                    Tag::custom(
+                                        crate::look::attention(cx),
+                                        cx.theme().foreground,
+                                        gpui::transparent_black(),
+                                    )
+                                    .small()
+                                    .rounded_full()
+                                    .text_size(px(11.))
+                                    .font_medium()
+                                    .child(state),
+                                )
+                            })
+                            .child(
+                                Label::new(format!("{when} · {}", record.account))
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_sm()
+                                    .text_color(muted),
+                            ),
+                    )
+                    .when(!record.available, |view| {
+                        view.child(
+                            Label::new("The original message is no longer available.")
+                                .text_sm()
+                                .text_color(muted),
+                        )
+                    }),
+            )
+            .child(Self::commands(index, record, cx))
+    }
+
+    fn commands(index: usize, record: &Reminder, cx: &Context<Self>) -> impl IntoElement {
         let (open, cancel, retry) = (record.clone(), record.clone(), record.clone());
         let reschedule = record.clone();
         div()
-            .id(("reminder", index))
             .flex()
-            .flex_col()
             .gap_1()
-            .p_3()
-            .rounded_md()
-            .border_1()
-            .border_color(cx.theme().border)
-            .child(Label::new(record.title.clone()).truncate())
             .child(
-                Label::new(format!("{state} · {when} · {}", record.account))
-                    .text_xs()
-                    .text_color(muted),
+                Button::new(("open-reminder", index))
+                    .outline()
+                    .small()
+                    .label("Open")
+                    .disabled(!record.available)
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(Event::Open(open.clone()));
+                    })),
             )
-            .when(!record.available, |view| {
+            .child(
+                Button::new(("reschedule-reminder", index))
+                    .ghost()
+                    .small()
+                    .label("Reschedule")
+                    .disabled(!record.available)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.ask_custom(reschedule.account.clone(), reschedule.message, window, cx);
+                    })),
+            )
+            .when(record.state == State::Failed, |view| {
                 view.child(
-                    Label::new("The original message is no longer available.")
-                        .text_xs()
-                        .text_color(muted),
+                    Button::new(("retry-reminder", index))
+                        .ghost()
+                        .small()
+                        .label("Retry")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.change(&retry, true, cx);
+                        })),
                 )
             })
             .child(
-                div()
-                    .flex()
-                    .gap_1()
-                    .child(
-                        Button::new(("open-reminder", index))
-                            .ghost()
-                            .label("Open")
-                            .disabled(!record.available)
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                cx.emit(Event::Open(open.clone()));
-                            })),
-                    )
-                    .child(
-                        Button::new(("reschedule-reminder", index))
-                            .ghost()
-                            .label("Reschedule")
-                            .disabled(!record.available)
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.ask_custom(
-                                    reschedule.account.clone(),
-                                    reschedule.message,
-                                    window,
-                                    cx,
-                                );
-                            })),
-                    )
-                    .when(record.state == State::Failed, |view| {
-                        view.child(
-                            Button::new(("retry-reminder", index))
-                                .ghost()
-                                .label("Retry")
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.change(&retry, true, cx);
-                                })),
-                        )
+                Button::new(("cancel-reminder", index))
+                    .ghost()
+                    .small()
+                    .label(if record.state == State::Delivered {
+                        "Dismiss"
+                    } else {
+                        "Cancel"
                     })
-                    .child(
-                        Button::new(("cancel-reminder", index))
-                            .ghost()
-                            .label(if record.state == State::Delivered {
-                                "Dismiss"
-                            } else {
-                                "Cancel"
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.change(&cancel, false, cx);
-                            })),
-                    ),
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.change(&cancel, false, cx);
+                    })),
             )
     }
 }
@@ -366,11 +401,17 @@ impl Render for Reminders {
             .id("reminder-list")
             .size_full()
             .overflow_y_scroll()
-            .p_4()
+            .p_6()
             .flex()
             .flex_col()
-            .gap_2()
-            .child(div().text_lg().font_semibold().child("Reminders"))
+            .gap_3()
+            .child(
+                div()
+                    .pb_1()
+                    .text_size(px(22.))
+                    .font_semibold()
+                    .child("Reminders"),
+            )
             .when_some(session.error.clone(), |view, error| {
                 view.child(Alert::error("reminder-error", error).on_close(cx.listener(
                     |this, _, _, cx| {
@@ -390,6 +431,11 @@ impl Render for Reminders {
                 view.child(
                     Empty::new().header(
                         EmptyHeader::new()
+                            .media(
+                                EmptyMedia::new()
+                                    .with_variant(EmptyMediaVariant::Icon)
+                                    .child(Icon::new(AssetIcon::AlarmClock)),
+                            )
                             .title(EmptyTitle::new().child("No reminders"))
                             .description(
                                 EmptyDescription::new()

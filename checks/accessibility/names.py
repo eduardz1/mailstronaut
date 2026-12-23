@@ -105,7 +105,7 @@ with App() as app:
     app.click("Inbox")
     app.rows()
     left, top, width, height = app.find("Doctoral Office", ROW).box
-    pointer("set", left + width, top + 40)
+    pointer("set", left + width + 8, top + 40)
     pointer("press", "button1")
     # Only relative movement reaches the window while a button is held.
     for step in (5, 65):

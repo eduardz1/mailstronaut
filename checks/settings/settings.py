@@ -67,7 +67,7 @@ with App() as app:
     number(app, "Poll interval", "120")
     number(app, "History limit", "30")
     show(app, "appearance")
-    app.click("Appearance: Light")
+    app.click("Theme: Light")
     app.click("Dark", 35)
     assert config.read_text() == original
     app.picture("staged")

@@ -162,6 +162,7 @@ impl Workspace {
             .search_placeholder("Search folders…")
             .menu_width(px(250.))
             .w_auto()
+            .px_0()
             .appearance(false)
             .cleanable(false)
             .disabled(disabled)

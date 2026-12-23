@@ -106,9 +106,9 @@ impl Preferences {
             |v| v.appearance.clone().into(),
             |v, value| v.appearance = value.to_string(),
         );
-        SettingGroup::new().title("Appearance").item(
+        crate::preferences::group().title("Appearance").item(
             SettingItem::new(
-                "Appearance",
+                "Theme",
                 SettingField::dropdown(
                     vec![
                         ("system".into(), "System".into()),
@@ -119,9 +119,8 @@ impl Preferences {
                     set,
                 ),
             )
-            .description(
-                "Save to apply your preferred theme. The toolbar toggle is a temporary preview.",
-            )
+            .description("The button below the folders changes it only until the next start.")
+            .keywords(["appearance", "dark", "light", "colours"])
             .disabled(disabled),
         )
     }
@@ -135,8 +134,8 @@ impl Preferences {
             Self::bind(view, |v| v.poll_seconds, |v, value| v.poll_seconds = value);
         let (get_days, set_days) =
             Self::bind(view, |v| v.initial_days, |v, value| v.initial_days = value);
-        SettingGroup::new()
-            .title("Synchronization")
+        crate::preferences::group()
+            .title("Getting mail")
             .item(
                 SettingItem::new("Sync automatically", SettingField::switch(get, set))
                     .description("Check configured accounts while Mailstronaut is running.")
@@ -178,7 +177,7 @@ impl Preferences {
         );
         let (get_preview, set_preview) =
             Self::bind(view, |v| v.previews, |v, value| v.previews = value);
-        SettingGroup::new()
+        crate::preferences::group()
             .title("Notifications")
             .item(
                 SettingItem::new(
@@ -219,7 +218,7 @@ impl Preferences {
             || "This installation has no language model, so simpler rules decide what needs attention and search finds only the words you type.".to_owned(),
             crate::mail_semantic::State::label,
         );
-        SettingGroup::new()
+        crate::preferences::group()
             .title("On this device")
             .description("Mailstronaut reads your mail on this computer only. Nothing is sent anywhere.")
             .item(
@@ -245,7 +244,7 @@ impl Preferences {
         let disabled = !view.read(cx).editable() || view.read(cx).busy();
         let (enabled, set_enabled) =
             Self::bind(view, |v| v.pictures, |v, value| v.pictures = value);
-        SettingGroup::new().title("Pictures").item(
+        crate::preferences::group().title("Pictures").item(
             SettingItem::new(
                 "Show pictures of people and logos of companies",
                 SettingField::switch(enabled, set_enabled),
@@ -260,7 +259,7 @@ impl Preferences {
         let disabled = !view.read(cx).editable() || view.read(cx).busy();
         let (enabled, set_enabled) =
             Self::bind(view, |v| v.assistants, |v, value| v.assistants = value);
-        SettingGroup::new().title("Assistants").item(
+        crate::preferences::group().title("Assistants").item(
             SettingItem::new(
                 "Let assistants on this computer read mail",
                 SettingField::switch(enabled, set_enabled),
@@ -277,7 +276,7 @@ impl Preferences {
         let installed = &view.read(cx).dictionaries;
         let (enabled, set_enabled) =
             Self::bind(view, |v| v.spelling, |v, value| v.spelling = value);
-        let group = SettingGroup::new().title("Spelling");
+        let group = crate::preferences::group().title("Spelling");
         if installed.is_empty() {
             return group.item(
                 SettingItem::render(|_, _, cx| {
@@ -329,7 +328,7 @@ impl Preferences {
                 .collect();
         known.sort_unstable();
         known.dedup();
-        let group = SettingGroup::new()
+        let group = crate::preferences::group()
             .title("Translation")
             .description("Mail is translated on this computer, between any two of the languages that are installed. They are downloaded from Hugging Face.");
         let group = if known.is_empty() {
@@ -395,7 +394,7 @@ impl Preferences {
         let zone = view.read(cx).zone.clone();
         let morning = view.read(cx).morning.clone();
         let evening = view.read(cx).evening.clone();
-        SettingGroup::new()
+        crate::preferences::group()
             .title("Time and reminders")
             .item(
                 SettingItem::new(
@@ -446,6 +445,7 @@ impl Preferences {
         let toolbar = Toolbar::new("preference-actions")
             .content(
                 Button::new("save-preferences")
+                    .primary()
                     .label(if saving {
                         "Saving…"
                     } else {
@@ -477,6 +477,15 @@ impl Preferences {
             .when_some(error, |view, message| {
                 view.child(Alert::error("preference-error", message))
             })
-            .when(dirty || saving, |view| view.child(toolbar))
+            .when(dirty || saving, |view| {
+                view.child(
+                    div()
+                        .px_4()
+                        .py_2()
+                        .border_t_1()
+                        .border_color(cx.theme().border)
+                        .child(toolbar),
+                )
+            })
     }
 }

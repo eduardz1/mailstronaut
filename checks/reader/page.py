@@ -7,7 +7,7 @@ import time
 
 from ui import BUTTON, ROW, App, Portal, colour, copied, deliver, folder, key, pointer, run, say, settings, wait, write
 
-GREEN, BLUE, TAIL, YELLOW, PINK, DARK, NIGHT = (51, 170, 102), (51, 85, 170), (0, 255, 255), (221, 221, 102), (204, 136, 170), (32, 36, 43), (0, 85, 39)
+GREEN, BLUE, TAIL, YELLOW, PINK, DARK, NIGHT = (51, 170, 102), (51, 85, 170), (0, 255, 255), (221, 221, 102), (204, 136, 170), (32, 36, 43), (0, 93, 46)
 STRIPES = (255, 0, 0), (0, 255, 0), (0, 0, 255)
 picture = pathlib.Path("assets/inline-fixture.png").read_bytes()
 secret = folder / "a file of the reader.png"
@@ -145,12 +145,13 @@ with App(watch) as app:
     time.sleep(1)
     assert colour(*YELLOW) and not any(stripes()) and not colour(*GREEN)
     app.click("Settings")
-    app.find("Appearance: Light")
+    app.find("Theme: Light")
     key("ctrl", "1")
     wait("the message again", lambda: colour(*YELLOW))
     app.click("Page delta", ROW)
     app.page("Only plain words in delta.")
-    assert not colour(*YELLOW)
+    # The page before may stand in for a quarter of a second.
+    wait("nothing of the message before", lambda: not colour(*YELLOW), 2)
     say("no message shows a part of another one")
 
     # Asked for its pictures, the application still leaves this computer and its network alone.

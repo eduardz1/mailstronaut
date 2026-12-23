@@ -9,14 +9,17 @@ use gpui::component::{
     tag::Tag,
 };
 use gpui::{
-    App, HighlightStyle, IntoElement, ParentElement as _, Styled as _, StyledText, div,
-    prelude::FluentBuilder as _,
+    App, HighlightStyle, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _,
+    StyledText, div, prelude::FluentBuilder as _, px,
 };
 use mailstronaut_core::store::folders::FolderRole;
 use mailstronaut_mail::imap::FlagChange;
 use mailstronaut_search::excerpt::BodyExcerpt;
 
 use super::{Dismiss, Row, RowAction, RowMenuAction};
+
+/// What a row shows only while the pointer is on it.
+pub(super) const HOVERED: &str = "mail-row";
 
 /// Kit's text input draws a stray carriage return as a missing glyph, and MIME text
 /// is normally CRLF. This changes only the displayed copy, never the cached original.
@@ -94,6 +97,7 @@ pub(super) fn row_sender(
 pub(super) fn row_subject(
     row: &Row,
     dismiss: Option<(Dismiss, i64)>,
+    chosen: bool,
     index: usize,
     cx: &App,
 ) -> impl IntoElement {
@@ -106,17 +110,46 @@ pub(super) fn row_subject(
         .flex()
         .items_center()
         .gap_2()
-        .h_6()
+        .h(px(22.))
         .child(
             Label::new(subject)
                 .flex_1()
                 .min_w_0()
-                .text_sm()
+                .text_size(px(13.))
                 .truncate()
                 .when(row.unread > 0, StyledExt::font_medium),
         )
+        .when_some(dismiss, |view, (dismiss, id)| {
+            // Always there for a screen reader, and out of the way of everybody else.
+            let button = div().flex_none().when(!chosen, |button| {
+                button
+                    .opacity(0.)
+                    .group_hover(HOVERED, |button| button.opacity(1.))
+            });
+            view.child(
+                button.child(
+                    Button::new(("dismiss-priority", index))
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::Check)
+                        .accessibility_label(format!("Dismiss priority for {}", row.subject))
+                        .tooltip("Does not need attention")
+                        .on_click(move |_, window, cx| {
+                            // The row underneath must not also open, since opening a
+                            // message marks it read.
+                            cx.stop_propagation();
+                            dismiss(id, window, cx);
+                        }),
+                ),
+            )
+        })
         .when(row.messages > 1, |view| {
-            view.child(Tag::secondary().small().child(row.messages.to_string()))
+            view.child(
+                Tag::secondary()
+                    .small()
+                    .rounded_full()
+                    .child(row.messages.to_string()),
+            )
         })
         .when(row.files, |view| {
             view.child(
@@ -130,22 +163,6 @@ pub(super) fn row_subject(
                 Icon::new(IconName::StarFill)
                     .xsmall()
                     .text_color(cx.theme().warning),
-            )
-        })
-        .when_some(dismiss, |view, (dismiss, id)| {
-            view.child(
-                Button::new(("dismiss-priority", index))
-                    .ghost()
-                    .xsmall()
-                    .icon(IconName::Close)
-                    .accessibility_label(format!("Dismiss priority for {}", row.subject))
-                    .tooltip("Does not need attention")
-                    .on_click(move |_, window, cx| {
-                        // The row underneath must not also open, since opening a
-                        // message marks it read.
-                        cx.stop_propagation();
-                        dismiss(id, window, cx);
-                    }),
             )
         })
 }
@@ -166,21 +183,26 @@ pub(super) fn row_preview(
         .items_center()
         .gap_2()
         .when_some(due, |view, due| {
-            // Amber text is too faint on a light row; the border carries the color.
+            // Amber text is too faint on a light row; what is behind it carries the colour.
             view.child(
-                Tag::warning()
-                    .outline()
-                    .small()
-                    .flex_none()
-                    .text_color(cx.theme().foreground)
-                    .child(due),
+                Tag::custom(
+                    crate::look::attention(cx),
+                    cx.theme().foreground,
+                    gpui::transparent_black(),
+                )
+                .small()
+                .rounded_full()
+                .flex_none()
+                .text_size(px(11.))
+                .font_medium()
+                .child(due),
             )
         })
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .text_sm()
+                .text_size(px(13.))
                 .text_color(cx.theme().muted_foreground)
                 .truncate()
                 .child(

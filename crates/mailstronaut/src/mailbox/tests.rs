@@ -1,5 +1,5 @@
 use super::{
-    Priority, PriorityItem, Row, Rows,
+    Priority, PriorityItem, ROW_HEIGHT, Row, Rows, SECTION_HEIGHT,
     cells::display_text,
     cut_group,
     dates::{date, due_label},
@@ -205,7 +205,8 @@ fn rows_are_listed_under_how_long_ago_they_came_except_in_a_search() {
     let place = rows.position(old(2), &HashMap::new()).expect("place");
     assert_eq!((place.section, place.row), (1, 1));
     let offsets: Vec<_> = rows.positions().map(|(_, y)| y).collect();
-    assert_eq!(offsets, [px(32.), px(142.), px(220.)]);
+    let older = SECTION_HEIGHT * 2. + ROW_HEIGHT;
+    assert_eq!(offsets, [SECTION_HEIGHT, older, older + ROW_HEIGHT]);
     rows.searching = true;
     rows.set_dates();
     assert!(!rows.has_headings() && rows.sections() == 1);
@@ -228,13 +229,13 @@ fn a_refresh_keeps_the_visible_original_and_intra_row_offset() {
     rows.items.insert(0, row("a", 11, None));
     assert_eq!(
         rows.anchored_offset(anchor.clone(), &HashMap::new()),
-        Some(-px(278.))
+        Some(-px(200.) - ROW_HEIGHT)
     );
     // A priority section adds two fixed header heights, without opening anything.
     rows.priority.rows.push(row("b", 12, None));
     assert_eq!(
         rows.anchored_offset(anchor, &HashMap::new()),
-        Some(-px(420.))
+        Some(-px(200.) - (ROW_HEIGHT + SECTION_HEIGHT) * 2.)
     );
     assert!(
         rows.anchor(px(0.)).is_none(),
@@ -249,8 +250,8 @@ fn merge_preserves_passive_selection_and_intra_row_offset_across_sections() {
         ..Rows::default()
     };
     let anchor = rows
-        .anchor(-px(140.))
-        .expect("16 pixels into the losing group");
+        .anchor(-ROW_HEIGHT - px(60.))
+        .expect("60 pixels into the losing group");
     let selected = rows.items[1].clone();
     rows.items.clear();
     // A new original now represents the merged group in the priority section.
@@ -262,7 +263,7 @@ fn merge_preserves_passive_selection_and_intra_row_offset_across_sections() {
     );
     assert_eq!(
         rows.anchored_offset(anchor.clone(), &aliases),
-        Some(-px(172.))
+        Some(-SECTION_HEIGHT - ROW_HEIGHT - px(60.))
     );
     assert!(rows.priority.rows.iter().all(|row| !row.seen));
     rows.priority.rows[1].account = "b".into();

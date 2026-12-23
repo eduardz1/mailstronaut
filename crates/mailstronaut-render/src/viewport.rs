@@ -237,10 +237,11 @@ impl Document {
         }
         // Collapsed tables reserve the initial medium border width even where border-style is
         // none, so layout tables would show phantom gutters. Mail without a font is meant to
-        // use the reader's, which is a sans-serif one here as in most clients. Both sit at
+        // use the reader's, which is a sans-serif one here as in most clients, and the one of the
+        // window if that is installed. Both sit at
         // user-agent level, below anything the sender wrote.
         document.add_user_agent_stylesheet(UserAgentStylesheet::parse(
-            "table, td, th { border-width: 0; } html { font-family: sans-serif; } body { font-size: 15px; line-height: 1.5; margin: 12px 24px 24px; }",
+            "table, td, th { border-width: 0; } html { font-family: Inter, sans-serif; } body { font-size: 15px; line-height: 1.5; margin: 12px 24px 24px; }",
         ));
         let quote = quotes::find(&document);
         Ok(Self {
