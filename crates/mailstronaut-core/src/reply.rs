@@ -8,7 +8,7 @@ use mailstronaut_mail::compose::{self, Address, AttachmentData, Content};
 
 use crate::{
     mime::{Mailbox, Projection},
-    store::outbox::Draft,
+    store::drafts::Draft,
 };
 
 /// Explicit user-selected composition action.

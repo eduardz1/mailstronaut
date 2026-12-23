@@ -11,7 +11,10 @@ use gpui::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
-use mailstronaut_core::store::outbox::{DraftSummary, Phase, Summary};
+use mailstronaut_core::store::{
+    drafts::DraftSummary,
+    outbox::{Phase, Summary},
+};
 
 use super::{Composer, Target};
 

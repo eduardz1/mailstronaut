@@ -15,7 +15,7 @@ use gpui::{
     Window, div, px,
 };
 use mailstronaut_core::{
-    store::{self, mailbox::FolderRole},
+    store::{self, folders::FolderRole},
     worker::{Error, Handle},
 };
 use mailstronaut_mail::imap::FlagChange;

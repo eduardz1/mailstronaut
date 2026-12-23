@@ -12,7 +12,7 @@ use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, IntoElement as _, SharedString, Styled as _,
     Subscription, Window, px,
 };
-use mailstronaut_core::store::mailbox::Folder;
+use mailstronaut_core::store::folders::Folder;
 
 use crate::mailbox::Row;
 
@@ -175,7 +175,7 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mailstronaut_core::store::mailbox::FolderRole;
+    use mailstronaut_core::store::folders::FolderRole;
 
     #[test]
     fn matching_display_labels_keep_distinct_server_destinations() {

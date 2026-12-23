@@ -8,102 +8,6 @@ use serde::{Deserialize, Serialize};
 use super::{Error, Store, write_blob};
 use crate::mime::{self, Headers, Projection, Status};
 
-/// A discovered mailbox and its current server generation.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Folder {
-    /// Stable local folder identity.
-    pub id: i64,
-    /// Owning configuration account ID.
-    pub account: String,
-    /// Exact opaque server wire name, never a filesystem component.
-    pub name: String,
-    /// UID namespace, absent until SELECT succeeds.
-    pub uid_validity: Option<NonZeroU32>,
-    /// Whether this folder participates in the unified inbox.
-    pub inbox: bool,
-    /// Standard purpose, if one is known.
-    pub role: Option<FolderRole>,
-}
-impl Folder {
-    /// The name to show: a standard role's, else the decoded server name. Only ever
-    /// for display; `name` is what addresses the folder on the server.
-    #[must_use]
-    pub fn label(&self) -> String {
-        match self.role {
-            // Archived mail is in here, and so is everything else.
-            Some(FolderRole::Archive) if gmail_folder(&self.name).is_some() => {
-                folder_title(&self.name)
-            }
-            Some(role) => role.label().to_owned(),
-            None => folder_title(&self.name),
-        }
-    }
-}
-
-/// The name of one of Gmail's own folders, without the container it keeps them in.
-fn gmail_folder(name: &str) -> Option<&str> {
-    ["[Gmail]/", "[Google Mail]/"]
-        .into_iter()
-        .find_map(|container| name.strip_prefix(container))
-}
-
-/// A folder's name for people: IMAP spells every inbox in capitals.
-#[must_use]
-pub fn folder_title(name: &str) -> String {
-    if name.eq_ignore_ascii_case("INBOX") {
-        "Inbox".into()
-    } else {
-        mailstronaut_mail::imap::display_name(gmail_folder(name).unwrap_or(name)).into_owned()
-    }
-}
-
-/// The standard purpose of a folder, from configuration or server SPECIAL-USE.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FolderRole {
-    /// Sent mail.
-    Sent,
-    /// Server-side drafts.
-    Drafts,
-    /// Reversible deletion target.
-    Trash,
-    /// Archive target.
-    Archive,
-    /// Spam.
-    Junk,
-}
-impl FolderRole {
-    const fn as_str(self) -> &'static str {
-        match self {
-            Self::Sent => "sent",
-            Self::Drafts => "drafts",
-            Self::Trash => "trash",
-            Self::Archive => "archive",
-            Self::Junk => "junk",
-        }
-    }
-    fn parse(value: Option<&str>) -> Option<Self> {
-        match value? {
-            "sent" => Some(Self::Sent),
-            "drafts" => Some(Self::Drafts),
-            "trash" => Some(Self::Trash),
-            "archive" => Some(Self::Archive),
-            "junk" => Some(Self::Junk),
-            _ => None,
-        }
-    }
-    /// Name shown instead of a provider-specific server path.
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Sent => "Sent",
-            Self::Drafts => "Drafts",
-            Self::Trash => "Trash",
-            Self::Archive => "Archive",
-            Self::Junk => "Junk",
-        }
-    }
-}
-
 /// Observed server flags; fetching a body never changes them.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Flags {
@@ -308,87 +212,6 @@ impl Store {
         Ok(())
     }
 
-    /// Add a discovered mailbox without resetting a known UID generation.
-    ///
-    /// # Errors
-    /// Rejects invalid names, unknown accounts and database failures.
-    pub fn ensure_folder(
-        &mut self,
-        account: &str,
-        name: &str,
-        inbox: bool,
-    ) -> Result<Folder, Error> {
-        if name.is_empty() || name.len() > 4096 || name.contains(['\r', '\n', '\0']) {
-            return Err(Error::InvalidInput);
-        }
-        self.connection.execute("INSERT INTO folders(account_id, name, is_inbox) VALUES (?1, ?2, ?3) ON CONFLICT(account_id, name) DO UPDATE SET is_inbox=excluded.is_inbox", params![account, name, inbox])?;
-        self.connection.query_row("SELECT id, account_id, name, uidvalidity, is_inbox, role FROM folders WHERE account_id=?1 AND name=?2", params![account, name], read_folder).map_err(Error::from)
-    }
-
-    /// Replace this account's folder roles after an authenticated folder listing.
-    ///
-    /// # Errors
-    /// Rejects duplicate roles and storage failures.
-    pub fn assign_folder_roles(
-        &mut self,
-        account: &str,
-        roles: &[(String, FolderRole)],
-    ) -> Result<(), Error> {
-        let tx = self.connection.transaction()?;
-        tx.execute(
-            "UPDATE folders SET role=NULL WHERE account_id=?1",
-            [account],
-        )?;
-        for (name, role) in roles {
-            tx.execute(
-                "UPDATE folders SET role=?3 WHERE account_id=?1 AND name=?2",
-                params![account, name, role.as_str()],
-            )?;
-        }
-        tx.commit()?;
-        Ok(())
-    }
-
-    /// Commit SELECT's generation. A changed generation discards old server UID
-    /// bindings and invalidates their pending operations, retaining original mail,
-    /// reminder IDs, drafts, outbox and read/analysis history for reconciliation.
-    ///
-    /// # Errors
-    /// Rejects a folder from another account or a database failure.
-    pub fn select_folder(
-        &mut self,
-        account: &str,
-        folder: i64,
-        validity: NonZeroU32,
-    ) -> Result<(), Error> {
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let previous: Option<Option<u32>> = tx
-            .query_row(
-                "SELECT uidvalidity FROM folders WHERE account_id=?1 AND id=?2",
-                params![account, folder],
-                |row| row.get(0),
-            )
-            .optional()?;
-        let Some(previous) = previous else {
-            return Err(Error::InvalidInput);
-        };
-        if previous != Some(validity.get()) {
-            tx.execute(
-                "DELETE FROM memberships WHERE account_id=?1 AND folder_id=?2",
-                params![account, folder],
-            )?;
-            tx.execute("UPDATE pending_operations SET state='conflict' WHERE account_id=?1 AND folder_id=?2 AND state IN ('pending', 'submitted', 'failed')", params![account, folder])?;
-            tx.execute(
-                "UPDATE folders SET uidvalidity=?3 WHERE account_id=?1 AND id=?2",
-                params![account, folder, validity.get()],
-            )?;
-        }
-        tx.commit()?;
-        Ok(())
-    }
-
     /// Cache one PEEK-fetched original, its identity and server flags in
     /// one transaction. Manual exact copies require both Message-ID and raw hash;
     /// Gmail label copies use the account-scoped provider ID. No cross-account
@@ -493,63 +316,75 @@ impl Store {
         omitted: Option<&str>,
     ) -> Result<i64, Error> {
         let projection = mime::project(original).map_err(Error::Mime)?;
+        let headers = &projection.headers;
         let metadata = serde_json::to_string(&Metadata {
-            headers: projection.headers.clone(),
+            headers: headers.clone(),
             status: projection.status.clone(),
         })?;
+        let (references, parent, valid) = super::conversations::routing(&projection)?;
+        let subject = headers.subject.as_deref().unwrap_or_default();
+        let files = omitted.is_some() || !projection.listed_attachments().is_empty();
         let tx = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         check_generation(&tx, account, membership)?;
         let hash = write_blob(&self.blobs, original)?;
-        let existing = canonical(
+        let known = canonical(
             &tx,
             account,
             membership,
             gmail,
-            projection.headers.message_id.as_deref(),
+            headers.message_id.as_deref(),
             &hash,
         )?;
-        let subject = projection.headers.subject.as_deref().unwrap_or_default();
-        let preview = projection.preview.as_deref().unwrap_or_default();
-        let sender = display_sender(&projection.headers);
-        let id = if let Some(id) = existing {
-            tx.execute("UPDATE messages SET message_id=?2, subject=?3, preview=?4, blob_hash=?5, sender=?6, metadata=?7, read_cleared=MAX(read_cleared, ?8) WHERE id=?1", params![id, projection.headers.message_id, subject, preview, hash, sender, metadata, membership.flags.seen])?;
-            id
-        } else {
-            tx.execute("INSERT INTO messages(account_id, message_id, subject, preview, blob_hash, received_at, sender, metadata, read_cleared) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)", params![account, projection.headers.message_id, subject, preview, hash, received_at, sender, metadata, membership.flags.seen])?;
-            tx.last_insert_rowid()
-        };
+        let id: i64 = tx.query_row(
+            "INSERT INTO messages(id,account_id,message_id,subject,preview,blob_hash,received_at,
+                sender,metadata,read_cleared,thread_references,thread_parent,thread_routing_valid,
+                omitted,files)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)
+             ON CONFLICT(id) DO UPDATE SET message_id=excluded.message_id,subject=excluded.subject,
+                preview=excluded.preview,blob_hash=excluded.blob_hash,sender=excluded.sender,
+                metadata=excluded.metadata,read_cleared=MAX(read_cleared,excluded.read_cleared),
+                thread_references=excluded.thread_references,thread_parent=excluded.thread_parent,
+                thread_routing_valid=excluded.thread_routing_valid,omitted=excluded.omitted,
+                files=excluded.files
+             RETURNING id",
+            params![
+                known,
+                account,
+                headers.message_id,
+                subject,
+                projection.preview.as_deref().unwrap_or_default(),
+                hash,
+                received_at,
+                display_sender(headers),
+                metadata,
+                membership.flags.seen,
+                references,
+                parent,
+                valid,
+                omitted,
+                files,
+            ],
+            |row| row.get(0),
+        )?;
         if let Some(provider) = gmail {
             tx.execute("INSERT INTO provider_ids(account_id, provider_id, message_id) VALUES (?1,?2,?3) ON CONFLICT(account_id, provider_id) DO NOTHING", params![account, provider.0.get().to_string(), id])?;
         }
         tx.execute("INSERT INTO memberships(account_id, folder_id, uidvalidity, uid, message_id, seen, starred) VALUES (?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(account_id, folder_id, uidvalidity, uid) DO UPDATE SET seen=excluded.seen, starred=excluded.starred", params![account, membership.folder, membership.uid_validity.get(), membership.uid.get(), id, membership.flags.seen, membership.flags.starred])?;
-        let (references, parent, valid) = super::conversations::routing(&projection)?;
-        tx.execute("UPDATE messages SET thread_references=?2,thread_parent=?3,thread_routing_valid=?4 WHERE id=?1",params![id,references,parent,valid])?;
         tx.execute("DELETE FROM message_search WHERE rowid=?1", params![id])?;
-        let body = projection
-            .text
-            .clone()
-            .or_else(|| projection.html.as_deref().map(mail_parser::html_to_text))
-            .unwrap_or_default();
         tx.execute(
             "INSERT INTO message_search(rowid, subject, addresses, body) VALUES (?1,?2,?3,?4)",
-            params![id, subject, search_addresses(&projection.headers), body],
+            params![
+                id,
+                subject,
+                search_addresses(headers),
+                projection.readable_text().unwrap_or_default()
+            ],
         )?;
         tx.execute(
             "INSERT OR REPLACE INTO search_pending(message_id) VALUES (?1)",
             params![id],
-        )?;
-        if omitted.is_some() {
-            tx.execute(
-                "UPDATE messages SET omitted=?2 WHERE id=?1",
-                params![id, omitted],
-            )?;
-        }
-        let files = !projection.listed_attachments().is_empty();
-        tx.execute(
-            "UPDATE messages SET files=?2 OR omitted IS NOT NULL WHERE id=?1",
-            params![id, files],
         )?;
         tx.commit()?;
         Ok(id)
@@ -575,16 +410,6 @@ impl Store {
     }
 }
 
-pub(super) fn read_folder(row: &rusqlite::Row<'_>) -> rusqlite::Result<Folder> {
-    Ok(Folder {
-        id: row.get(0)?,
-        account: row.get(1)?,
-        name: row.get(2)?,
-        uid_validity: row.get::<_, Option<u32>>(3)?.and_then(NonZeroU32::new),
-        inbox: row.get(4)?,
-        role: FolderRole::parse(row.get::<_, Option<String>>(5)?.as_deref()),
-    })
-}
 pub(super) fn read_summary(row: &rusqlite::Row<'_>) -> rusqlite::Result<Summary> {
     Ok(Summary {
         id: row.get(0)?,

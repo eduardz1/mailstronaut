@@ -1,5 +1,5 @@
 use super::*;
-use crate::store::outbox::{self, Draft};
+use crate::store::{drafts::Draft, outbox};
 
 /// Hand a request over, and leave without waiting for its answer.
 async fn abandon<T>(request: impl Future<Output = Result<T, Error>>) {

@@ -9,7 +9,7 @@ use gpui::component::{
 use gpui::{
     AnyElement, Context, IntoElement as _, ParentElement as _, Pixels, Styled as _, Window, px,
 };
-use mailstronaut_core::store::{browse::Scope, mailbox::Folder};
+use mailstronaut_core::store::{browse::Scope, folders::Folder};
 
 use super::{View, Workspace};
 

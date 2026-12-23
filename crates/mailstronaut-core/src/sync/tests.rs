@@ -3,7 +3,7 @@ use super::{
     folders::{archive_name, folder_roles},
     groups, imap,
 };
-use crate::store::mailbox::FolderRole;
+use crate::store::folders::FolderRole;
 use core::num::NonZeroU32;
 use mailstronaut_config::Folders;
 

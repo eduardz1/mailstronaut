@@ -1,6 +1,9 @@
 //! Drafts, and messages waiting to be sent.
 
-use crate::store::outbox::{self, Draft, DraftSummary, Submission};
+use crate::store::{
+    drafts::{Draft, DraftSummary, MAX_DRAFT_BYTES},
+    outbox::{self, Submission},
+};
 
 use super::{Error, Handle};
 
@@ -56,7 +59,7 @@ impl Handle {
         .try_fold(draft.content.body.len(), |total, value| {
             total.checked_add(value.len())
         });
-        if size.is_none_or(|size| size > outbox::MAX_DRAFT_BYTES) {
+        if size.is_none_or(|size| size > MAX_DRAFT_BYTES) {
             return Err(Error::InvalidRequest);
         }
         self.commit(move |store| store.save_draft(&draft)).await

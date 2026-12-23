@@ -7,7 +7,8 @@ use std::path::Path;
 use mailstronaut_core::store::{
     Error, Store,
     browse::{PageRequest, Scope},
-    mailbox::{Flags, Folder, FolderRole, GmailId, Membership, Summary, UidSnapshot},
+    folders::{Folder, FolderRole},
+    mailbox::{Flags, GmailId, Membership, Summary, UidSnapshot},
     moves::Source,
     reminders::Schedule,
 };
@@ -498,7 +499,7 @@ fn blobs_on_disk(root: &Path) -> usize {
 
 #[test]
 fn explicit_age_eviction_keeps_local_state_and_queues_index_removals() {
-    use mailstronaut_core::store::{mailbox::FolderRole, retention::Evicted};
+    use mailstronaut_core::store::{folders::FolderRole, retention::Evicted};
 
     let root = tempfile::tempdir().expect("fixture");
     let mut store = Store::open(root.path()).expect("open");

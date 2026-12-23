@@ -29,7 +29,8 @@ use mailstronaut_config::{Account, Config};
 use mailstronaut_core::{
     mime::Projection,
     reply,
-    store::outbox::{Draft, DraftSummary, Summary},
+    store::drafts::{Draft, DraftSummary},
+    store::outbox::Summary,
     worker::Handle,
 };
 use mailstronaut_mail::compose;

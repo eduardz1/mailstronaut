@@ -6,7 +6,8 @@ use mailstronaut_core::store::{
     Error, Store,
     analysis::AnalysisResult,
     browse::{PageRequest, Scope},
-    mailbox::{Flags, FolderRole, GmailId, Membership, UidSnapshot},
+    folders::FolderRole,
+    mailbox::{Flags, GmailId, Membership, UidSnapshot},
     moves::Source,
     reminders::Schedule,
 };

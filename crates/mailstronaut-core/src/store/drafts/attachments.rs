@@ -6,8 +6,8 @@ use core::fmt;
 use mailstronaut_mail::compose::{self, AttachmentData};
 use rusqlite::{Connection, TransactionBehavior, params};
 
-use super::{Draft, now};
-use crate::store::{Error, Store, read_blob, write_blob};
+use super::Draft;
+use crate::store::{Error, Store, now, read_blob, write_blob};
 
 /// Metadata for a private owned snapshot; never a source filesystem path.
 #[derive(Clone, Eq, PartialEq)]
@@ -58,7 +58,7 @@ pub(super) fn read_refs(db: &Connection, id: &str) -> Result<Vec<StoredAttachmen
     Ok(files)
 }
 
-pub(super) fn load_bytes(
+pub(in crate::store) fn load_bytes(
     db: &Connection,
     blobs: &std::path::Path,
     id: &str,

@@ -4,7 +4,8 @@ use crate::{
     mime::{self},
     store::{
         self,
-        mailbox::{Folder, FolderRole, GmailId, Membership, UidSnapshot},
+        folders::{Folder, FolderRole},
+        mailbox::{GmailId, Membership, UidSnapshot},
     },
 };
 use tokio_util::sync::CancellationToken;

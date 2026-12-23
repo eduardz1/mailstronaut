@@ -11,7 +11,7 @@ use gpui::component::{
 use gpui::{
     Context, IntoElement, ParentElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
-use mailstronaut_core::{reminders::When, reply::Kind, store::mailbox::FolderRole};
+use mailstronaut_core::{reminders::When, reply::Kind, store::folders::FolderRole};
 use mailstronaut_mail::imap::FlagChange;
 
 use super::super::{Panes, ReaderMode, Workspace};

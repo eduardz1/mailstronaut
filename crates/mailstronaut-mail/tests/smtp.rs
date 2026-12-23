@@ -402,7 +402,8 @@ async fn missing_starttls_and_invalid_certificates_withhold_credentials_and_mail
 #[tokio::test]
 async fn smtp_results_persist_through_the_outbox_and_restart_without_automatic_retry() {
     use mailstronaut_core::{
-        store::outbox::{Draft, Phase},
+        store::drafts::Draft,
+        store::outbox::Phase,
         worker::{Error, Worker},
     };
     for (mode, expected) in [
@@ -599,10 +600,7 @@ async fn an_unreachable_server_or_refused_sign_in_is_known_to_have_sent_nothing(
 
 #[tokio::test]
 async fn an_unreachable_retry_cannot_erase_that_an_earlier_attempt_may_have_delivered() {
-    use mailstronaut_core::{
-        store::outbox::{Draft, Phase},
-        worker::Worker,
-    };
+    use mailstronaut_core::{store::drafts::Draft, store::outbox::Phase, worker::Worker};
     let root = tempfile::tempdir().expect("disposable outbox");
     let worker = Worker::open(root.path().to_owned()).await.expect("owner");
     let store = worker.handle();

@@ -4,6 +4,7 @@
 //! The assistant starts `mailstronaut mcp`, which speaks the Model Context Protocol and passes
 //! each question on to the running application, because only that has the mail open.
 
+mod protocol;
 mod server;
 
 use std::{
@@ -21,132 +22,22 @@ use mailstronaut_core::{
     store::{
         browse::{PageRequest, Scope, SearchFilter},
         conversations::Summary,
-        outbox::Draft,
+        drafts::Draft,
     },
     worker::Handle,
 };
 use mailstronaut_mail::{compose, page};
-use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use tokio::runtime::Runtime;
 
 use crate::indexes::{self, Indexes};
+use protocol::{Found, Letter, Request, Search, Unsent, Write};
 pub use server::run;
 
 /// The most characters of mail in one answer, which has to fit what an assistant can take in.
 const MOST_TEXT: usize = 60_000;
 /// How long a search waits for mail that has arrived but is not in the index of words yet.
 const INDEXING: Duration = Duration::from_secs(3);
-
-/// One question, on its way to the running application.
-#[derive(Debug, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum Request {
-    Search(Search),
-    Attention,
-    Read(Read),
-    Drafts,
-    Draft(Write),
-}
-
-/// Which mail to look for.
-#[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
-#[serde(default)]
-struct Search {
-    /// A few words to look for, rather than a whole question. Mail that is about it in other
-    /// words or another language is found as well, and marked `related`. "Quotes" ask for exact
-    /// words. Leave it out to list the newest mail.
-    query: String,
-    /// Part of the sender's name or address.
-    sender: Option<String>,
-    /// The first day, such as 2026-12-01.
-    since: Option<String>,
-    /// The last day, such as 2026-12-31.
-    until: Option<String>,
-    /// Only this account, as named in the results.
-    account: Option<String>,
-    /// How many conversations at most: 20 unless given, up to 100.
-    limit: Option<u32>,
-}
-
-/// Which conversation to read.
-#[derive(Debug, Deserialize, Serialize, JsonSchema)]
-struct Read {
-    /// `message` of a search result.
-    message: String,
-}
-
-/// A message to prepare, or a change to one that is being written.
-#[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
-#[serde(default)]
-struct Write {
-    /// The whole text, without signature or quotation: those are added. Plain text; a line
-    /// that starts with "- " is a list item.
-    text: String,
-    /// `draft` of a message being written, to put this text in place of what it says. Fields
-    /// left out stay as they are.
-    draft: Option<String>,
-    /// `message` of the mail to answer. Recipients and subject then follow from it.
-    reply_to: Option<String>,
-    /// Answer everybody the mail went to, not only the sender.
-    reply_all: bool,
-    /// The recipients of a new message, separated by commas.
-    to: Option<String>,
-    /// Who gets a copy, separated by commas.
-    cc: Option<String>,
-    /// The subject of a new message.
-    subject: Option<String>,
-    /// The account to write a new message from, as named in search results.
-    account: Option<String>,
-}
-
-/// A conversation in a list.
-#[derive(Serialize)]
-struct Found {
-    message: String,
-    account: String,
-    from: String,
-    subject: String,
-    date: String,
-    preview: String,
-    messages: u32,
-    unread: u32,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    files: bool,
-    /// Found by what it is about rather than by its words.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    related: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    deadline: Option<String>,
-}
-
-/// One message of a conversation being read.
-#[derive(Serialize)]
-struct Letter {
-    message: String,
-    from: String,
-    to: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    cc: String,
-    subject: String,
-    date: String,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    files: Vec<String>,
-    text: String,
-}
-
-/// A message the user is writing.
-#[derive(Serialize)]
-struct Unsent {
-    draft: String,
-    to: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    cc: String,
-    subject: String,
-    text: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    answers: String,
-}
 
 impl Change {
     fn fields(&self, draft: &mut Draft) {

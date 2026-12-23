@@ -1,7 +1,8 @@
 use super::*;
 use crate::{
     store::{
-        mailbox::{Flags, FolderRole, Membership},
+        folders::FolderRole,
+        mailbox::{Flags, Membership},
         moves::Source,
     },
     threads,
@@ -478,7 +479,7 @@ fn only_folders_of_written_mail_name_their_recipients() {
 
 /// Random conversations, copies, ties, pending flags and moves in two accounts.
 fn random_mailbox(seed: u64) -> (tempfile::TempDir, Store, Vec<(&'static str, i64)>) {
-    use crate::store::mailbox::FolderRole;
+    use crate::store::folders::FolderRole;
     const CONTEXT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     let root = tempfile::tempdir().expect("profile");
     let mut store = Store::open(root.path()).expect("store");

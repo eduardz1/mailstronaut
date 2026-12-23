@@ -3,7 +3,8 @@
 use core::num::NonZeroU32;
 
 use mailstronaut_core::{
-    store::mailbox::{Flags, FolderRole, Membership},
+    store::folders::FolderRole,
+    store::mailbox::{Flags, Membership},
     worker::Worker,
 };
 use serde_json::{Value, json};

@@ -1,6 +1,6 @@
 //! Synthetic attachment snapshots, revision fencing and frozen MIME. No live mail.
 
-use mailstronaut_core::store::{Error, Store, outbox::Draft};
+use mailstronaut_core::store::{Error, Store, drafts::Draft};
 use mailstronaut_mail::{
     compose::{AttachmentData, MAX_ATTACHMENT_BYTES},
     smtp::Outcome,

@@ -1,6 +1,9 @@
 use core::num::NonZeroU32;
 
-use super::super::mailbox::{Flags, FolderRole, Membership};
+use super::super::{
+    folders::FolderRole,
+    mailbox::{Flags, Membership},
+};
 use super::*;
 
 const DAY: i64 = 86_400;

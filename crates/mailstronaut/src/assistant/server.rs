@@ -9,7 +9,7 @@ use rmcp::{
     tool, tool_handler, tool_router,
 };
 
-use super::{Read, Request, Search, Write};
+use super::protocol::{Read, Request, Search, Write};
 
 const INSTRUCTIONS: &str = "The user's mail, in Mailstronaut on this computer. \
 Search with a few different wordings, also in the language the mail is probably in, and read the \

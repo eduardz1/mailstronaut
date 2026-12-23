@@ -7,7 +7,7 @@ use mailstronaut_core::{
     mailto::Mailto,
     mime::Projection,
     reply,
-    store::outbox::Draft,
+    store::drafts::Draft,
     worker::{self, Handle},
 };
 use std::{sync::Arc, time::Duration};

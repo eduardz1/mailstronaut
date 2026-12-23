@@ -260,7 +260,7 @@ fn a_deadline_stays_after_reading_until_it_passes_is_dismissed_or_answered() {
         .store
         .assign_folder_roles(
             "a",
-            &[("Sent".into(), super::super::mailbox::FolderRole::Sent)],
+            &[("Sent".into(), super::super::folders::FolderRole::Sent)],
         )
         .expect("role");
     let reply = cache(&mut fixture, sent, 9, true, 2_000);
@@ -310,7 +310,7 @@ fn leaving_the_inbox_or_being_another_accounts_mail_ends_it() {
         .store
         .assign_folder_roles(
             "a",
-            &[("Archive".into(), super::super::mailbox::FolderRole::Archive)],
+            &[("Archive".into(), super::super::folders::FolderRole::Archive)],
         )
         .expect("role");
     fixture
