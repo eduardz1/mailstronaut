@@ -266,3 +266,46 @@ fn an_answer_is_remembered_until_another_or_until_it_was_not_sent() {
     assert_eq!(known(&store), Some(Choice::Accepted));
     assert!(store.answered("work", "another").expect("read").is_none());
 }
+
+#[test]
+fn an_organiser_is_found_however_the_calendar_writes_the_address() {
+    let long = format!("2_{}@imip.example.test", "GEYDGNBV".repeat(10));
+    let written = "ORGANIZER;CN=Ada Rossi:mailto:ada@example.test";
+    for (line, address) in [
+        // As iCloud does, with more than 64 characters before the @.
+        (
+            format!("ORGANIZER;CN=Ada Rossi;EMAIL=ada@example.test:mailto:{long}"),
+            long.as_str(),
+        ),
+        // As a leave calendar does, with the name in the wrong place.
+        (
+            "ORGANIZER:CN=Ada Rossi:MAILTO:ada@example.test".into(),
+            "ada@example.test",
+        ),
+    ] {
+        let calendar = event(
+            "REQUEST",
+            "DTSTART:20270105T130000Z\nDTEND:20270105T140000Z",
+        )
+        .replace(written, &line);
+        let message = mail(&calendar);
+        let (_, invitation) = Invitation::of(&message).expect("invitation");
+        assert!(invitation.asks(&account(), now()), "{line}");
+        let organizer = invitation.organizer.as_ref().expect("organiser");
+        assert_eq!(
+            (organizer.shown(), organizer.address.as_str()),
+            ("Ada Rossi", address)
+        );
+        let answer = invitation
+            .answer(&account(), &message, Choice::Accepted, PARIS, now())
+            .expect("answer");
+        let sent = answer.content.freeze().expect("mail");
+        let recipients: Vec<_> = sent
+            .envelope()
+            .to()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(recipients, [address]);
+    }
+}
