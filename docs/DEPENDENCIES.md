@@ -51,5 +51,12 @@ writing something new, and do not write our own MIME, TLS, OAuth, HTML engine, N
 
 ## Licences
 
-Mailstronaut is under the GPL version 3, as Snix requires it. Before a release, the licences of all
-libraries, icons and models that are shipped have to be in the packages.
+Mailstronaut is under the GPL version 3, as Snix requires it. Both packages carry the licences
+of what they contain:
+
+- `share/licenses/…/LICENSE` is the licence of Mailstronaut, and `CRATES` those of all crates that are
+  linked into it, with the C code and the icons they bring along. `nix/licences.py` writes `CRATES` from
+  the lists of dependencies, so it is always up to date. The build stops at a crate whose licence is not
+  known to go with the GPL: read that licence before adding it to the list in the script.
+- The model that comes with the application has its `LICENSE` in its own folder. A translation model
+  names its authors and licence in `model.json`.

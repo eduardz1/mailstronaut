@@ -15,6 +15,7 @@ exec {prepare_lock}>"$state/.prepare.lock"
 flock "$prepare_lock"
 src=$(nix eval --no-update-lock-file --raw .#mailstronaut-without-model.src)
 deps=$(nix build --no-link --print-out-paths --no-update-lock-file .#mailstronaut-without-model.cargoDeps)
+licences=$(nix build --no-link --print-out-paths --no-update-lock-file .#mailstronaut-without-model.licences)
 model=$(nix build --no-link --print-out-paths --no-update-lock-file .#semantic-model)
 cmp Cargo.lock "$src/Cargo.lock"
 cmp Cargo.lock "$deps/Cargo.lock"
@@ -30,6 +31,7 @@ cp -R --reflink=auto --no-preserve=ownership "$deps" "$staging/vendor"
 chmod -R u+w "$staging"
 # Only the tests of the Nix package need these, and a change to one is no change of the application.
 rm -r "$staging/app/checks"
+cp "$licences" "$staging/app/CRATES"
 config="$staging/vendor/.cargo/config.toml"
 if ! grep -q '@vendor@' "$config"; then
   printf '%s\n' 'Nix vendor configuration lacks the expected path placeholder.' >&2

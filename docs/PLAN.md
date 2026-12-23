@@ -60,7 +60,7 @@ For the release:
 
 - [ ] One ordinary day of mail with the finished build: finding, reading, answering, attaching, a
   reminder, being offline. Write down what is worse than in Apple Mail or Thunderbird.
-- [ ] The licences of the libraries and models that are shipped, in the packages.
+- [x] The licences of the libraries and models that are shipped, in the packages.
 - [ ] The user's permission to publish and sign, and then the tag.
 
 ## Known limits
