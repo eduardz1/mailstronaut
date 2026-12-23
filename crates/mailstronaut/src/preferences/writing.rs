@@ -1,8 +1,10 @@
 //! Saving the page to the configuration.
 
 use gpui::{Context, Window};
-use mailstronaut_config::{Account, persistence};
+use mailstronaut_config::{Account, Config, persistence, process::EvaluationError};
 use serde_json::Value;
+use std::{path::PathBuf, sync::Arc};
+use tokio_util::sync::CancellationToken;
 
 use super::{Event, Preferences};
 
@@ -29,6 +31,55 @@ pub(super) enum WriteRequest {
         outgoing: Option<String>,
     },
     Initialize,
+}
+
+impl WriteRequest {
+    /// Change the file, unless it no longer says what `expected` does.
+    async fn carry_out(
+        self,
+        executable: PathBuf,
+        path: PathBuf,
+        expected: Option<Arc<Config>>,
+        cancel: CancellationToken,
+    ) -> Result<(), persistence::Error> {
+        if matches!(self, Self::Initialize) {
+            if cancel.is_cancelled() {
+                return Err(persistence::Error::Evaluation(EvaluationError::Cancelled));
+            }
+            return tokio::task::spawn_blocking(move || persistence::initialize(&path))
+                .await
+                .map_err(|_| persistence::Error::Task)?;
+        }
+        let expected = expected.as_deref().ok_or(persistence::Error::Task)?;
+        match self {
+            Self::Initialize => Ok(()),
+            Self::Account(account) => {
+                persistence::add_account(&executable, &path, expected, *account, &cancel)
+                    .await
+                    .map(drop)
+            }
+            Self::Logins {
+                id,
+                incoming,
+                outgoing,
+            } => persistence::account_logins(
+                &executable,
+                &path,
+                expected,
+                &id,
+                incoming,
+                outgoing,
+                &cancel,
+            )
+            .await
+            .map(drop),
+            Self::Preferences(changes) => {
+                persistence::preferences(&executable, &path, expected, changes, &cancel)
+                    .await
+                    .map(drop)
+            }
+        }
+    }
 }
 
 impl Preferences {
@@ -72,10 +123,6 @@ impl Preferences {
         self.submit(WriteRequest::Preferences(changes), window, cx);
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "One bounded operation coordinates source ownership, cancellation, and revision-fenced completion for all native writes"
-    )]
     pub(super) fn submit(
         &mut self,
         request: WriteRequest,
@@ -116,53 +163,9 @@ impl Preferences {
         self.work = Some(work.clone());
         self.error = None;
         let (generation, revision) = (self.generation, self.snapshot.revision);
-        let job = self.runtime.spawn(async move {
-            match request {
-                WriteRequest::Initialize => {
-                    if work.is_cancelled() {
-                        return Err(persistence::Error::Evaluation(
-                            mailstronaut_config::process::EvaluationError::Cancelled,
-                        ));
-                    }
-                    tokio::task::spawn_blocking(move || persistence::initialize(&path))
-                        .await
-                        .map_err(|_| persistence::Error::Task)?
-                }
-                WriteRequest::Account(account) => persistence::add_account(
-                    &executable,
-                    &path,
-                    expected.as_deref().ok_or(persistence::Error::Task)?,
-                    *account,
-                    &work,
-                )
-                .await
-                .map(|_| ()),
-                WriteRequest::Logins {
-                    id,
-                    incoming,
-                    outgoing,
-                } => persistence::account_logins(
-                    &executable,
-                    &path,
-                    expected.as_deref().ok_or(persistence::Error::Task)?,
-                    &id,
-                    incoming,
-                    outgoing,
-                    &work,
-                )
-                .await
-                .map(|_| ()),
-                WriteRequest::Preferences(changes) => persistence::preferences(
-                    &executable,
-                    &path,
-                    expected.as_deref().ok_or(persistence::Error::Task)?,
-                    changes,
-                    &work,
-                )
-                .await
-                .map(|_| ()),
-            }
-        });
+        let job = self
+            .runtime
+            .spawn(request.carry_out(executable, path, expected, work));
         cx.emit(Event::Changed);
         cx.spawn_in(window, async move |this, cx| {
             let result = job.await;
