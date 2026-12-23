@@ -1,6 +1,10 @@
 //! Opens an attachment in another application.
 use std::{
-    fs::File, io::Write as _, os::unix::fs::PermissionsExt as _, path::Path, sync::Arc,
+    fs::File,
+    io::Write as _,
+    os::unix::fs::PermissionsExt as _,
+    path::{Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
 
@@ -22,6 +26,16 @@ struct Preview {
 /// until the application exits, including while its last window is closed.
 #[derive(Clone, Default)]
 pub struct Previews(Arc<Mutex<Vec<Preview>>>);
+
+/// A private folder in memory, whose files the desktop can find.
+fn shared() -> Option<PathBuf> {
+    let runtime = directories::BaseDirs::new()?.runtime_dir()?.to_owned();
+    Some(match std::env::var_os("FLATPAK_ID") {
+        // Of what a sandbox has there, only this is outside as well.
+        Some(application) => runtime.join("app").join(application),
+        None => runtime,
+    })
+}
 
 fn stage(directory: &Path, bytes: &[u8]) -> std::io::Result<TempPath> {
     let mut file = tempfile::Builder::new()
@@ -64,8 +78,7 @@ impl Previews {
             {
                 return Err("The attachment preview limit was reached. Save a copy to open it.");
             }
-            let base = directories::BaseDirs::new().ok_or(UNAVAILABLE)?;
-            let directory = base.runtime_dir().ok_or(UNAVAILABLE)?.to_owned();
+            let directory = shared().ok_or(UNAVAILABLE)?;
             staged = Some(
                 tokio::task::spawn_blocking(move || stage(&directory, &bytes))
                     .await

@@ -12,6 +12,7 @@
     "--socket=wayland",
     "--share=network",
     "--device=dri",
+    "--talk-name=org.a11y.Bus",
     "--env=CANDLE_NUM_THREADS=1",
     "--env=MAILSTRONAUT_MODEL_DIR=/app/share/mailstronaut/model"
   ],
