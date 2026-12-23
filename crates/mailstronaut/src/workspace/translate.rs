@@ -248,6 +248,7 @@ impl Workspace {
             cancelled: cancelled.clone(),
         });
         self.show_language(cx);
+        let run = cancelled.clone();
         let (subject, to) = (row.subject.clone(), to.to_owned());
         let (sender, progress) = async_channel::unbounded();
         // Reading the page needs as much stack as showing it does.
@@ -285,7 +286,7 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             while let Ok(step) = progress.recv().await {
                 let known = this.update_in(cx, |this, window, cx| {
-                    generation == this.reading_generation && this.translated(step, window, cx)
+                    generation == this.reading_generation && this.translated(&run, step, window, cx)
                 });
                 if !matches!(known, Ok(true)) {
                     break;
@@ -295,9 +296,21 @@ impl Workspace {
         .detach();
     }
 
-    /// Take over a step. Returns whether more can follow.
-    fn translated(&mut self, step: Progress, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(translated) = &mut self.reading.translated else {
+    /// Take over a step of one `run`, unless another language was asked for since. Returns
+    /// whether more can follow.
+    fn translated(
+        &mut self,
+        run: &Arc<AtomicBool>,
+        step: Progress,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(translated) = self
+            .reading
+            .translated
+            .as_mut()
+            .filter(|translated| Arc::ptr_eq(&translated.cancelled, run))
+        else {
             return false;
         };
         match step {

@@ -1,10 +1,10 @@
 //! How a list of search results is refreshed.
-use super::listing::conversation_prefix;
+use super::listing::page::conversation_prefix;
 use crate::mail_search::MailSearch;
 use core::num::NonZeroU32;
 use mailstronaut_core::{
     store::{
-        browse::{Scope, SearchFilter},
+        browse::{PageRequest, Scope},
         conversations::Summary,
         mailbox::{Cursor, Flags, Membership},
     },
@@ -65,12 +65,12 @@ async fn prefix(
     conversation_prefix(
         store,
         Some(index),
-        vec!["a".into()],
-        Scope::Inbox,
-        "budget".into(),
+        PageRequest {
+            query: "budget".into(),
+            ..PageRequest::newest(vec!["a".into()], Scope::Inbox)
+        },
         boundary,
         cancel,
-        SearchFilter::default(),
     )
     .await
     .expect("ranked refresh")

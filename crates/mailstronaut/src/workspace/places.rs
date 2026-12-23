@@ -106,7 +106,7 @@ impl Workspace {
     }
 
     fn mail_routes(&self, attention: usize, cx: &Context<Self>) -> SidebarMenu {
-        let overdue = self.reminders.read(cx).overdue();
+        let overdue = self.reminders.read(cx).overdue(cx);
         let unread: usize = self
             .folders
             .iter()

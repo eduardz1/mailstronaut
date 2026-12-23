@@ -16,7 +16,6 @@ use gpui::{
 use mailstronaut_config::{Account, Auth, Config};
 use mailstronaut_core::{
     store::{flags, retention::Evicted},
-    sync::{Page, Position},
     worker::Handle,
 };
 use tokio::{runtime::Runtime, task::JoinHandle};
@@ -25,7 +24,7 @@ use tokio_util::sync::CancellationToken;
 use crate::account_actions::{self, Access};
 
 pub enum Event {
-    CacheChanged,
+    CheckMail,
     CacheEvicted,
     CredentialsChanged,
 }
@@ -33,7 +32,7 @@ pub enum Event {
 enum Outcome {
     Saved,
     SignedIn,
-    Synced(Page),
+    Unlocked,
     Evicted(Evicted),
 }
 
@@ -51,7 +50,6 @@ pub struct AccountPane {
     preferences: Entity<crate::preferences::Preferences>,
     cancel: CancellationToken,
     busy: bool,
-    before: Option<Position>,
     status: String,
 }
 
@@ -117,7 +115,6 @@ impl AccountPane {
             smtp_login,
             preferences,
             busy: false,
-            before: None,
             status,
         }
     }
@@ -157,7 +154,7 @@ impl AccountPane {
                 .await
                 .map(|()| Outcome::Saved)
         });
-        Self::watch(job, false, cx);
+        Self::watch(job, cx);
     }
 
     fn sign_in(&mut self, outgoing: bool, cx: &mut Context<Self>) {
@@ -172,27 +169,20 @@ impl AccountPane {
                 .await
                 .map(|()| Outcome::SignedIn)
         });
-        Self::watch(job, false, cx);
+        Self::watch(job, cx);
     }
 
-    fn sync(&mut self, older: bool, cx: &mut Context<Self>) {
-        let Some(cancel) = self.begin("Syncing a bounded page of mail…", cx) else {
+    /// Checking by itself never asks to unlock the keyring. Somebody who presses the button is
+    /// there to answer.
+    fn check_mail(&mut self, cx: &mut Context<Self>) {
+        let Some(cancel) = self.begin("Opening the encrypted keyring…", cx) else {
             return;
         };
-        let (access, config, account, store, before) = (
-            self.access.clone(),
-            self.config.clone(),
-            self.account.clone(),
-            self.store.clone(),
-            self.before,
-        );
-        let job = self.runtime.spawn(async move {
-            access
-                .sync(&store, &config, &account, before, older, &cancel)
-                .await
-                .map(Outcome::Synced)
-        });
-        Self::watch(job, true, cx);
+        let access = self.access.clone();
+        let job = self
+            .runtime
+            .spawn(async move { access.unlock(&cancel).await.map(|()| Outcome::Unlocked) });
+        Self::watch(job, cx);
     }
 
     fn confirm_eviction(&self, days: u32, window: &mut Window, cx: &mut Context<Self>) {
@@ -232,30 +222,31 @@ impl AccountPane {
                 .map(Outcome::Evicted)
                 .map_err(|error| error.to_string())
         });
-        Self::watch(job, false, cx);
+        Self::watch(job, cx);
     }
 
-    fn watch(job: JoinHandle<Result<Outcome, String>>, cache_changed: bool, cx: &Context<Self>) {
+    fn watch(job: JoinHandle<Result<Outcome, String>>, cx: &Context<Self>) {
         cx.spawn(async move |this, cx| {
             let result = job
                 .await
                 .unwrap_or_else(|_| Err("Account operation did not finish.".into()));
             _ = this.update(cx, |this, cx| {
                 this.busy = false;
-                let credentials_changed = matches!(result, Ok(Outcome::Saved | Outcome::SignedIn));
                 this.status = match result {
-                    Ok(Outcome::Saved) => "Password saved in the encrypted keyring.".into(),
-                    Ok(Outcome::SignedIn) => "Signed in. You can now sync mail.".into(),
-                    Ok(Outcome::Synced(page)) => {
-                        this.before = page.next_before;
-                        format!(
-                            "Downloaded {} · refreshed {} · skipped {}. Cache coverage is partial.",
-                            page.downloaded, page.refreshed, page.skipped
-                        )
+                    Ok(Outcome::Saved) => {
+                        cx.emit(Event::CredentialsChanged);
+                        "Password saved in the encrypted keyring.".into()
+                    }
+                    Ok(Outcome::SignedIn) => {
+                        cx.emit(Event::CredentialsChanged);
+                        "Signed in. You can now check for mail.".into()
+                    }
+                    Ok(Outcome::Unlocked) => {
+                        cx.emit(Event::CheckMail);
+                        "Checking for mail.".into()
                     }
                     Ok(Outcome::Evicted(evicted)) => {
                         if evicted.messages > 0 {
-                            this.before = None;
                             cx.emit(Event::CacheEvicted);
                         }
                         let messages = evicted.messages;
@@ -265,19 +256,8 @@ impl AccountPane {
                             format!("Removed {messages} cached messages.")
                         }
                     }
-                    Err(error) => {
-                        if cache_changed {
-                            this.before = None;
-                        }
-                        error
-                    }
+                    Err(error) => error,
                 };
-                if cache_changed {
-                    cx.emit(Event::CacheChanged);
-                }
-                if credentials_changed {
-                    cx.emit(Event::CredentialsChanged);
-                }
                 cx.notify();
             });
         })
@@ -379,7 +359,6 @@ impl AccountPane {
                             "sign in",
                             "OAuth",
                             "sync",
-                            "older",
                             "cancel",
                             "cache",
                             "retention",
@@ -449,15 +428,9 @@ impl Render for AccountPane {
                     .child(
                         Button::new("sync")
                             .primary()
-                            .label("Sync newest mail")
+                            .label("Check for mail")
                             .disabled(self.busy)
-                            .on_click(cx.listener(|this, _, _, cx| this.sync(false, cx))),
-                    )
-                    .child(
-                        Button::new("older")
-                            .label("Load older page")
-                            .disabled(self.busy || self.before.is_none())
-                            .on_click(cx.listener(|this, _, _, cx| this.sync(true, cx))),
+                            .on_click(cx.listener(|this, _, _, cx| this.check_mail(cx))),
                     )
                     .when(self.busy, |view| {
                         view.child(Button::new("cancel").ghost().label("Cancel").on_click(

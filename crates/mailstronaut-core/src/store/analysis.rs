@@ -332,15 +332,11 @@ impl Store {
             .map_err(Error::from)
     }
 
-    /// Store results. A dismissal survives any later result for the same message, and a
-    /// message that has since gone away is ignored.
+    /// Store results, unless they are no longer wanted by then. A dismissal survives any later
+    /// result for the same message, and a message that has since gone away is ignored.
     /// # Errors
     /// Reports storage failures, leaving none of the batch stored.
-    pub fn store_analysis(&mut self, results: &[AnalysisResult]) -> Result<(), Error> {
-        self.store_analysis_if(results, || true)
-    }
-
-    pub(crate) fn store_analysis_if(
+    pub fn store_analysis(
         &mut self,
         results: &[AnalysisResult],
         active: impl Fn() -> bool,

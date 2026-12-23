@@ -50,7 +50,7 @@ impl Workspace {
             let name = self
                 .declaration
                 .active()
-                .and_then(|config| config.accounts.iter().find(|item| &item.id == account))
+                .and_then(|config| config.account(account))
                 .map_or_else(|| account.clone(), |item| self.account_label(item));
             let mut message = sentence(&error.message);
             if let Some(delay) = error.retry_after {
@@ -95,7 +95,7 @@ impl Workspace {
     pub(super) fn permanent_move_alert(&self, cx: &Context<Self>) -> impl IntoElement {
         div().when_some(self.move_warnings.iter().next(), |view, (account, context)| {
             let (id, context) = (account.clone(), context.clone());
-            let name = self.declaration.active().and_then(|config| config.accounts.iter().find(|item| &item.id == account))
+            let name = self.declaration.active().and_then(|config| config.account(account))
                 .map_or(account.as_str(), |item| item.display_name.as_str());
             view.child(Alert::warning(format!("move-refused-{account}"),
                 "This mail server cannot safely move a single message. The message stayed in its original folder.")

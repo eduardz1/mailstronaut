@@ -1,6 +1,6 @@
 use core::num::NonZeroU32;
 
-use super::super::browse::Scope;
+use super::super::browse::{PageRequest, Scope};
 use super::super::mailbox::{Flags, Membership};
 use super::super::moves::Source;
 use super::*;
@@ -90,13 +90,16 @@ fn give_deadline(fixture: &mut Fixture, id: i64, expires_at: i64) {
 fn rank(fixture: &mut Fixture, id: i64, expires_at: i64, due: Option<String>) {
     fixture
         .store
-        .store_analysis(&[AnalysisResult {
-            id,
-            policy: 1,
-            expires_at: Some(expires_at),
-            due,
-            data: "{}".into(),
-        }])
+        .store_analysis(
+            &[AnalysisResult {
+                id,
+                policy: 1,
+                expires_at: Some(expires_at),
+                due,
+                data: "{}".into(),
+            }],
+            || true,
+        )
         .expect("result");
 }
 
@@ -117,10 +120,12 @@ fn retiring_rules_before_commit_rolls_back_the_entire_analysis_batch() {
     });
     let active = std::cell::Cell::new(true);
     f.store
-        .store_analysis_if(&results, || active.replace(false))
+        .store_analysis(&results, || active.replace(false))
         .expect("retired batch");
     assert_eq!(pending(&f, 1), ids);
-    f.store.store_analysis(&results).expect("replacement batch");
+    f.store
+        .store_analysis(&results, || true)
+        .expect("replacement batch");
     assert_eq!(pending(&f, 1), [] as [i64; 0]);
 }
 
@@ -282,7 +287,7 @@ fn dismissing_is_final_and_does_not_read_the_message() {
     assert_eq!(group(&fixture, 1_000), Vec::<i64>::new(), "late result");
     let rows = fixture
         .store
-        .conversation_page(&accounts(), &Scope::Inbox, "", None, 100)
+        .conversation_page(&PageRequest::newest(accounts().into(), Scope::Inbox))
         .expect("inbox");
     assert!(!rows[0].latest.seen);
     fixture.store.dismiss_priority(999_999).expect("no result");
@@ -320,13 +325,16 @@ fn a_result_for_a_message_that_has_gone_is_ignored() {
     let mut fixture = fixture();
     fixture
         .store
-        .store_analysis(&[AnalysisResult {
-            id: 999_999,
-            policy: 1,
-            expires_at: Some(5_000),
-            due: None,
-            data: "{}".into(),
-        }])
+        .store_analysis(
+            &[AnalysisResult {
+                id: 999_999,
+                policy: 1,
+                expires_at: Some(5_000),
+                due: None,
+                data: "{}".into(),
+            }],
+            || true,
+        )
         .expect("ignored");
     assert_eq!(group(&fixture, 1_000), Vec::<i64>::new());
 }

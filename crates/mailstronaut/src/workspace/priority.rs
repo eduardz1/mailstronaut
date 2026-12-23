@@ -3,10 +3,16 @@
 use crate::mailbox::{Priority, Row};
 use gpui::{Context, Task, Window};
 use mailstronaut_config::Config;
-use mailstronaut_core::{store::analysis::PriorityItem, store::browse::Scope, worker::Handle};
+use mailstronaut_core::{
+    store::{
+        analysis::PriorityItem,
+        browse::{PAGE, PageRequest, Scope},
+    },
+    worker::Handle,
+};
 use std::time::Duration;
 
-use super::{Workspace, listing::STORE_PAGE};
+use super::Workspace;
 
 /// More than this much needing attention at once is not a useful group until Show all.
 const MAX_PRIORITY_ROWS: usize = 20;
@@ -31,13 +37,14 @@ pub(super) async fn priority_rows(
     }
     let mut items = all.clone();
     let more = crate::mailbox::cut_group(&mut items, MAX_PRIORITY_ROWS, show_all);
-    // The store reads conversations at most one page at a time, so Show all reads in pages.
-    let page_rows = usize::try_from(STORE_PAGE).unwrap_or(usize::MAX);
     let mut rows = Vec::with_capacity(items.len());
-    for page in items.chunks(page_rows) {
+    for page in items.chunks(PAGE as usize) {
         let ids = page.iter().map(|item| item.id).collect();
         let summaries = store
-            .ranked_conversation_page(accounts.clone(), Scope::Inbox, ids, None, STORE_PAGE)
+            .conversation_page(PageRequest {
+                hits: Some(ids),
+                ..PageRequest::newest(accounts.clone(), Scope::Inbox)
+            })
             .await?;
         rows.extend(summaries.into_iter().map(|row| {
             let mut row = Row::from(row);

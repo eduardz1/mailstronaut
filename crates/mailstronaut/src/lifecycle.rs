@@ -294,7 +294,7 @@ impl Application {
         _ = window.update(cx, |_, window, cx| {
             window.activate_window();
             if let (Some(target), Some(view)) = (target, view.upgrade()) {
-                view.update(cx, |view, cx| view.open_notification(target, window, cx));
+                view.update(cx, |view, cx| view.open_pending(target, window, cx));
             }
         });
     }

@@ -322,12 +322,7 @@ impl Composer {
             identity.set_items(SearchableVec::new(labels), window, cx);
         });
         if let Some(draft) = &self.draft {
-            if !interrupted_editor
-                && config
-                    .accounts
-                    .iter()
-                    .any(|account| account.id == draft.account)
-            {
+            if !interrupted_editor && config.account(&draft.account).is_some() {
                 self.sync_identity(window, cx);
             } else {
                 self.flush(cx);
@@ -379,12 +374,7 @@ impl Composer {
     }
 
     fn account(&self, id: &str) -> Option<Account> {
-        self.config
-            .as_ref()?
-            .accounts
-            .iter()
-            .find(|account| account.id == id)
-            .cloned()
+        self.config.as_ref()?.account(id).cloned()
     }
 
     pub const fn busy(&self) -> bool {
@@ -396,7 +386,7 @@ impl Composer {
         let (Some(store), Some(config)) = (self.store.clone(), self.config.clone()) else {
             return;
         };
-        let accounts = config.accounts.iter().map(|item| item.id.clone()).collect();
+        let accounts = config.account_ids();
         let declaration = self.declaration.clone();
         let job = self.runtime.spawn(async move {
             store

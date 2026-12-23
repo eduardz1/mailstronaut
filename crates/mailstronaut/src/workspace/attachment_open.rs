@@ -68,12 +68,7 @@ impl Workspace {
             let Some(account) = self
                 .declaration
                 .active()
-                .and_then(|config| {
-                    config
-                        .accounts
-                        .iter()
-                        .find(|account| account.id == row.account)
-                })
+                .and_then(|config| config.account(&row.account))
                 .cloned()
             else {
                 return;

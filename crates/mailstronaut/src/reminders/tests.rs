@@ -1,4 +1,4 @@
-use super::service::{MAX_SLEEP, sleep_for};
+use super::service::{MAX_SLEEP, Update, sleep_for};
 use std::time::Duration;
 
 #[test]
@@ -11,7 +11,7 @@ fn the_loop_wakes_for_the_earliest_reminder_and_never_sleeps_unbounded() {
 }
 
 #[test]
-fn scheduler_keeps_current_state_without_a_window_subscriber() {
+fn the_scheduler_reports_new_reminders_without_a_window() {
     use mailstronaut_core::{store::Store, worker::Worker};
     use std::sync::Arc;
     use tokio::sync::Notify;
@@ -28,23 +28,20 @@ fn scheduler_keeps_current_state_without_a_window_subscriber() {
         let handle = owner.handle();
         let config = serde_json::from_value(serde_json::json!({"schemaVersion":1,"accounts":[{"id":"a","provider":"icloud","address":"a@example.test","displayName":"A","userName":"a","auth":{"kind":"password","secretRef":"a"}}]})).expect("config");
         let wake = Arc::new(Notify::new());
-        let service = super::Service::start(runtime.handle(), handle.clone(), Arc::new(config), wake.clone(), &CancellationToken::new());
-        let mut initial = service.state.clone();
-        tokio::time::timeout(Duration::from_secs(2), initial.changed()).await.expect("initial snapshot").expect("service alive");
-        drop(initial); // No window is listening from this point.
+        let (service, mut updates) = super::service::Service::start(runtime.handle(), handle.clone(), Arc::new(config), wake.clone(), &CancellationToken::new());
+        let mut has_message = async || match updates.recv().await.expect("service alive") {
+            Update::Current(records, _) => records.iter().any(|record| record.message == message),
+            _ => false,
+        };
+        assert!(!has_message().await);
         handle.schedule_reminder(super::Schedule {
             account: "a".into(), message, due_at: super::now() + 3600,
             time_zone: "UTC".into(), now: super::now(), expected: None,
         }).await.expect("schedule");
         wake.notify_one();
-        let mut reopened = service.state.clone();
-        tokio::time::timeout(Duration::from_secs(2), async {
-            loop {
-                let ready = reopened.borrow_and_update().as_ref().is_some_and(|snapshot| snapshot.0.iter().any(|record| record.message == message));
-                if ready { break; }
-                reopened.changed().await.expect("service alive");
-            }
-        }).await.expect("background scheduler refreshed state");
+        tokio::time::timeout(Duration::from_secs(2), async { while !has_message().await {} })
+            .await
+            .expect("the new reminder is reported");
         drop(service);
         owner.shutdown().await.expect("shutdown");
     });
@@ -65,7 +62,7 @@ async fn reminder_engine_stops_when_its_update_consumer_stalls() {
     .expect("config");
     let (updates, mut receiver) = mpsc::channel(1);
     updates
-        .send(super::Update::Error("occupied".into()))
+        .send(Update::Error("occupied"))
         .await
         .expect("fill channel");
     let cancel = CancellationToken::new();
@@ -84,19 +81,13 @@ async fn reminder_engine_stops_when_its_update_consumer_stalls() {
         .await
         .expect("engine must stop")
         .expect("task");
-    assert!(matches!(
-        receiver.recv().await,
-        Some(super::Update::Error(_))
-    ));
+    assert!(matches!(receiver.recv().await, Some(Update::Error(_))));
     owner.shutdown().await.expect("shutdown");
 }
 
 #[tokio::test]
 async fn notification_actions_are_fenced_and_do_not_need_a_window() {
-    use super::{
-        Schedule, State, desktop,
-        service::{handle_action, now},
-    };
+    use super::{Schedule, State, desktop, now, service::handle_action};
     use mailstronaut_core::{store::Store, worker::Worker};
     let root = tempfile::tempdir().expect("private profile");
     let mut store = Store::open(root.path()).expect("store");

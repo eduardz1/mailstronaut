@@ -7,11 +7,10 @@ use std::{
 
 use mailstronaut_core::{
     store::{
-        browse::{FilteredPage, Scope, SearchFilter},
+        browse::{PageRequest, Scope},
         conversations::Summary,
-        mailbox::Cursor,
     },
-    worker::Handle,
+    worker::{self, Handle},
 };
 use mailstronaut_search::excerpt::BodyExcerpt;
 use tokio::runtime::Runtime;
@@ -22,9 +21,6 @@ use crate::{
     mail_search::{MailSearch, attach_body_excerpts},
     mail_semantic::Meaning,
 };
-
-/// The most conversations the store reads at a time.
-const PAGE: u32 = 100;
 
 /// One index of words and one of what mail is about, for every account. Each is opened when it
 /// is first needed and then kept, because it can only be open once.
@@ -109,68 +105,40 @@ pub fn related_intent(query: &str) -> bool {
         })
 }
 
-/// A page of conversations: through the search index when there is a query and it can
-/// answer, and otherwise through the store's own literal search.
+/// A page of conversations, and whether it is in the order of the search index rather than of
+/// time. A query goes through the index if that can answer, and otherwise through the store's
+/// own literal search.
 pub async fn conversation_rows(
     store: &Handle,
-    fuzzy: Option<&MailSearch>,
-    accounts: Vec<String>,
-    scope: Scope,
-    query: String,
-    after: Option<Cursor>,
-    filter: SearchFilter,
+    words: Option<&MailSearch>,
+    mut page: PageRequest,
 ) -> Result<(Vec<Summary>, bool), String> {
-    let hits = match fuzzy {
-        Some(search) if !query.trim().is_empty() => {
-            // The number of hits is bounded, so other accounts must not use them up.
-            let searched = match &scope {
-                Scope::Inbox | Scope::Kept => accounts.clone(),
-                Scope::Account(account) | Scope::Folder { account, .. } => vec![account.clone()],
-            };
-            search
-                .filtered_hits(
-                    query.clone(),
-                    searched,
-                    mailstronaut_search::Filter {
-                        received_from: filter.received_from,
-                        received_before: filter.received_before,
-                        sender: filter.sender.clone(),
-                        originals: Some(Arc::new(
-                            store
-                                .search_scope(accounts.clone(), scope.clone())
-                                .await
-                                .map_err(|error| error.to_string())?,
-                        )),
-                    },
-                )
-                .await
-        }
-        _ => None,
-    };
-    let ranked = hits.is_some();
-    let excerpt = BodyExcerpt::for_words(&query);
-    let mut rows = if !filter.is_empty() {
-        store
-            .filtered_conversation_page(FilteredPage {
-                accounts,
-                scope,
-                query,
-                hits,
-                filter,
-                after,
-                limit: PAGE,
-            })
+    let text = |error: worker::Error| error.to_string();
+    if let Some(words) = words
+        && !page.query.trim().is_empty()
+    {
+        // The number of hits is bounded, so other accounts must not use them up.
+        let searched = match &page.scope {
+            Scope::Inbox | Scope::Kept => page.accounts.clone(),
+            Scope::Account(account) | Scope::Folder { account, .. } => vec![account.clone()],
+        };
+        let originals = store
+            .search_scope(page.accounts.clone(), page.scope.clone())
             .await
-    } else if let Some(hits) = hits {
-        store
-            .ranked_conversation_page(accounts, scope, hits, after, PAGE)
-            .await
-    } else {
-        store
-            .conversation_page(accounts, scope, query, after, PAGE)
-            .await
+            .map_err(text)?;
+        let filter = mailstronaut_search::Filter {
+            received_from: page.filter.received_from,
+            received_before: page.filter.received_before,
+            sender: page.filter.sender.clone(),
+            originals: Some(Arc::new(originals)),
+        };
+        page.hits = words
+            .filtered_hits(page.query.clone(), searched, filter)
+            .await;
     }
-    .map_err(|error| error.to_string())?;
+    let ranked = page.hits.is_some();
+    let excerpt = BodyExcerpt::for_words(&page.query);
+    let mut rows = store.conversation_page(page).await.map_err(text)?;
     if let Some(excerpt) = excerpt {
         attach_body_excerpts(store, &mut rows, excerpt.words()).await;
     }
@@ -178,34 +146,22 @@ pub async fn conversation_rows(
 }
 
 /// Conversations about what the query says, in whatever words or language, best first.
-pub async fn related(
-    store: &Handle,
-    meaning: &Meaning,
-    accounts: Vec<String>,
-    scope: Scope,
-    query: String,
-    filter: SearchFilter,
-) -> Option<Vec<Summary>> {
+pub async fn related(store: &Handle, meaning: &Meaning, page: PageRequest) -> Option<Vec<Summary>> {
     let found = meaning
         .hits(
-            query.clone(),
+            page.query.clone(),
             store.clone(),
-            accounts.clone(),
-            scope.clone(),
-            filter.clone(),
+            page.accounts.clone(),
+            page.scope.clone(),
+            page.filter.clone(),
         )
         .await?;
-    let page = FilteredPage {
-        accounts,
-        scope,
-        query,
-        hits: Some(found.ids),
-        filter,
-        after: None,
-        limit: PAGE,
-    };
     store
-        .revisioned_conversation_page(page, found.sources)
+        .conversation_page(PageRequest {
+            hits: Some(found.ids),
+            sources: Some(found.sources),
+            ..page
+        })
         .await
         .ok()
 }

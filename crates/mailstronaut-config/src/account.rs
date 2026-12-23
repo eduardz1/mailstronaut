@@ -68,6 +68,12 @@ impl Account {
             }
         })
     }
+    /// The name of the inbox on the server.
+    #[must_use]
+    pub fn inbox(&self) -> &str {
+        self.folders.inbox.as_deref().unwrap_or("INBOX")
+    }
+
     /// Effective incoming endpoint: explicit configuration overrides the provider
     /// preset. Institutional/manual accounts always require an explicit endpoint.
     #[must_use]

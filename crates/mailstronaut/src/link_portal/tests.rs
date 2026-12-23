@@ -147,7 +147,7 @@ fn count(root: &std::path::Path) -> usize {
 }
 
 #[tokio::test]
-#[ignore = "requires the isolated activation-free bus from experiments/p01-blitz/portal.sh"]
+#[ignore = "requires checks/private-session.sh"]
 async fn handoff_is_explicit_bounded_cancellable_and_redacted() {
     let root = root();
     let portal = server(root.clone()).await;

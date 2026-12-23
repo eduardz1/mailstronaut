@@ -7,7 +7,7 @@
 mod installed;
 mod words;
 
-pub use installed::{Installed, data_directories, directories, installed};
+pub use installed::{Installed, data_directories, installed};
 
 use std::{
     collections::{HashMap, HashSet},

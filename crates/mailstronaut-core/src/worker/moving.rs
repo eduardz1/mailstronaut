@@ -141,14 +141,6 @@ impl Handle {
             .await
     }
 
-    /// Undo a message's local flag intentions only before any network attempt.
-    /// # Errors
-    /// Rejects attempted/missing work and storage failures.
-    pub async fn undo_flags(&self, account: String, message: i64) -> Result<(), Error> {
-        self.commit(move |store| store.undo_flags(&account, message))
-            .await
-    }
-
     /// Commit and claim one exact UID flag assignment.
     /// # Errors
     /// Rejects concurrent claims, invalid context and storage failures.

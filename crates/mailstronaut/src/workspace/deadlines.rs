@@ -112,11 +112,8 @@ impl Workspace {
             .as_ref()
             .map(|saved| (saved.date, saved.time))
             .or_else(|| {
-                self.opened_analysis
-                    .as_ref()?
-                    .deadlines
-                    .first()
-                    .map(|date| (date.date, date.time))
+                let analysis = self.opened_analysis.as_ref()?;
+                crate::mail_priority::shown_deadline(analysis).map(|shown| (shown.date, shown.time))
             });
         let Some((date, time)) = value else {
             return;

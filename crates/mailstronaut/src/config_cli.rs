@@ -12,46 +12,85 @@ use mailstronaut_config::{helper, native, persistence, process, source};
 use tokio::runtime;
 use tokio_util::sync::CancellationToken;
 
-/// Handle the finite CLI surface before toolkit or session initialization.
-pub fn dispatch(arguments: &[OsString]) -> Option<ExitCode> {
-    match arguments {
-        [] => None,
-        [flag] if flag == OsStr::new("--background") => None,
-        [flag, _path] if flag == OsStr::new("--config") => None,
-        [first, second, _path]
-            if first == OsStr::new("--background") && second == OsStr::new("--config") =>
-        {
-            None
+/// How the application was asked to start.
+#[derive(Default)]
+pub struct Launch {
+    /// Show made-up mail, without a configuration or an account.
+    pub demo: bool,
+    /// Work without a window until there is something to show.
+    pub background: bool,
+    pub config: Option<PathBuf>,
+    /// The `mailto:` link a browser handed over.
+    pub link: Option<String>,
+}
+
+/// Run a command which needs no window, or say how to start the application.
+/// # Errors
+/// Returns the exit code once a command has run, or when the arguments make no sense.
+pub fn launch(arguments: &[OsString]) -> Result<Launch, ExitCode> {
+    let words: Vec<_> = arguments
+        .iter()
+        .map(|word| word.to_str().unwrap_or_default())
+        .collect();
+    match words.as_slice() {
+        ["--internal-evaluate-config"] => return Err(helper::run()),
+        ["--internal-evaluate-raw"] => return Err(helper::run_raw()),
+        ["--internal-project-threads"] => {
+            return Err(mailstronaut_core::threads::helper::run());
         }
-        [link] if is_mail_link(link) => None,
-        [flag, _path, link] if flag == OsStr::new("--config") && is_mail_link(link) => None,
-        [flag] if flag == OsStr::new("--internal-evaluate-config") => Some(helper::run()),
-        [flag] if flag == OsStr::new("--internal-evaluate-raw") => Some(helper::run_raw()),
-        [command] if command == OsStr::new("mcp") => Some(crate::assistant::run()),
-        [flag] if flag == OsStr::new("--version") => {
+        ["mcp"] => return Err(crate::assistant::run()),
+        ["--version"] => {
             println!("mailstronaut {}", env!("CARGO_PKG_VERSION"));
-            Some(ExitCode::SUCCESS)
+            return Err(ExitCode::SUCCESS);
         }
-        [flag] if flag == OsStr::new("--help") => {
+        ["--help"] => {
             println!(
                 "Usage: mailstronaut [--demo | [--background] [--config FILE] | [--config FILE] mailto:ADDRESS | --version | mcp | config <init|check|export> [--path FILE] | config reconcile --declared FILE [--path FILE]]"
             );
-            Some(ExitCode::SUCCESS)
+            return Err(ExitCode::SUCCESS);
         }
-        [command, rest @ ..] if command == OsStr::new("config") => {
-            match configuration_command(rest) {
+        ["config", ..] => {
+            return Err(match configuration_command(&arguments[1..]) {
                 Ok(message) => {
                     print!("{message}");
-                    Some(ExitCode::SUCCESS)
+                    ExitCode::SUCCESS
                 }
                 Err(message) => {
                     eprintln!("{message}");
-                    Some(ExitCode::FAILURE)
+                    ExitCode::FAILURE
                 }
-            }
+            });
         }
-        _ => Some(unknown()),
+        ["--demo"] => {
+            return Ok(Launch {
+                demo: true,
+                ..Launch::default()
+            });
+        }
+        _ => {}
     }
+    let mut launch = Launch::default();
+    let mut rest = arguments.iter();
+    while let Some(argument) = rest.next() {
+        if argument == "--background" {
+            launch.background = true;
+        } else if argument == "--config" {
+            launch.config = Some(rest.next().ok_or_else(unknown)?.into());
+        } else if is_mail_link(argument) {
+            launch.link = argument.to_str().map(str::to_owned);
+        } else {
+            return Err(unknown());
+        }
+    }
+    if launch.background && launch.link.is_some() {
+        return Err(unknown());
+    }
+    launch.config = launch.config.or_else(default_path);
+    Ok(launch)
+}
+
+fn default_path() -> Option<PathBuf> {
+    BaseDirs::new().map(|base| base.config_dir().join("mailstronaut/config.nix"))
 }
 
 fn unknown() -> ExitCode {
@@ -64,12 +103,6 @@ fn is_mail_link(argument: &OsStr) -> bool {
         .to_str()
         .and_then(|argument| argument.get(..7))
         .is_some_and(|scheme| scheme.eq_ignore_ascii_case("mailto:"))
-}
-
-/// The `mailto:` link this launch was given, as a browser does. It follows any `--config FILE`.
-pub fn mail_link(arguments: &[OsString]) -> Option<String> {
-    let link = arguments.last().filter(|link| is_mail_link(link))?;
-    link.to_str().map(str::to_owned)
 }
 
 /// Select a command and optional explicit file without interpreting user text.
@@ -94,9 +127,9 @@ fn configuration_command(arguments: &[OsString]) -> Result<String, String> {
         }
         _ => return Err(USAGE.into()),
     };
-    let selected_path = explicit_path
-        .or_else(|| BaseDirs::new().map(|base| base.config_dir().join("mailstronaut/config.nix")));
-    let path = selected_path.ok_or("unable to locate the configuration directory")?;
+    let path = explicit_path
+        .or_else(default_path)
+        .ok_or("unable to locate the configuration directory")?;
     if command == OsStr::new("init") && declared.is_none() {
         persistence::initialize(&path).map_err(|error| error.to_string())?;
         return Ok("Created native Nix configuration.\n".into());
@@ -136,20 +169,4 @@ fn configuration_command(arguments: &[OsString]) -> Result<String, String> {
         return Ok("Configuration is valid.\n".into());
     }
     native::export(&validated).map_err(|_error| "unable to export configuration".into())
-}
-
-/// Select the same source for GUI startup and explicit CLI checks.
-pub fn selected_path(arguments: &[OsString]) -> Option<PathBuf> {
-    if let [flag, path] | [flag, path, _] = arguments
-        && flag == OsStr::new("--config")
-    {
-        return Some(PathBuf::from(path));
-    }
-    if let [first, second, path] = arguments
-        && first == OsStr::new("--background")
-        && second == OsStr::new("--config")
-    {
-        return Some(PathBuf::from(path));
-    }
-    BaseDirs::new().map(|base| base.config_dir().join("mailstronaut/config.nix"))
 }

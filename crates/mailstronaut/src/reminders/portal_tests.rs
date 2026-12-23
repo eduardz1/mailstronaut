@@ -1,6 +1,6 @@
 //! Runs only on a private session bus with a notification service of its own.
 use super::{
-    service::{handle_action, step},
+    service::{Service, Update, handle_action, step},
     *,
 };
 use mailstronaut_core::{
@@ -9,6 +9,8 @@ use mailstronaut_core::{
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::{collections::HashMap, sync::Mutex, time::Duration};
+use tokio::sync::Notify;
+use tokio_util::sync::CancellationToken;
 use zbus::OwnedVariant;
 
 #[derive(Default)]
@@ -114,7 +116,7 @@ async fn snapshot_for(
     Snapshot { records, status }
 }
 #[tokio::test]
-#[ignore = "requires experiments/p08-reminders/portal.sh private D-Bus fixture"]
+#[ignore = "requires checks/private-session.sh"]
 #[expect(
     clippy::too_many_lines,
     reason = "One serial desktop session tests delivery, restart and action ownership without competing portal services."
@@ -363,38 +365,38 @@ async fn private_portal_reminders_replace_after_crash_and_honor_actions_privacy_
         })
         .await
         .expect("due reminder");
-    let service = Service::start(
+    let (scheduler, mut reports) = Service::start(
         &tokio::runtime::Handle::current(),
         handle.clone(),
         Arc::new(config),
         Arc::new(Notify::new()),
         &CancellationToken::new(),
     );
-    let mut state = service.state.clone();
     tokio::time::timeout(Duration::from_secs(4), async {
         loop {
-            let delivered = state.borrow_and_update().as_ref().is_some_and(|snapshot| {
-                snapshot
-                    .0
+            if let Update::Current(records, _) = reports.recv().await.expect("service")
+                && records
                     .iter()
                     .any(|record| record.id == due.id && record.state == State::Delivered)
-            });
-            if delivered {
+            {
                 break;
             }
-            state.changed().await.expect("service remains active");
         }
     })
     .await
     .expect("desktop delivery without a window");
-    drop(state);
     emit(&portal, &due.notification, "open", due.generation).await;
-    let event = tokio::time::timeout(Duration::from_secs(2), service.events.recv())
-        .await
-        .expect("open action deadline")
-        .expect("service event");
-    assert!(matches!(event, Update::Open(record) if record.message == message));
-    drop(service);
+    let opened = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if let Update::Open(record) = reports.recv().await.expect("service") {
+                break record;
+            }
+        }
+    })
+    .await
+    .expect("open action deadline");
+    assert_eq!(opened.message, message);
+    drop(scheduler);
     drop(snapshot);
     drop(again);
     drop(muted);

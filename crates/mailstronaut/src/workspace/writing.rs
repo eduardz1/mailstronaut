@@ -182,7 +182,7 @@ impl Workspace {
         ) else {
             return;
         };
-        let Some(account) = config.accounts.iter().find(|item| item.id == row.account) else {
+        let Some(account) = config.account(&row.account) else {
             return;
         };
         match mailstronaut_core::reply::prepare(account, &config.accounts, message, kind) {

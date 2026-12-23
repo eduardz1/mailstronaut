@@ -182,13 +182,13 @@ impl Workspace {
     fn account_name(&self, account: &str) -> String {
         self.declaration
             .active()
-            .and_then(|config| config.accounts.iter().find(|item| item.id == account))
+            .and_then(|config| config.account(account))
             .map_or_else(|| account.to_owned(), |item| self.account_label(item))
     }
 
     pub(super) fn status_line(&self, cx: &Context<Self>) -> impl IntoElement {
         let queued = self
-            .fuzzy
+            .words
             .as_ref()
             .map_or(0, crate::mail_search::MailSearch::queued);
         let status = if !self.status.is_empty() {

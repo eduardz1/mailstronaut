@@ -6,15 +6,15 @@
 
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex, OnceLock, PoisonError},
+    sync::{Arc, Mutex, OnceLock, PoisonError, Weak},
     time::{Duration, Instant},
 };
 
 use mailstronaut_search::semantic::{Encoder, ModelError};
 use tokio::{runtime::Handle, sync::Notify};
 
-/// Long enough for a pause between two searches.
-const KEEP: Duration = Duration::from_mins(1);
+use crate::idle::{self, Idle};
+
 /// Where the package put the model.
 const DIRECTORY: &str = "MAILSTRONAUT_MODEL_DIR";
 
@@ -27,7 +27,23 @@ pub struct LocalModel {
     directory: PathBuf,
     loaded: Mutex<Option<Loaded>>,
     /// Told whenever the model was loaded, so that it is also released.
-    started: Notify,
+    started: Arc<Notify>,
+}
+
+impl Idle for LocalModel {
+    /// Long enough for a pause between two searches.
+    const KEEP: Duration = Duration::from_mins(1);
+
+    fn release(&self) -> bool {
+        let mut loaded = self.loaded.lock().unwrap_or_else(PoisonError::into_inner);
+        if loaded
+            .as_ref()
+            .is_some_and(|loaded| loaded.used.elapsed() >= Self::KEEP)
+        {
+            *loaded = None;
+        }
+        loaded.is_none()
+    }
 }
 
 impl LocalModel {
@@ -43,25 +59,11 @@ impl LocalModel {
     }
 
     pub fn at(directory: PathBuf, runtime: &Handle) -> Arc<Self> {
-        let model = Arc::new(Self {
+        Arc::new_cyclic(|model: &Weak<Self>| Self {
             directory,
             loaded: Mutex::new(None),
-            started: Notify::new(),
-        });
-        let releasing = Arc::downgrade(&model);
-        runtime.spawn(async move {
-            loop {
-                let Some(model) = releasing.upgrade() else {
-                    return;
-                };
-                if model.release_idle() {
-                    model.started.notified().await;
-                }
-                drop(model);
-                tokio::time::sleep(KEEP / 4).await;
-            }
-        });
-        model
+            started: idle::watch(model.clone(), runtime),
+        })
     }
 
     /// The model, loaded if it was not. This blocks, and never belongs on the UI thread.
@@ -80,17 +82,5 @@ impl LocalModel {
         drop(loaded);
         self.started.notify_one();
         Ok(encoder)
-    }
-
-    /// Whether nothing is loaded any more.
-    fn release_idle(&self) -> bool {
-        let mut loaded = self.loaded.lock().unwrap_or_else(PoisonError::into_inner);
-        if loaded
-            .as_ref()
-            .is_some_and(|loaded| loaded.used.elapsed() >= KEEP)
-        {
-            *loaded = None;
-        }
-        loaded.is_none()
     }
 }

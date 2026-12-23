@@ -1,4 +1,5 @@
 use super::*;
+use crate::store::browse::{PageRequest, Scope};
 use crate::store::mailbox::{Flags, Membership};
 use core::num::NonZeroU32;
 use mailstronaut_mail::imap::FlagChange;
@@ -217,9 +218,10 @@ fn original_pages_reach_every_member_with_tied_dates_and_isolate_accounts() {
     assert_eq!(sizes, [100, 100, 11]);
     assert_eq!(
         store
-            .flag_counts(&["a".into(), "b".into()])
-            .expect("passive counts")
-            .pending,
+            .connection
+            .query_row("SELECT COUNT(*) FROM pending_operations", [], |row| row
+                .get::<_, u32>(0))
+            .expect("passive counts"),
         0
     );
     assert!(matches!(
@@ -279,7 +281,10 @@ fn conversation_inbox_is_account_local_includes_sent_and_updates_flags_per_messa
     group(&mut store, "a");
     group(&mut store, "b");
     let rows = store
-        .conversation_inbox(&["a".into(), "b".into()], None, 100)
+        .conversation_page(&PageRequest::newest(
+            vec!["a".into(), "b".into()],
+            Scope::Inbox,
+        ))
         .expect("inbox");
     assert_eq!(rows.len(), 2);
     let row = rows
@@ -306,7 +311,7 @@ fn conversation_inbox_is_account_local_includes_sent_and_updates_flags_per_messa
         .set_flag("a", second, FlagChange::Seen, true, CONTEXT)
         .expect("read selected member");
     let row = store
-        .conversation_inbox(&["a".into()], None, 100)
+        .conversation_page(&PageRequest::newest(vec!["a".into()], Scope::Inbox))
         .expect("updated inbox")
         .remove(0);
     assert_eq!(row.unread, 1);
@@ -389,7 +394,7 @@ fn merges_keep_oldest_identity_and_aliases_survive_restart_and_later_merges() {
     ));
     assert_eq!(
         store
-            .conversation_inbox(&["a".into()], None, 100)
+            .conversation_page(&PageRequest::newest(vec!["a".into()], Scope::Inbox))
             .expect("grouped")
             .len(),
         1
@@ -432,7 +437,7 @@ fn mail_arriving_meanwhile_keeps_groups_and_only_older_results_are_refused() {
     ));
     assert_eq!(
         store
-            .conversation_inbox(&["a".into()], None, 100)
+            .conversation_page(&PageRequest::newest(vec!["a".into()], Scope::Inbox))
             .expect("the reply is not grouped yet")
             .len(),
         2
@@ -445,14 +450,14 @@ fn mail_arriving_meanwhile_keeps_groups_and_only_older_results_are_refused() {
     add(&mut store, "a", inbox, 3, "other@example.test", &[], 3);
     assert_eq!(
         store
-            .conversation_inbox(&["a".into()], None, 100)
+            .conversation_page(&PageRequest::newest(vec!["a".into()], Scope::Inbox))
             .expect("groups remain while mail arrives")
             .len(),
         2
     );
     assert_eq!(
         store
-            .conversation_inbox(&["a".into()], None, 100)
+            .conversation_page(&PageRequest::newest(vec!["a".into()], Scope::Inbox))
             .expect("grouped")
             .len(),
         2
@@ -480,7 +485,7 @@ fn a_bounded_member_page_always_contains_the_selected_message() {
     assert_eq!(members.last().expect("latest member").id, ids[204]);
     assert!(!members.iter().any(|message| message.id == ids[1]));
     let row = store
-        .conversation_inbox(&["a".into()], None, 100)
+        .conversation_page(&PageRequest::newest(vec!["a".into()], Scope::Inbox))
         .expect("inbox")
         .remove(0);
     assert_eq!(

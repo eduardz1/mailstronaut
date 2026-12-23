@@ -477,11 +477,7 @@ impl Composer {
         let (Some(store), Some(config)) = (self.store.clone(), self.config.clone()) else {
             return;
         };
-        let accounts: Vec<_> = config
-            .accounts
-            .iter()
-            .map(|account| account.id.clone())
-            .collect();
+        let accounts: Vec<_> = config.account_ids();
         let job = self.runtime.spawn(async move {
             let drafts = store.drafts(accounts.clone()).await?;
             let outgoing = store.outbox(accounts).await?;

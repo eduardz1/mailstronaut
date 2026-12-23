@@ -5,7 +5,7 @@ use core::num::NonZeroU32;
 use mailstronaut_core::store::{
     Error, Store,
     analysis::AnalysisResult,
-    browse::Scope,
+    browse::{PageRequest, Scope},
     mailbox::{Flags, FolderRole, GmailId, Membership, UidSnapshot},
     moves::Source,
     reminders::Schedule,
@@ -73,10 +73,10 @@ fn add(fixture: &mut Fixture, folder: i64, validity: u32, uid: u32, id: &str) ->
 
 fn inbox_ids(store: &Store) -> Vec<i64> {
     store
-        .inbox(&["a".to_owned()], None, 100)
+        .conversation_page(&PageRequest::newest(vec!["a".to_owned()], Scope::Inbox))
         .expect("inbox")
         .iter()
-        .map(|row| row.id)
+        .map(|row| row.latest.id)
         .collect()
 }
 
@@ -362,14 +362,15 @@ fn a_reminder_a_dismissal_and_the_analysis_follow_the_message_through_a_move() {
     let mut f = fixture();
     let inbox = f.inbox;
     let message = add(&mut f, inbox, 42, 1, "tracked");
+    let analysis = AnalysisResult {
+        id: message,
+        policy: 1,
+        expires_at: Some(4_102_444_800),
+        due: Some("2100-01-01".into()),
+        data: "{\"rules\":1}".into(),
+    };
     f.store
-        .store_analysis(&[AnalysisResult {
-            id: message,
-            policy: 1,
-            expires_at: Some(4_102_444_800),
-            due: Some("2100-01-01".into()),
-            data: "{\"rules\":1}".into(),
-        }])
+        .store_analysis(&[analysis], || true)
         .expect("analysis");
     f.store
         .schedule_reminder(&Schedule {
@@ -597,7 +598,10 @@ fn gmail_takes_deleted_mail_out_of_every_folder_and_archived_mail_only_out_of_on
     }
     let left: Vec<i64> = f
         .store
-        .conversation_page(&["a".into()], &Scope::Account("a".into()), "", None, 10)
+        .conversation_page(&PageRequest::newest(
+            vec!["a".into()],
+            Scope::Account("a".into()),
+        ))
         .expect("page")
         .iter()
         .map(|row| row.latest.id)

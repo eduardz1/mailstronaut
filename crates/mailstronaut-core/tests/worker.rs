@@ -4,7 +4,10 @@ use core::{num::NonZeroU32, time::Duration};
 use std::time::Instant;
 
 use mailstronaut_core::{
-    store::mailbox::{Flags, Membership},
+    store::{
+        browse::{PageRequest, Scope},
+        mailbox::{Flags, Membership},
+    },
     worker::{Error, Worker},
 };
 
@@ -58,11 +61,11 @@ async fn durable_round_trip_restarts_and_shutdown_closes_cloned_handles() {
         .await
         .expect("cache");
     let page = handle
-        .inbox(vec!["a".into()], None, 100)
+        .conversation_page(PageRequest::newest(vec!["a".into()], Scope::Inbox))
         .await
         .expect("page");
     assert_eq!(page.len(), 1);
-    assert_eq!(page[0].id, id);
+    assert_eq!(page[0].latest.id, id);
     assert_eq!(
         handle
             .message("a".into(), id)
@@ -73,21 +76,29 @@ async fn durable_round_trip_restarts_and_shutdown_closes_cloned_handles() {
         Some("Offline body.")
     );
     assert!(matches!(
-        handle.inbox(vec!["a".into()], None, 101).await,
+        handle
+            .conversation_page(PageRequest {
+                limit: 101,
+                ..PageRequest::newest(vec!["a".into()], Scope::Inbox)
+            })
+            .await,
         Err(Error::InvalidRequest)
     ));
     owner.shutdown().await.expect("joined shutdown");
     assert!(matches!(
-        handle.inbox(vec!["a".into()], None, 100).await,
+        handle
+            .conversation_page(PageRequest::newest(vec!["a".into()], Scope::Inbox))
+            .await,
         Err(Error::Closed)
     ));
     let reopened = Worker::open(root.path().to_owned()).await.expect("reopen");
     assert_eq!(
         reopened
             .handle()
-            .inbox(vec!["a".into()], None, 100)
+            .conversation_page(PageRequest::newest(vec!["a".into()], Scope::Inbox))
             .await
             .expect("persisted")[0]
+            .latest
             .id,
         id
     );
@@ -255,9 +266,7 @@ async fn seed_conversation_gui() {
             .expect("configuration")
             .starts_with(data.parent().expect("private profile"))
     );
-    let binary = PathBuf::from(
-        std::env::var_os("MAILSTRONAUT_THREADS_GUI_BINARY").expect("prebuilt application"),
-    );
+    let binary = PathBuf::from(std::env::var_os("APP").expect("prebuilt application"));
     let config = mailstronaut_config::process::evaluate(
         &binary,
         &fs::read_to_string(config).expect("synthetic source"),

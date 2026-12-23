@@ -2,7 +2,7 @@
 
 use std::fs;
 
-use super::*;
+use super::{installed::installed_in, *};
 
 const NONE: [&str; 0] = [];
 const ENGLISH: &str =
@@ -20,7 +20,7 @@ fn speller() -> (tempfile::TempDir, Speller) {
         )
         .expect("words");
     }
-    let found = installed(&[root.path().to_owned()]);
+    let found = installed_in(&[root.path().to_owned()]);
     assert_eq!(found.len(), 3);
     let speller = Speller::load(&found, Some(root.path().join("own/words.txt")));
     (root, speller)
@@ -101,7 +101,7 @@ fn learned_words_survive_a_restart_and_people_are_known() {
     assert!(speller.set_names(["Zaphod Beeblebrox"]));
     assert!(!speller.set_names(["Zaphod Beeblebrox"]));
     assert_eq!(marked(&mut speller, text), NONE);
-    let found = installed(&[root.path().to_owned()]);
+    let found = installed_in(&[root.path().to_owned()]);
     let mut again = Speller::load(&found, Some(root.path().join("own/words.txt")));
     assert_eq!(marked(&mut again, text), ["Zaphod"]);
 }
@@ -118,7 +118,7 @@ fn an_old_encoding_is_read_and_a_second_name_counts_once() {
         )
         .expect("link");
     }
-    let found = installed(&[root.path().to_owned(), root.path().join("absent")]);
+    let found = installed_in(&[root.path().to_owned(), root.path().join("absent")]);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].language(), "it");
     let mut speller = Speller::load(&found, None);
@@ -129,7 +129,7 @@ fn an_old_encoding_is_read_and_a_second_name_counts_once() {
 #[ignore = "reads the dictionaries installed on this computer"]
 fn installed_dictionaries_read_real_sentences() {
     let started = std::time::Instant::now();
-    let mut speller = Speller::load(&installed(&directories()), None);
+    let mut speller = Speller::load(installed(), None);
     println!("loaded in {:?}", started.elapsed());
     let text = "Bonjour à tous,\nJe me permets de vous relancer au sujet du dossié d’inscription : peux-tu m'envoyer l'attestation aujourd'hui ? Y a-t-il quelqu'un ?\nCordialment,\n\nCiao, perchè non ci vediamo domani all'università? Gliel'ho già detto.\n\nI'm sorry, I didn't recieve your well-known colour chart.";
     let started = std::time::Instant::now();

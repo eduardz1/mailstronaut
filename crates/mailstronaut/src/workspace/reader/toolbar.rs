@@ -192,7 +192,10 @@ impl Workspace {
     }
 
     fn remind_control(&self, row: &Row, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let scheduled = self.reminders.read(cx).is_scheduled(&row.account, row.id);
+        let scheduled = self
+            .reminders
+            .read(cx)
+            .is_scheduled(&row.account, row.id, cx);
         let name = if scheduled {
             "Reminder set"
         } else {

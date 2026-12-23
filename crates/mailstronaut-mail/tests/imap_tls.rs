@@ -10,6 +10,7 @@ use std::{
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use mailstronaut_config::{Endpoint, Sasl, Tls};
+use mailstronaut_core::store::browse::{PageRequest, Scope};
 use mailstronaut_mail::imap::{Authentication, Connection, Error};
 use secrecy::SecretString;
 use tokio::{
@@ -547,11 +548,13 @@ async fn sync_pages_commit_once_and_remain_readable_after_network_and_worker_res
         .await
         .expect("same page after reconnect-equivalent restart");
     assert_eq!((again.downloaded, again.refreshed), (0, 2));
-    let rows = store.inbox(vec!["synthetic".into()], None, 100).await;
+    let rows = store
+        .conversation_page(PageRequest::newest(vec!["synthetic".into()], Scope::Inbox))
+        .await;
     let rows = rows.expect("inbox");
     assert_eq!(rows.len(), 1, "exact copies share canonical identity");
-    assert!(!rows[0].seen, "the unread UID copy remains unread");
-    let id = rows[0].id;
+    assert!(!rows[0].latest.seen, "the unread UID copy remains unread");
+    let id = rows[0].latest.id;
     drop(connection);
     let commands = server.await.expect("server");
     let fetched = commands
@@ -959,7 +962,6 @@ async fn durable_uid_flag_batches_confirm_refuse_retire_and_explicitly_recover_l
         let request = actions::Request {
             account: "synthetic",
             context: CONTEXT,
-            retry: false,
         };
         let mut connection = Connection::connect(
             &endpoint("localhost", port, false),
@@ -973,24 +975,16 @@ async fn durable_uid_flag_batches_confirm_refuse_retire_and_explicitly_recover_l
         let result = actions::apply(&store, &mut connection, &request, &cancel).await;
         if validity != 42 {
             assert!(result.is_err());
-            assert_eq!(
+            assert!(
                 store
-                    .flag_counts(vec!["synthetic".into()])
+                    .begin_flag("synthetic".into(), CONTEXT.into())
                     .await
-                    .expect("counts")
-                    .conflicts,
-                1
+                    .expect("queue")
+                    .is_none(),
+                "nothing is left for messages the server renumbered"
             );
         } else if reject || drop_ack {
             assert!(result.is_err());
-            assert_eq!(
-                store
-                    .flag_counts(vec!["synthetic".into()])
-                    .await
-                    .expect("counts")
-                    .failed,
-                1
-            );
         } else {
             assert_eq!(result.expect("confirmed"), 2);
         }
@@ -1006,17 +1000,9 @@ async fn durable_uid_flag_batches_confirm_refuse_retire_and_explicitly_recover_l
             .await
             .expect("explicit reconnect");
             assert_eq!(
-                actions::apply(
-                    &store,
-                    &mut connection,
-                    &actions::Request {
-                        retry: true,
-                        ..request
-                    },
-                    &cancel
-                )
-                .await
-                .expect("explicit idempotent retry"),
+                actions::apply(&store, &mut connection, &request, &cancel)
+                    .await
+                    .expect("tried again"),
                 2
             );
             drop(connection);
@@ -1050,17 +1036,17 @@ async fn durable_uid_flag_batches_confirm_refuse_retire_and_explicitly_recover_l
         );
         if !reject && validity == 42 {
             let rows = store
-                .inbox(vec!["synthetic".into()], None, 100)
+                .conversation_page(PageRequest::newest(vec!["synthetic".into()], Scope::Inbox))
                 .await
                 .expect("rows");
-            assert!(rows[0].seen && rows[0].starred);
-            assert_eq!(
+            assert!(rows[0].latest.seen && rows[0].latest.starred);
+            assert!(
                 store
-                    .flag_counts(vec!["synthetic".into()])
+                    .begin_flag("synthetic".into(), CONTEXT.into())
                     .await
-                    .expect("counts")
-                    .pending,
-                0
+                    .expect("queue")
+                    .is_none(),
+                "nothing is left to send"
             );
         }
         owner.shutdown().await.expect("shutdown");
@@ -1145,7 +1131,6 @@ async fn nonpermanent_flag_support_stops_before_store_and_never_confirms_a_sessi
         &actions::Request {
             account: "synthetic",
             context: CONTEXT,
-            retry: false,
         },
         &cancel,
     )
@@ -1156,14 +1141,6 @@ async fn nonpermanent_flag_support_stops_before_store_and_never_confirms_a_sessi
             Error::FlagUnavailable
         ))
     ));
-    assert_eq!(
-        store
-            .flag_counts(vec!["synthetic".into()])
-            .await
-            .expect("counts")
-            .failed,
-        1
-    );
     drop(connection);
     assert!(
         !server

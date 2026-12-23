@@ -17,8 +17,6 @@ pub struct Request<'a> {
     pub account: &'a str,
     /// Fingerprint of the same authenticated configuration used by Connection.
     pub context: &'a str,
-    /// Explicitly requeue previous flag failures before processing this batch.
-    pub retry: bool,
 }
 
 /// Apply at most 20 UID assignments using one authenticated connection.
@@ -35,11 +33,9 @@ pub async fn apply(
     request: &Request<'_>,
     cancel: &CancellationToken,
 ) -> Result<u32, Error> {
-    if request.retry {
-        store
-            .retry_flags(request.account.into(), request.context.into())
-            .await?;
-    }
+    store
+        .retry_flags(request.account.into(), request.context.into())
+        .await?;
     let mut confirmed = 0;
     for _ in 0..20 {
         if cancel.is_cancelled() {
@@ -92,9 +88,7 @@ pub async fn apply_moves(
     request: &Request<'_>,
     cancel: &CancellationToken,
 ) -> Result<Moves, Error> {
-    if request.retry {
-        store.retry_moves(request.account.into()).await?;
-    }
+    store.retry_moves(request.account.into()).await?;
     let mut moved = 0;
     for _ in 0..20 {
         if cancel.is_cancelled() {
