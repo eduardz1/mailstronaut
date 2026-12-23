@@ -17,6 +17,8 @@ const PATH: &str = "/io/github/eduardz1/Mailstronaut";
 const INTERFACE: &str = "org.freedesktop.Application";
 const PROFILE_KEY: &str = "io.github.eduardz1.Mailstronaut.profile";
 const BACKGROUND_KEY: &str = "io.github.eduardz1.Mailstronaut.background";
+/// How a desktop hands on its leave to come to the front, to `org.freedesktop.Application`.
+const TOKEN_KEY: &str = "activation-token";
 const ASSISTANT: &str = "io.github.eduardz1.Mailstronaut.Assistant";
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// A first search loads the language model.
@@ -28,13 +30,14 @@ const MOST_LINKS: usize = 8;
 /// Held for the entire foreground application lifetime.
 pub struct Primary {
     connection: Connection,
-    activations: Receiver<()>,
+    activations: Receiver<Option<String>>,
     links: Receiver<Mailto>,
 }
 
 impl Primary {
-    /// One coalescing queue; activation never loads mail or changes Seen.
-    pub fn activations(&self) -> Receiver<()> {
+    /// One coalescing queue; activation never loads mail or changes Seen. With it may come the
+    /// leave of the desktop to take the focus.
+    pub fn activations(&self) -> Receiver<Option<String>> {
         self.activations.clone()
     }
 
@@ -69,7 +72,7 @@ impl Primary {
 
 struct Application {
     profile: Vec<u8>,
-    activations: Sender<()>,
+    activations: Sender<Option<String>>,
     links: Sender<Mailto>,
 }
 
@@ -91,10 +94,13 @@ impl Application {
         }
     }
 
-    fn raise(&self) -> fdo::Result<()> {
-        match self.activations.try_send(()) {
-            Ok(()) | Err(TrySendError::Full(())) => Ok(()),
-            Err(TrySendError::Closed(())) => Err(fdo::Error::Failed(
+    fn raise(&self, platform_data: &mut HashMap<String, OwnedVariant>) -> fdo::Result<()> {
+        let token = platform_data
+            .remove(TOKEN_KEY)
+            .and_then(|token| String::try_from(token).ok());
+        match self.activations.try_send(token) {
+            Ok(()) | Err(TrySendError::Full(_)) => Ok(()),
+            Err(TrySendError::Closed(_)) => Err(fdo::Error::Failed(
                 "Mailstronaut is shutting down. Try again.".into(),
             )),
         }
@@ -112,7 +118,7 @@ impl Application {
                 return Ok(());
             }
         }
-        self.raise()
+        self.raise(&mut platform_data)
     }
 
     /// Start a message from a `mailto:` link. Nothing is sent, and no other address is opened.
@@ -130,7 +136,7 @@ impl Application {
         self.links.try_send(link).map_err(|_| {
             fdo::Error::LimitsExceeded("Mailstronaut is busy with other links.".into())
         })?;
-        self.raise()
+        self.raise(&mut platform_data)
     }
 }
 
@@ -234,7 +240,13 @@ async fn launch_profile_mode(
             Err(zbus::Error::NameTaken) => {
                 let profile = OwnedVariant::try_from(Variant::from(profile))
                     .map_err(|_| "Unable to encode activation request.")?;
-                let platform_data = HashMap::from([(PROFILE_KEY.to_owned(), profile), (BACKGROUND_KEY.to_owned(), OwnedVariant::from(background))]);
+                let mut platform_data = HashMap::from([(PROFILE_KEY.to_owned(), profile), (BACKGROUND_KEY.to_owned(), OwnedVariant::from(background))]);
+                if let Some(token) = std::env::var("XDG_ACTIVATION_TOKEN")
+                    .ok()
+                    .and_then(|token| OwnedVariant::try_from(Variant::from(token)).ok())
+                {
+                    platform_data.insert(TOKEN_KEY.to_owned(), token);
+                }
                 match link {
                     Some(link) => {
                         connection

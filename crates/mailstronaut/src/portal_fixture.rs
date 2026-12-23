@@ -33,6 +33,31 @@ impl Chooser {
             serde_json::json!({"method":method,"suggested":suggested,"uri":uri})
         )
         .map_err(|_| fdo::Error::Failed("fixture receipt".into()))?;
+        let planned = std::fs::read_to_string(self.0.join("chooser-answer")).unwrap_or_default();
+        let (response, uris): (u32, Vec<String>) = match planned.trim() {
+            "cancel" => (1, Vec::new()),
+            "deny" | "" => (2, Vec::new()),
+            lines => (0, lines.lines().map(str::to_owned).collect()),
+        };
+        let mut results = HashMap::new();
+        if response == 0 {
+            let uris = Variant::from(uris)
+                .try_to_owned()
+                .map_err(|_| fdo::Error::Failed("fixture answer".into()))?;
+            results.insert("uris".to_owned(), uris);
+        }
+        self.respond(response, results, options, header, connection)
+    }
+
+    /// Answer as a portal does: with a request object that later signals its response.
+    fn respond(
+        &self,
+        response: u32,
+        results: HashMap<String, OwnedVariant>,
+        options: &HashMap<String, OwnedVariant>,
+        header: &Header<'_>,
+        connection: &Connection,
+    ) -> fdo::Result<OwnedObjectPath> {
         let token = options
             .get("handle_token")
             .and_then(|value| <&str>::try_from(value).ok())
@@ -47,19 +72,6 @@ impl Chooser {
             "/org/freedesktop/portal/desktop/request/{sender}/{token}"
         ))
         .map_err(|_| fdo::Error::InvalidArgs("request path".into()))?;
-        let planned = std::fs::read_to_string(self.0.join("chooser-answer")).unwrap_or_default();
-        let (response, uris): (u32, Vec<String>) = match planned.trim() {
-            "cancel" => (1, Vec::new()),
-            "deny" | "" => (2, Vec::new()),
-            lines => (0, lines.lines().map(str::to_owned).collect()),
-        };
-        let mut results = HashMap::new();
-        if response == 0 {
-            let uris = Variant::from(uris)
-                .try_to_owned()
-                .map_err(|_| fdo::Error::Failed("fixture answer".into()))?;
-            results.insert("uris".to_owned(), uris);
-        }
         let (connection, response_path) = (connection.clone(), path.clone());
         // The client subscribes to the request object after it receives this reply.
         self.1.spawn(async move {
@@ -122,6 +134,43 @@ impl Chooser {
     ) -> fdo::Result<OwnedObjectPath> {
         _ = (parent, title);
         self.answer("SaveFile", None, &options, &header, connection)
+    }
+}
+
+/// Whether a sandbox may go on without a window: not when `background-answer` says `no`.
+struct Background(Chooser);
+
+#[zbus::interface(name = "org.freedesktop.portal.Background")]
+impl Background {
+    #[zbus(property, name = "version")]
+    #[expect(
+        clippy::unused_self,
+        reason = "zbus requires an instance property getter."
+    )]
+    fn version(&self) -> u32 {
+        2
+    }
+
+    #[zbus(name = "RequestBackground")]
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "The D-Bus header and options are decoded by value."
+    )]
+    fn request(
+        &self,
+        parent: &str,
+        options: HashMap<String, OwnedVariant>,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] connection: &Connection,
+    ) -> fdo::Result<OwnedObjectPath> {
+        _ = parent;
+        let answer = std::fs::read_to_string(self.0.0.join("background-answer"));
+        let allowed = answer.is_ok_and(|answer| answer == "yes");
+        let results = HashMap::from([
+            ("background".to_owned(), OwnedVariant::from(allowed)),
+            ("autostart".to_owned(), OwnedVariant::from(false)),
+        ]);
+        self.0.respond(0, results, &options, &header, connection)
     }
 }
 
@@ -254,7 +303,7 @@ const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
 
 /// The application secret a sandboxed client reads to open its encrypted keyring. The harness writes
 /// the synthetic bytes to `portal-secret`; the fixture never invents a secret.
-struct Secrets(PathBuf, tokio::runtime::Handle);
+struct Secrets(Chooser);
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires checks/private-session.sh"]
@@ -283,7 +332,7 @@ async fn private_secret_portal_response() {
         .name("org.freedesktop.portal.Desktop")
         .serve_at(
             PORTAL_PATH,
-            Secrets(fixture, tokio::runtime::Handle::current()),
+            Secrets(Chooser(fixture, tokio::runtime::Handle::current())),
         )
         .build()
         .await
@@ -319,42 +368,13 @@ impl Secrets {
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] connection: &Connection,
     ) -> fdo::Result<OwnedObjectPath> {
-        let secret = std::fs::read(self.0.join("portal-secret"))
+        let secret = std::fs::read(self.0.0.join("portal-secret"))
             .map_err(|_| fdo::Error::Failed("fixture secret".into()))?;
         let mut file = std::fs::File::from(std::os::fd::OwnedFd::from(fd));
         file.write_all(&secret)
             .map_err(|_| fdo::Error::Failed("fixture secret".into()))?;
-        // Answer like the portal: a request object that later signals its response.
-        let token = options
-            .get("handle_token")
-            .and_then(|value| <&str>::try_from(value).ok())
-            .ok_or_else(|| fdo::Error::InvalidArgs("missing request handle".into()))?;
-        let sender = header
-            .sender()
-            .ok_or_else(|| fdo::Error::Failed("missing sender".into()))?
-            .as_str()
-            .trim_start_matches(':')
-            .replace('.', "_");
-        let path = OwnedObjectPath::try_from(format!(
-            "/org/freedesktop/portal/desktop/request/{sender}/{token}"
-        ))
-        .map_err(|_| fdo::Error::InvalidArgs("request path".into()))?;
-        let (connection, response_path) = (connection.clone(), path.clone());
-        self.1.spawn(async move {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-            let results: HashMap<String, OwnedVariant> = HashMap::new();
-            connection
-                .emit_signal(
-                    None::<&str>,
-                    response_path,
-                    "org.freedesktop.portal.Request",
-                    "Response",
-                    &(0u32, results),
-                )
-                .await
-                .expect("synthetic secret response");
-        });
-        Ok(path)
+        self.0
+            .respond(0, HashMap::new(), &options, &header, connection)
     }
 }
 
@@ -380,10 +400,14 @@ async fn serve_portals() {
             PORTAL_PATH,
             FileOpener(Chooser(root.clone(), tokio::runtime::Handle::current())),
         )
+        .serve_at(
+            PORTAL_PATH,
+            Background(Chooser(root.clone(), tokio::runtime::Handle::current())),
+        )
         .serve_at(PORTAL_PATH, Notifier(root.clone()))
         .serve_at(
             PORTAL_PATH,
-            Secrets(root.clone(), tokio::runtime::Handle::current()),
+            Secrets(Chooser(root.clone(), tokio::runtime::Handle::current())),
         )
         .build()
         .await

@@ -1,4 +1,14 @@
-# Exact upstream source cache
+# Sources kept here
+
+## `gpui-keymap.patch`
+
+A keyboard can send its keys before it says how they are laid out, for example one that a program
+makes only to type something. `gpui_platform_linux` 0.3.0 ends the application then. With the patch it
+leaves out those keys. Both packages have it, as `flake.nix` applies it to the vendored crate; a build
+with `cargo` alone does not. Remove it when GPUI does this itself. `background/reopening` checks it
+when it runs with the program of a package.
+
+## Snix
 
 `snix-f393b22.git.tar.xz` is an unchanged, single-commit shallow Git repository of
 Snix, cached because its forge repeatedly returned HTTP 504 to clean CI runners.

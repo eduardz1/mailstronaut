@@ -52,6 +52,7 @@ impl Unresponsive {
 async fn mail_links(primary: &Primary, client: &Connection) {
     questions(primary).await;
     let (links, events) = (primary.links(), primary.activations());
+    let token = OwnedVariant::try_from(Variant::from("synthetic-token")).expect("token");
     let open = async |uri: &str| {
         client
             .call_method(
@@ -59,7 +60,7 @@ async fn mail_links(primary: &Primary, client: &Connection) {
                 PATH,
                 Some(INTERFACE),
                 "Open",
-                &(vec![uri], HashMap::<String, OwnedVariant>::new()),
+                &(vec![uri], HashMap::from([(TOKEN_KEY, &token)])),
             )
             .await
     };
@@ -70,7 +71,8 @@ async fn mail_links(primary: &Primary, client: &Connection) {
         links.recv().await.ok(),
         Mailto::parse("mailto:reader@example.test")
     );
-    events.recv().await.expect("the window follows a link");
+    let token = events.recv().await.expect("the window follows a link");
+    assert_eq!(token.as_deref(), Some("synthetic-token"));
     assert!(
         launch_profile_mode(
             b"synthetic-profile".to_vec(),
