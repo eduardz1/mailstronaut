@@ -9,10 +9,10 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 checks=(
-  window bus accounts/gui accessibility/tree background/{gui,lifecycle,sync}
+  window bus accounts/gui accessibility/names background/{gui,lifecycle,sync}
   compose/{actions:full,actions:no-move,actions:neither,attachments,delivery,discard,failures,forward,gui,identity,sent-copy}
-  mailbox/offline:{mailbox,navigation,continuous,appearance,instance,reminders,onboarding,preferences,export,login,history,index,retry,long-thread}
-  onboarding/{auth-gui,oauth-gui} priority/gui reader/{reader,performance,privacy} search/{filters,gui,meaning}
+  mailbox/{reading,recovery,offline:instance,offline:onboarding}
+  onboarding/{auth-gui,oauth-gui} priority/gui reminders/choose settings/settings reader/{reader,performance,privacy} search/{filters,gui,meaning}
   sync/{archive,faults,gui,history,idle,large,multi-progress,notify:private,notify:preview,notify:disabled,older}
 )
 
@@ -45,6 +45,8 @@ one() {
   [[ $name == *:* ]] && variant=${name#*:}
   log=target/checks/${name//[\/:]/-}.log
   local began=$SECONDS result=ok
+  # A check in Python finds everything the everyday session has, and the application not yet started.
+  if [[ -e ${script%.sh}.py ]]; then variant=${script%.sh}.py script=checks/daily/session.sh; fi
   # shellcheck disable=SC2016
   bash checks/private-session.sh bash -c 'exec bash "$1" "$APP" "$MAILSTRONAUT_SECRET_TEST_ROOT" ${2:+"$2"}' - \
     "$script" "$variant" > "$log" 2>&1 || result=FAILED
