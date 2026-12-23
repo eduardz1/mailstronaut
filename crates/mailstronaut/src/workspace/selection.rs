@@ -19,7 +19,7 @@ use mailstronaut_core::{
 };
 use mailstronaut_mail::imap::FlagChange;
 
-use super::{UNDO_GRACE, View, Workspace};
+use super::{UNDO_GRACE, View, Workspace, say};
 use crate::mailbox::{Row, RowAction};
 
 /// How much of a conversation a mark is for.
@@ -280,10 +280,10 @@ impl Workspace {
     }
 
     pub(super) fn move_to_role(
-        &mut self,
+        &self,
         rows: Vec<Row>,
         role: FolderRole,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let mut moves = Vec::new();
@@ -307,9 +307,7 @@ impl Workspace {
                 "{account} has no {} folder. Set one in your Nix configuration.",
                 role.label()
             );
-            self.reader_notice.clone_from(&message);
-            self.status = message;
-            cx.notify();
+            say(message, window, cx);
         }
         self.move_rows(moves, role.label().to_owned(), window, cx);
     }
@@ -384,8 +382,7 @@ impl Workspace {
                     this.after_move(&moved, &label, window, cx);
                 }
                 if let Some(failure) = failure {
-                    this.reader_notice.clone_from(&failure);
-                    this.status = failure;
+                    say(failure, window, cx);
                     this.reset_move_picker(window, cx);
                 }
                 cx.notify();

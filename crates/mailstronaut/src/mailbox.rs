@@ -335,6 +335,8 @@ pub struct Rows {
     pub priority: Priority,
     /// Mail that is about the search without containing its words, below what does.
     pub related: Vec<Row>,
+    /// Related mail for a new search has not been looked up yet.
+    pub relating: bool,
     /// Whether the user asked for every conversation that needs attention.
     pub show_all_priority: bool,
     pub loading: bool,
@@ -811,10 +813,11 @@ impl ListDelegate for Rows {
         _: &mut Window,
         _: &mut Context<ListState<Self>>,
     ) -> impl IntoElement {
+        let relating = self.searching && self.relating;
         let incomplete = self.searching && self.indexing_words;
         Empty::new().header(
             EmptyHeader::new()
-                .title(EmptyTitle::new().child(if incomplete {
+                .title(EmptyTitle::new().child(if relating || incomplete {
                     "Still searching"
                 } else if self.searching {
                     "No matches"
@@ -823,7 +826,9 @@ impl ListDelegate for Rows {
                 } else {
                     "No mail here"
                 }))
-                .description(EmptyDescription::new().child(if incomplete {
+                .description(EmptyDescription::new().child(if relating {
+                    "No mail with these words. Looking for related mail…"
+                } else if incomplete {
                     "More results may appear while your mail is being indexed."
                 } else if self.searching {
                     "Try other words. Mail that has not been downloaded yet is not searched."

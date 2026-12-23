@@ -47,7 +47,7 @@ impl Workspace {
         &mut self,
         index: usize,
         remote: bool,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.preview_cancel.is_some() || self.view != View::Inbox {
@@ -106,11 +106,21 @@ impl Workspace {
         let epoch = self.reading_generation;
         let revision = self.declaration.revision();
         self.preview_cancel = Some(cancel.clone());
-        self.reader_notice = "Preparing the attachment for the application chooser…".into();
+        window.push_notification(
+            Notification::new()
+                .id::<ReaderNotice>()
+                .message("Preparing the attachment…")
+                .autohide(false)
+                .delivery(NotificationDelivery::InApp),
+            cx,
+        );
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let result = job.await;
-            _ = this.update(cx, |this, cx| {
+            _ = this.update_in(cx, |this, window, cx| {
+                if this.preview_cancel.is_none() || !cancel.is_cancelled() {
+                    window.remove_notification::<ReaderNotice>(cx);
+                }
                 if cancel.is_cancelled()
                     || this.reading_generation != epoch
                     || this.declaration.revision() != revision
@@ -118,11 +128,11 @@ impl Workspace {
                     return;
                 }
                 this.preview_cancel = None;
-                this.reader_notice = match result {
-                    Ok(Ok(())) => "Attachment sent to the selected application.".into(),
-                    Ok(Err(error)) => error,
-                    Err(_) => "Opening the attachment was interrupted.".into(),
-                };
+                match result {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => say(error, window, cx),
+                    Err(_) => say("Opening the attachment was interrupted.", window, cx),
+                }
                 cx.notify();
             });
         })

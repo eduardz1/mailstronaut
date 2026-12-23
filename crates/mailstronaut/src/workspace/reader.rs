@@ -70,9 +70,9 @@ impl Workspace {
             .flex()
             .flex_col()
             .child(self.reader_toolbar(row, panes, cx))
-            .when(!self.reader_notice.is_empty(), |view| {
+            .when(self.unformatted == Some(self.reading_generation), |view| {
                 view.child(
-                    Label::new(self.reader_notice.clone())
+                    Label::new("This message could not be formatted, so this is its plain text.")
                         .flex_none()
                         .px_6()
                         .py_2()
