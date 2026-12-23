@@ -284,8 +284,19 @@ class App:
         pointer("release", "button1")
         time.sleep(0.2)
 
+    def still(self, name, role=None):
+        """A part which stopped moving: a dialog slides in, and a page is filled step by step."""
+        before = None
+        while True:
+            node = self.find(name, role)
+            now = node.box
+            if now == before:
+                return node
+            before = now
+            time.sleep(0.1)
+
     def click(self, name, role=None):
-        self.find(name, role).click()
+        self.still(name, role).click()
 
     def focus(self, name):
         """Wait until the keyboard is on the part called `name`."""

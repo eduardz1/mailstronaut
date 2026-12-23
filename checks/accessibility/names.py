@@ -91,7 +91,7 @@ with App() as app:
     key("Tab")
     app.focus("Outgoing login")
     write("somebody")
-    assert app.find("Outgoing login", ENTRY).text.endswith("somebody")
+    wait("what was written", lambda: app.find("Outgoing login", ENTRY).text.endswith("somebody"))
     app.click("Add account", 91)
     app.click("Account ID")
     key("Tab")

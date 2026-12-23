@@ -10,8 +10,11 @@ program = os.environ["APP"]
 
 
 def show(app, words):
+    """Search in Settings, which leaves only what was searched for on the page."""
     app.click("Search...", ENTRY)
     write(words, replace=True)
+    wait(f"{words!r} to be searched", lambda: app.find("Search...", ENTRY).text == words)
+    app.rows()
 
 
 def switch(app, name):
@@ -21,8 +24,7 @@ def switch(app, name):
 
 def number(app, name, value):
     show(app, name)
-    left, top, width, height = app.find(name, 52).box
-    app.press(left + width // 2, top + height // 2)
+    app.click(name, 52)
     write(value, replace=True)
     key("Return")
 
@@ -102,6 +104,7 @@ with App() as app:
     app.rows()
     assert target.read_text() == "{ mine = true; }"
     key("Escape")
+    app.gone("Close", BUTTON)
     portal.close()
     say("the configuration can be copied and saved, and no file is replaced")
 
@@ -129,6 +132,7 @@ with App() as app:
     app.click("Copy settings as Nix")
     assert copied() == good
     key("Escape")
+    app.gone("Close", BUTTON)
     config.write_text(newer)
     app.reload()
 
