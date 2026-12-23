@@ -36,11 +36,12 @@ impl Workspace {
             KeyBinding::new("alt-e", Archive, Some("Mailstronaut")),
             KeyBinding::new("alt-d", Trash, Some("Mailstronaut")),
             // Only where Delete cannot mean a character.
-            KeyBinding::new("delete", Trash, Some("Mailstronaut > List")),
+            KeyBinding::new("delete", Trash, Some("MailRows > List")),
             KeyBinding::new("delete", Trash, Some("Mailstronaut > MailHtml")),
             KeyBinding::new("escape", LeaveSearch, Some("Mailstronaut")),
             // The list would only forget its selection, before anything else was asked.
-            KeyBinding::new("escape", LeaveSearch, Some("Mailstronaut > List")),
+            // The folders one can move mail to are a list as well, and keep their Escape.
+            KeyBinding::new("escape", LeaveSearch, Some("MailRows > List")),
         ]);
     }
 

@@ -143,6 +143,7 @@ impl Workspace {
                 div()
                     .flex_1()
                     .min_h_0()
+                    .key_context("MailRows")
                     .child(List::new(&self.list).size_full()),
             )
             .when(!self.browse.more && self.can_fetch_older(), |view| {
