@@ -78,7 +78,9 @@ in
       '';
     };
     translations = lib.mkOption {
-      type = lib.types.listOf (lib.types.enum (lib.attrNames (lib.importJSON ../assets/translations.json)));
+      type = lib.types.listOf (
+        lib.types.enum (lib.attrNames (lib.importJSON ../assets/translations.json))
+      );
       default = [ ];
       example = [
         "fr-en"
