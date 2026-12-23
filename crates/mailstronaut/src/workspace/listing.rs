@@ -19,15 +19,17 @@ use tokio_util::sync::CancellationToken;
 
 use super::{View, Workspace, priority::priority_rows};
 
-/// Folders, unread counts, a new page, priority rows and aliases for retired row identities.
-type ListPage = (
-    Vec<Folder>,
-    Vec<(i64, u32)>,
-    Vec<(String, String)>,
-    Vec<mailstronaut_core::store::conversations::Summary>,
-    Priority,
-    HashMap<i64, i64>,
-);
+/// The list as it is to be shown now, with what stands around it.
+struct ListPage {
+    folders: Vec<Folder>,
+    unread: Vec<(i64, u32)>,
+    /// Accounts with moves that failed, and which configuration of the account that was.
+    warnings: Vec<(String, String)>,
+    rows: Vec<mailstronaut_core::store::conversations::Summary>,
+    priority: Priority,
+    /// Where conversations that were on screen went when they were merged.
+    aliases: HashMap<i64, i64>,
+}
 
 /// The most conversations the store reads in one page.
 pub(super) const STORE_PAGE: u32 = 100;
@@ -120,6 +122,113 @@ pub(super) async fn conversation_prefix(
         }
     }
     Ok(rows)
+}
+
+/// What the list is to show, as it was when this was asked.
+struct PageRequest {
+    handle: Handle,
+    fuzzy: Option<crate::mail_search::MailSearch>,
+    accounts: Vec<String>,
+    scope: Scope,
+    query: String,
+    filter: SearchFilter,
+    boundary: Option<Cursor>,
+    /// Whether the priority group is showing, where priority is enabled at all.
+    priority: Option<bool>,
+    show_all: bool,
+    /// The conversations on screen, which may have been merged since.
+    previous: HashSet<i64>,
+    cancel: CancellationToken,
+}
+
+impl PageRequest {
+    async fn answer(self) -> Result<ListPage, String> {
+        self.group_new_mail().await?;
+        let Self {
+            handle,
+            fuzzy,
+            accounts,
+            scope,
+            query,
+            filter,
+            boundary,
+            priority,
+            show_all,
+            previous,
+            cancel,
+        } = self;
+        let folders = handle.folders(accounts.clone()).await.map_err(text)?;
+        let unread = handle.unread_counts(accounts.clone()).await.map_err(text)?;
+        let warnings = handle.move_warnings(accounts.clone()).await.map_err(text)?;
+        let group = if let Some(shown) = priority {
+            priority_rows(&handle, accounts.clone(), shown, show_all)
+                .await
+                .map_err(text)?
+        } else {
+            Priority::default()
+        };
+        let rows = conversation_prefix(
+            &handle,
+            fuzzy.as_ref(),
+            accounts.clone(),
+            scope,
+            query,
+            boundary,
+            &cancel,
+            filter,
+        )
+        .await?;
+        let aliases =
+            merged_row_aliases(&handle, &accounts, previous, &rows, &group, &cancel).await?;
+        Ok(ListPage {
+            folders,
+            unread,
+            warnings,
+            rows,
+            priority: group,
+            aliases,
+        })
+    }
+
+    /// Put messages that arrived since the last time into their conversations.
+    async fn group_new_mail(&self) -> Result<(), String> {
+        let executable = std::env::current_exe()
+            .map_err(|_| "Unable to locate the conversation helper.".to_owned())?;
+        for account in &self.accounts {
+            let Some(snapshot) = self
+                .handle
+                .conversation_snapshot(account.clone())
+                .await
+                .map_err(text)?
+            else {
+                continue;
+            };
+            let groups = mailstronaut_core::threads::process::project(
+                &executable,
+                &snapshot.messages,
+                &self.cancel,
+            )
+            .await
+            .map_err(text)?;
+            match self.handle.commit_conversations(snapshot, groups).await {
+                // Another window grouped newer mail first, which is just as good.
+                Ok(()) | Err(mailstronaut_core::worker::Error::Conflict) => {}
+                Err(error) => return Err(text(error)),
+            }
+        }
+        if self.cancel.is_cancelled() {
+            return Err("Local query cancelled.".into());
+        }
+        Ok(())
+    }
+}
+
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Used to map the errors of results."
+)]
+fn text(error: impl ToString) -> String {
+    error.to_string()
 }
 
 impl Workspace {
@@ -224,7 +333,14 @@ impl Workspace {
     }
 
     fn show_page(&mut self, page: ListPage, window: &mut Window, cx: &mut Context<Self>) {
-        let (folders, unread, warnings, rows, mut group, aliases) = page;
+        let ListPage {
+            folders,
+            unread,
+            warnings,
+            rows,
+            priority: mut group,
+            aliases,
+        } = page;
         self.move_warnings = warnings
             .into_iter()
             .filter(|(id, context)| {
@@ -290,10 +406,6 @@ impl Workspace {
         };
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "One query/configuration generation fence covers this native refresh transaction."
-    )]
     pub(super) fn refresh_rows(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some(handle) = self.handle() else {
             return;
@@ -308,10 +420,6 @@ impl Workspace {
         let cancel = self.query_cancel.clone();
         let query = self.query.clone();
         let filter = self.filter.clone();
-        let scope = self.scope.clone();
-        let boundary = self.browse.after;
-        let fuzzy = self.fuzzy.clone();
-        let (has_priority, show_priority) = (self.priority.is_some(), self.shows_priority());
         let show_all = self.list.read(cx).delegate().show_all_priority;
         let displayed = self.list.read(cx).delegate();
         let previous = displayed
@@ -344,66 +452,22 @@ impl Workspace {
         if !self.query.trim().is_empty() {
             self.status = "Searching…".into();
         }
-        let job = self.runtime.spawn(async move {
-            let executable = std::env::current_exe()
-                .map_err(|_| "Unable to locate the conversation helper.".to_owned())?;
-            for account in &accounts {
-                if let Some(snapshot) = handle
-                    .conversation_snapshot(account.clone())
-                    .await
-                    .map_err(|error| error.to_string())?
-                {
-                    let groups = mailstronaut_core::threads::process::project(
-                        &executable,
-                        &snapshot.messages,
-                        &cancel,
-                    )
-                    .await
-                    .map_err(|error| error.to_string())?;
-                    match handle.commit_conversations(snapshot, groups).await {
-                        // Another window grouped newer mail first, which is just as good.
-                        Ok(()) | Err(mailstronaut_core::worker::Error::Conflict) => {}
-                        Err(error) => return Err(error.to_string()),
-                    }
-                }
-            }
-            if cancel.is_cancelled() {
-                return Err("Local query cancelled.".into());
-            }
-            let folders = handle
-                .folders(accounts.clone())
-                .await
-                .map_err(|error| error.to_string())?;
-            let unread = handle
-                .unread_counts(accounts.clone())
-                .await
-                .map_err(|error| error.to_string())?;
-            let warnings = handle
-                .move_warnings(accounts.clone())
-                .await
-                .map_err(|error| error.to_string())?;
-            let group = if has_priority {
-                priority_rows(&handle, accounts.clone(), show_priority, show_all)
-                    .await
-                    .map_err(|error| error.to_string())?
-            } else {
-                Priority::default()
-            };
-            let rows = conversation_prefix(
-                &handle,
-                fuzzy.as_ref(),
-                accounts.clone(),
-                scope,
+        let job = self.runtime.spawn(
+            PageRequest {
+                handle,
+                fuzzy: self.fuzzy.clone(),
+                accounts,
+                scope: self.scope.clone(),
                 query,
-                boundary,
-                &cancel,
                 filter,
-            )
-            .await?;
-            let aliases =
-                merged_row_aliases(&handle, &accounts, previous, &rows, &group, &cancel).await?;
-            Ok((folders, unread, warnings, rows, group, aliases))
-        });
+                boundary: self.browse.after,
+                priority: self.priority.as_ref().map(|_| self.shows_priority()),
+                show_all,
+                previous,
+                cancel,
+            }
+            .answer(),
+        );
         cx.spawn_in(window, async move |this, cx| {
             let result = job.await;
             _ = this.update_in(cx, |this, window, cx| {

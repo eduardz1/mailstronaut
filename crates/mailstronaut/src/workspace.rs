@@ -173,16 +173,13 @@ pub struct Workspace {
     config_path: Option<PathBuf>,
     preferences: Entity<crate::preferences::Preferences>,
     onboarding: Entity<crate::onboarding::Onboarding>,
-    _preference_events: Subscription,
     loading_config: bool,
     startup_error: Option<String>,
     pending_open: Option<PendingOpen>,
     view: View,
     account_access: crate::account_actions::Access,
     composer: Entity<crate::composer::Composer>,
-    _composer_events: Subscription,
     reminders: Entity<crate::reminders::Reminders>,
-    _reminder_events: Subscription,
     account_views: Vec<Entity<crate::accounts::AccountPane>>,
     account_events: Vec<Subscription>,
     account_lifetime: CancellationToken,
@@ -190,10 +187,7 @@ pub struct Workspace {
     query_cancel: CancellationToken,
     read_gate: crate::read_gate::Gate,
     list: Entity<ListState<Rows>>,
-    _list_events: Subscription,
-    _list_selection: Subscription,
     conversation: Entity<Conversation>,
-    _conversation_changes: Subscription,
     /// The scroll position of the open conversation.
     page: ScrollHandle,
     replying: Option<Replying>,
@@ -203,7 +197,6 @@ pub struct Workspace {
     text_reader: Entity<TextareaState>,
     reader_mode: ReaderMode,
     html_reader: Entity<crate::html_reader::HtmlReader>,
-    _html_events: Subscription,
     opened_message: Option<Arc<mailstronaut_core::mime::Projection>>,
     /// What the opened message left on the server, if it is too large to keep.
     opened_omitted: Option<mailstronaut_core::outline::Omitted>,
@@ -223,19 +216,13 @@ pub struct Workspace {
     search: Entity<InputState>,
     filters: Entity<crate::search_filters::Filters>,
     filter: SearchFilter,
-    _filter_events: Subscription,
     status: String,
     query: String,
     query_generation: u64,
     reading_generation: u64,
     demo: bool,
-    _search_events: Subscription,
-    _activation: Subscription,
-    _appearance: Subscription,
-    _focus_lost: Subscription,
     theme_override: Option<ThemeMode>,
     sync_session: Entity<crate::mail_sync::Session>,
-    _sync_events: Subscription,
     /// Fuzzy search once the store is open; literal search answers until then.
     fuzzy: Option<crate::mail_search::MailSearch>,
     meaning: Option<crate::mail_semantic::Meaning>,
@@ -258,6 +245,7 @@ pub struct Workspace {
     sync: sync_view::Status,
     move_warnings: BTreeMap<String, String>,
     last_wake: Instant,
+    subscriptions: Vec<Subscription>,
 }
 
 impl Drop for Workspace {
@@ -289,10 +277,7 @@ fn say(notice: impl Into<gpui::SharedString>, window: &mut Window, cx: &mut App)
 }
 
 impl Workspace {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "Construct native entities and their subscriptions together before initializing the workspace that owns them."
-    )]
+    #[expect(clippy::too_many_lines, reason = "Most of it is the list of fields.")]
     pub fn new(
         path: Option<PathBuf>,
         demo: bool,
@@ -310,105 +295,19 @@ impl Workspace {
         window.focus(&focus, cx);
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search mail"));
         let filters = cx.new(|cx| crate::search_filters::Filters::new(window, cx));
-        let filter_events = cx.subscribe_in(&filters, window, |this, _, event, window, cx| {
-            let crate::search_filters::Event::Applied(filter) = event;
-            this.filter = filter.clone();
-            this.browse = crate::mailbox::Browse::default();
-            this.clear_page(window, cx);
-            this.refresh(window, cx);
-        });
         let text_reader = cx.new(|cx| TextareaState::new(window, cx));
         let page = ScrollHandle::new();
         let html_reader = cx.new(|cx| {
             crate::html_reader::HtmlReader::new(runtime.handle(), page.clone(), window, cx)
         });
-        let html_events = cx.subscribe_in(&html_reader, window, |this, _, event, window, cx| {
-            this.html_event(event, window, cx);
-        });
-        let events = cx.subscribe_in(&search, window, |this, _, event, window, cx| {
-            match event {
-                InputEvent::PressEnter { .. } => {
-                    this.search_pause = Task::ready(());
-                    this.refresh(window, cx);
-                }
-                // A query is cheap, but several keystrokes are still one search.
-                InputEvent::Change => {
-                    if this.view != View::Inbox {
-                        this.show_inbox(window, cx);
-                        this.search.update(cx, |input, cx| input.focus(window, cx));
-                    }
-                    this.search_pause = cx.spawn_in(window, async move |this, cx| {
-                        cx.background_executor().timer(SEARCH_PAUSE).await;
-                        _ = this.update_in(cx, Self::refresh);
-                    });
-                }
-                _ => {}
-            }
-        });
-        let workspace = cx.entity().downgrade();
-        let show_all_workspace = workspace.clone();
-        let load_workspace = workspace.clone();
-        let open_workspace = workspace.clone();
-        let rows = Rows {
-            on_dismiss: Some(Rc::new(move |message, window, cx| {
-                _ = workspace.update(cx, |this, cx| this.dismiss_priority(message, window, cx));
-            })),
-            on_show_all: Some(Rc::new(move |window, cx| {
-                _ = show_all_workspace.update(cx, |this, cx| this.show_all_priority(window, cx));
-            })),
-            on_load_more: Some(Rc::new(move |window, cx| {
-                _ = load_workspace.update(cx, |this, cx| this.load_more_rows(window, cx));
-            })),
-            on_open: Some(Rc::new(move |row, window, cx| {
-                _ = open_workspace.update(cx, |this, cx| this.open(row.clone(), window, cx));
-            })),
-            faces: Some(services.faces.clone()),
-            ..Rows::default()
-        };
+        let rows = Self::rows(services.faces.clone(), cx);
         let list = cx.new(|cx| {
             ListState::new(rows, window, cx)
                 .searchable(false)
                 .multiple(true)
         });
         let follow_faces = Self::follow_faces(&services.faces, &list, window, cx);
-        let selection = list.read(cx).selection_events().clone();
-        let list_selection = cx.subscribe_in(&selection, window, |this, _, _, window, cx| {
-            this.selection_changed(window, cx);
-        });
-        let list_events = cx.subscribe_in(&list, window, |this, list, event, window, cx| {
-            if let ListEvent::Confirm(index) = event
-                && let Some(row) = list.read(cx).delegate().row(*index).cloned()
-            {
-                this.open(row, window, cx);
-            }
-        });
-        let activation = cx.observe_window_activation(window, |this, window, cx| {
-            this.read_gate
-                .visibility(window.is_window_active() && this.view == View::Inbox);
-            // A message opened while the window was away, such as from a notification, is
-            // marked read now that it is in front, if its body had already loaded.
-            this.mark_loaded(window, cx);
-            this.sync_session.update(cx, |session, _| {
-                session.set_window_active(window.is_window_active());
-            });
-            if window.is_window_active() && this.last_wake.elapsed() >= ACTIVATION_WAKE_INTERVAL {
-                this.last_wake = Instant::now();
-                this.sync_session.read(cx).wake_all();
-            }
-        });
         let conversation = cx.new(|_| Conversation::new(runtime.clone()));
-        let conversation_changes = cx.observe(&conversation, |_, _, cx| cx.notify());
-        let appearance = cx.observe_window_appearance(window, |this, window, cx| {
-            if this.theme_override.is_none() {
-                Theme::sync_system_appearance(Some(window), cx);
-                cx.notify();
-            }
-        });
-        // A focused control can leave the tree (a disabled pager button, a retired
-        // thread list). Global bindings need the workspace back in the focus path.
-        let focus_lost = cx.on_focus_lost(window, |this, window, cx| {
-            window.focus(&this.focus, cx);
-        });
         let mut read_gate = crate::read_gate::Gate::default();
         read_gate.visibility(window.is_window_active());
         let lifetime = CancellationToken::new();
@@ -422,30 +321,6 @@ impl Workspace {
                 cx,
             )
         });
-        let composer_events = cx.subscribe_in(&composer, window, |this, _, event, window, cx| {
-            match event {
-                crate::composer::Event::Closed(message) => {
-                    window.push_notification(
-                        Notification::success(message.clone())
-                            .delivery(NotificationDelivery::InApp),
-                        cx,
-                    );
-                    this.replying = None;
-                    if this.view == View::Compose {
-                        this.navigate(this.scope.clone(), window, cx);
-                    }
-                }
-                // The Drafts & outbox page shows it by itself.
-                crate::composer::Event::NotSent(_) if this.view == View::Compose => {}
-                crate::composer::Event::NotSent(reason) => {
-                    this.replying = None;
-                    Self::warn_not_sent(reason.clone(), window, cx);
-                }
-                crate::composer::Event::Expand => this.show_compose(cx),
-                crate::composer::Event::Changed => {}
-            }
-            cx.notify();
-        });
         let reminders = cx.new(|cx| {
             crate::reminders::Reminders::new(
                 runtime.clone(),
@@ -455,24 +330,6 @@ impl Workspace {
                 cx,
             )
         });
-        let reminder_events = cx.subscribe_in(&reminders, window, |this, _, event, window, cx| {
-            if let crate::reminders::Event::Open(record) = event {
-                this.open_notification(PendingOpen::Reminder(record.clone()), window, cx);
-            }
-            cx.notify();
-        });
-        let sync_events = cx.subscribe_in(
-            &services.sync,
-            window,
-            |this, _, event: &crate::mail_sync::Event, window, cx| match event {
-                crate::mail_sync::Event::Sync(update) => {
-                    this.sync_update(update.clone(), window, cx);
-                }
-                crate::mail_sync::Event::Open(click) => {
-                    this.open_notification(PendingOpen::Mail(click.clone()), window, cx);
-                }
-            },
-        );
         let preferences = cx.new(|cx| {
             crate::preferences::Preferences::new(
                 runtime.clone(),
@@ -481,15 +338,6 @@ impl Workspace {
                 cx,
             )
         });
-        let preference_events =
-            cx.subscribe_in(&preferences, window, |this, _, event, window, cx| {
-                if let crate::preferences::Event::Saved(revision) = event
-                    && *revision == this.declaration.revision()
-                {
-                    this.load_configuration(window, cx);
-                }
-                cx.notify();
-            });
         let onboarding =
             cx.new(|cx| crate::onboarding::Onboarding::new(preferences.clone(), window, cx));
         let mut this = Self {
@@ -507,16 +355,13 @@ impl Workspace {
             config_path: path,
             preferences,
             onboarding,
-            _preference_events: preference_events,
             loading_config: false,
             startup_error: None,
             pending_open: None,
             view: View::Inbox,
             account_access,
             composer,
-            _composer_events: composer_events,
             reminders,
-            _reminder_events: reminder_events,
             account_views: Vec::new(),
             account_events: Vec::new(),
             account_lifetime: CancellationToken::new(),
@@ -524,10 +369,7 @@ impl Workspace {
             query_cancel: CancellationToken::new(),
             read_gate,
             list,
-            _list_events: list_events,
-            _list_selection: list_selection,
             conversation,
-            _conversation_changes: conversation_changes,
             page,
             replying: None,
             selected: None,
@@ -540,7 +382,6 @@ impl Workspace {
                 ReaderMode::Text
             },
             html_reader,
-            _html_events: html_events,
             opened_message: None,
             opened_omitted: None,
             opened_analysis: None,
@@ -560,19 +401,13 @@ impl Workspace {
             search,
             filters,
             filter: SearchFilter::default(),
-            _filter_events: filter_events,
             status: "Opening local mail…".into(),
             query: String::new(),
             query_generation: 0,
             reading_generation: 0,
             demo,
-            _search_events: events,
-            _activation: activation,
-            _appearance: appearance,
-            _focus_lost: focus_lost,
             theme_override: None,
             sync_session: services.sync,
-            _sync_events: sync_events,
             fuzzy: None,
             meaning: None,
             search_pause: Task::ready(()),
@@ -584,13 +419,175 @@ impl Workspace {
             sync: sync_view::Status::default(),
             move_warnings: BTreeMap::new(),
             last_wake: Instant::now(),
+            subscriptions: Vec::new(),
         };
+        let subscriptions = this.subscribe(window, cx);
+        this.subscriptions.extend(subscriptions);
         if demo {
             this.init_demo(window, cx);
         } else {
             this.load_configuration(window, cx);
         }
         this
+    }
+
+    /// An empty list whose rows do what the workspace does.
+    fn rows(faces: crate::faces::Faces, cx: &Context<Self>) -> Rows {
+        let workspace = cx.entity().downgrade();
+        let show_all_workspace = workspace.clone();
+        let load_workspace = workspace.clone();
+        let open_workspace = workspace.clone();
+        Rows {
+            on_dismiss: Some(Rc::new(move |message, window, cx| {
+                _ = workspace.update(cx, |this, cx| this.dismiss_priority(message, window, cx));
+            })),
+            on_show_all: Some(Rc::new(move |window, cx| {
+                _ = show_all_workspace.update(cx, |this, cx| this.show_all_priority(window, cx));
+            })),
+            on_load_more: Some(Rc::new(move |window, cx| {
+                _ = load_workspace.update(cx, |this, cx| this.load_more_rows(window, cx));
+            })),
+            on_open: Some(Rc::new(move |row, window, cx| {
+                _ = open_workspace.update(cx, |this, cx| this.open(row.clone(), window, cx));
+            })),
+            faces: Some(faces),
+            ..Rows::default()
+        }
+    }
+
+    /// Follow everything the window shows, and the window itself.
+    fn subscribe(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<Subscription> {
+        let selection = self.list.read(cx).selection_events().clone();
+        vec![
+            cx.subscribe_in(&self.search, window, |this, _, event, window, cx| {
+                this.search_typed(event, window, cx);
+            }),
+            cx.subscribe_in(&self.filters, window, |this, _, event, window, cx| {
+                let crate::search_filters::Event::Applied(filter) = event;
+                this.filter = filter.clone();
+                this.browse = crate::mailbox::Browse::default();
+                this.clear_page(window, cx);
+                this.refresh(window, cx);
+            }),
+            cx.subscribe_in(&self.list, window, |this, list, event, window, cx| {
+                if let ListEvent::Confirm(index) = event
+                    && let Some(row) = list.read(cx).delegate().row(*index).cloned()
+                {
+                    this.open(row, window, cx);
+                }
+            }),
+            cx.subscribe_in(&selection, window, |this, _, _, window, cx| {
+                this.selection_changed(window, cx);
+            }),
+            cx.observe(&self.conversation, |_, _, cx| cx.notify()),
+            cx.subscribe_in(&self.html_reader, window, |this, _, event, window, cx| {
+                this.html_event(event, window, cx);
+            }),
+            cx.subscribe_in(&self.composer, window, |this, _, event, window, cx| {
+                this.composer_event(event, window, cx);
+            }),
+            cx.subscribe_in(&self.reminders, window, |this, _, event, window, cx| {
+                if let crate::reminders::Event::Open(record) = event {
+                    this.open_notification(PendingOpen::Reminder(record.clone()), window, cx);
+                }
+                cx.notify();
+            }),
+            cx.subscribe_in(
+                &self.sync_session,
+                window,
+                |this, _, event: &crate::mail_sync::Event, window, cx| match event {
+                    crate::mail_sync::Event::Sync(update) => {
+                        this.sync_update(update.clone(), window, cx);
+                    }
+                    crate::mail_sync::Event::Open(click) => {
+                        this.open_notification(PendingOpen::Mail(click.clone()), window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(&self.preferences, window, |this, _, event, window, cx| {
+                if let crate::preferences::Event::Saved(revision) = event
+                    && *revision == this.declaration.revision()
+                {
+                    this.load_configuration(window, cx);
+                }
+                cx.notify();
+            }),
+            cx.observe_window_activation(window, Self::activation_changed),
+            cx.observe_window_appearance(window, |this, window, cx| {
+                if this.theme_override.is_none() {
+                    Theme::sync_system_appearance(Some(window), cx);
+                    cx.notify();
+                }
+            }),
+            // A focused control can leave the tree (a disabled pager button, a retired
+            // thread list). Global bindings need the workspace back in the focus path.
+            cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx)),
+        ]
+    }
+
+    fn search_typed(&mut self, event: &InputEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            InputEvent::PressEnter { .. } => {
+                self.search_pause = Task::ready(());
+                self.refresh(window, cx);
+            }
+            // A query is cheap, but several keystrokes are still one search.
+            InputEvent::Change => {
+                if self.view != View::Inbox {
+                    self.show_inbox(window, cx);
+                    self.search.update(cx, |input, cx| input.focus(window, cx));
+                }
+                self.search_pause = cx.spawn_in(window, async move |this, cx| {
+                    cx.background_executor().timer(SEARCH_PAUSE).await;
+                    _ = this.update_in(cx, Self::refresh);
+                });
+            }
+            _ => {}
+        }
+    }
+
+    fn activation_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let active = window.is_window_active();
+        self.read_gate
+            .visibility(active && self.view == View::Inbox);
+        // A message opened while the window was away, such as from a notification, is
+        // marked read now that it is in front, if its body had already loaded.
+        self.mark_loaded(window, cx);
+        self.sync_session
+            .update(cx, |session, _| session.set_window_active(active));
+        if active && self.last_wake.elapsed() >= ACTIVATION_WAKE_INTERVAL {
+            self.last_wake = Instant::now();
+            self.sync_session.read(cx).wake_all();
+        }
+    }
+
+    fn composer_event(
+        &mut self,
+        event: &crate::composer::Event,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            crate::composer::Event::Closed(message) => {
+                window.push_notification(
+                    Notification::success(message.clone()).delivery(NotificationDelivery::InApp),
+                    cx,
+                );
+                self.replying = None;
+                if self.view == View::Compose {
+                    self.navigate(self.scope.clone(), window, cx);
+                }
+            }
+            // The Drafts & outbox page shows it by itself.
+            crate::composer::Event::NotSent(_) if self.view == View::Compose => {}
+            crate::composer::Event::NotSent(reason) => {
+                self.replying = None;
+                Self::warn_not_sent(reason.clone(), window, cx);
+            }
+            crate::composer::Event::Expand => self.show_compose(cx),
+            crate::composer::Event::Changed => {}
+        }
+        cx.notify();
     }
 
     fn init_demo(&mut self, window: &mut Window, cx: &mut Context<Self>) {

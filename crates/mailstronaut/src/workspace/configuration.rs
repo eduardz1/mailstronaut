@@ -12,6 +12,9 @@ use gpui::{
 use mailstronaut_config::{Appearance, Config, source};
 use mailstronaut_core::{store::browse::Scope, worker::Worker};
 use std::{path::PathBuf, sync::Arc, time::Duration};
+use tokio_util::sync::CancellationToken;
+
+use crate::preferences::{Preferences, values::Snapshot};
 
 use super::{View, Workspace, saving::AttachmentDownload, sync_view};
 
@@ -40,18 +43,54 @@ pub(super) async fn open_shared_store(
         .cloned()
 }
 
+/// A configuration as it was read, with the store it is for.
+struct Loaded {
+    /// Absent as long as no configuration could be read.
+    owner: Option<Arc<Worker>>,
+    config: Result<Option<Config>, source::Error>,
+    ownership: source::Ownership,
+}
+
+impl Loaded {
+    async fn read(
+        path: Option<PathBuf>,
+        owner: Option<Arc<Worker>>,
+        shared: crate::SharedStore,
+        cancel: CancellationToken,
+    ) -> Result<Self, String> {
+        let path = path.ok_or("Unable to locate native Nix configuration.")?;
+        let executable =
+            std::env::current_exe().map_err(|_| "Unable to locate configuration helper.")?;
+        let config = source::load(path.clone(), &executable, &cancel).await;
+        let ownership = tokio::task::spawn_blocking(move || source::ownership(&path))
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or(source::Ownership::Unavailable);
+        let owner = if owner.is_some() || config.is_err() {
+            owner
+        } else {
+            let root = directories::BaseDirs::new()
+                .ok_or("Unable to locate local mail storage.")?
+                .data_local_dir()
+                .join("mailstronaut");
+            Some(open_shared_store(&shared, root).await?)
+        };
+        Ok(Self {
+            owner,
+            config,
+            ownership,
+        })
+    }
+}
+
 impl Workspace {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "One existing atomic configuration adoption path also updates its small preference snapshot"
-    )]
     pub(super) fn load_configuration(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.demo || self.loading_config || self.preferences.read(cx).busy() {
             return;
         }
         self.loading_config = true;
-        self.preferences
-            .update(cx, crate::preferences::Preferences::loading);
+        self.preferences.update(cx, Preferences::loading);
         // An empty mailbox and a mailbox that has yet to be opened must not look alike.
         let opening = self.owner.is_none();
         if opening {
@@ -61,127 +100,114 @@ impl Workspace {
             list.delegate_mut().loading |= opening;
             cx.notify();
         });
-        let path = self.config_path.clone();
-        let owner = self.owner.clone();
-        let shared_store = self.shared_store.clone();
-        let cancel = self.lifetime.child_token();
-        let job = self.runtime.spawn(async move {
-            let path =
-                path.ok_or_else(|| "Unable to locate native Nix configuration.".to_owned())?;
-            let executable =
-                std::env::current_exe().map_err(|_| "Unable to locate configuration helper.")?;
-            let config = source::load(path.clone(), &executable, &cancel).await;
-            let ownership = tokio::task::spawn_blocking(move || source::ownership(&path))
-                .await
-                .ok()
-                .and_then(Result::ok)
-                .unwrap_or(source::Ownership::Unavailable);
-            let owner = if owner.is_some() || config.is_err() {
-                owner
-            } else {
-                let root = directories::BaseDirs::new()
-                    .ok_or("Unable to locate local mail storage.")?
-                    .data_local_dir()
-                    .join("mailstronaut");
-                Some(open_shared_store(&shared_store, root).await?)
-            };
-            Ok::<_, String>((owner, config, ownership))
-        });
+        let job = self.runtime.spawn(Loaded::read(
+            self.config_path.clone(),
+            self.owner.clone(),
+            self.shared_store.clone(),
+            self.lifetime.child_token(),
+        ));
         cx.spawn_in(window, async move |this, cx| {
-            let result = job.await;
+            let loaded = job
+                .await
+                .unwrap_or_else(|_| Err("Unable to open local mail.".into()));
             _ = this.update_in(cx, |this, window, cx| {
                 this.loading_config = false;
                 this.list
                     .update(cx, |list, _| list.delegate_mut().loading = false);
-                let error = match result {
-                    Ok(Ok((owner, config, ownership))) => {
-                        this.startup_error = None;
-                        this.owner = owner;
-                        this.start_search(window, cx);
-                        if this.declaration.apply(config) {
-                            this.retire_open(window, cx);
-                            this.list.update(cx, |list, cx| {
-                                crate::mailbox::replace(list, Vec::new(), window, cx);
-                            });
-                            if let Some(config) = this.declaration.active().cloned() {
-                                this.accounts = config
-                                    .accounts
-                                    .iter()
-                                    .map(|account| account.id.clone())
-                                    .collect();
-                                if match &this.scope {
-                                    Scope::Inbox | Scope::Kept => false,
-                                    Scope::Account(account) | Scope::Folder { account, .. } => {
-                                        !this.accounts.contains(account)
-                                    }
-                                } {
-                                    this.scope = Scope::Inbox;
-                                }
-                                this.browse = crate::mailbox::Browse::default();
-                                let zone =
-                                    crate::mailbox::dates::local_zone(config.time_zone.as_deref());
-                                this.filters.update(cx, |filters, cx| {
-                                    filters.set_zone(zone.clone(), window, cx);
-                                });
-                                let handle = this.handle();
-                                this.reminders.update(cx, |reminders, cx| {
-                                    reminders.configure(&config, handle, zone.clone(), cx);
-                                });
-                                this.list.update(cx, |list, _| {
-                                    list.delegate_mut().time_zone = zone;
-                                });
-                                this.apply_appearance(&config, window, cx);
-                                this.rebuild_accounts(&config, window, cx);
-                                let handle = this.handle();
-                                this.composer.update(cx, |composer, cx| {
-                                    composer.configure(&config, handle, window, cx);
-                                });
-                                this.restart_sync(&config, window, cx);
-                            }
+                match loaded {
+                    Ok(loaded) => this.adopt(loaded, window, cx),
+                    Err(error) => {
+                        this.status.clone_from(&error);
+                        if this.owner.is_none() {
+                            this.startup_error = Some(error.clone());
                         }
-                        if let Some(error) = this.declaration.error() {
-                            this.status = if this.declaration.active().is_some() {
-                                format!("{error}. The last valid configuration remains active.")
-                            } else {
-                                format!("{error}. No accounts have been started.")
-                            };
-                        } else {
-                            this.refresh(window, cx);
-                        }
-                        let snapshot = crate::preferences::values::Snapshot {
-                            path: this.config_path.clone(),
-                            config: this.declaration.active().cloned(),
-                            revision: this.declaration.revision(),
-                            ownership,
-                            error: this.declaration.error().map(|error| error.to_string()),
-                        };
-                        this.preferences.update(cx, |preferences, cx| {
-                            preferences.configure(snapshot, window, cx);
-                        });
-                        if this.declaration.active().is_none() {
-                            this.view = View::Accounts;
-                            this.read_gate.visibility(false);
-                        } else if let Some(target) = this.pending_open.take() {
-                            this.open_notification(target, window, cx);
-                        }
-                        None
+                        this.preferences
+                            .update(cx, |preferences, cx| preferences.failed(error, cx));
                     }
-                    Ok(Err(error)) => Some(error),
-                    Err(_) => Some("Unable to open local mail.".into()),
-                };
-                if let Some(error) = error {
-                    this.status.clone_from(&error);
-                    if this.owner.is_none() {
-                        this.startup_error = Some(error.clone());
-                    }
-                    this.preferences
-                        .update(cx, |preferences, cx| preferences.failed(error, cx));
                 }
                 cx.notify();
             });
         })
         .detach();
         cx.notify();
+    }
+
+    /// Go over to what was read. The last valid configuration stays when this one is not.
+    fn adopt(&mut self, loaded: Loaded, window: &mut Window, cx: &mut Context<Self>) {
+        self.startup_error = None;
+        self.owner = loaded.owner;
+        self.start_search(window, cx);
+        if self.declaration.apply(loaded.config) {
+            self.retire_open(window, cx);
+            self.list.update(cx, |list, cx| {
+                crate::mailbox::replace(list, Vec::new(), window, cx);
+            });
+            if let Some(config) = self.declaration.active().cloned() {
+                self.apply(&config, window, cx);
+            }
+        }
+        if let Some(problem) = self.configuration_problem() {
+            self.status = problem;
+        } else {
+            self.refresh(window, cx);
+        }
+        let snapshot = Snapshot {
+            path: self.config_path.clone(),
+            config: self.declaration.active().cloned(),
+            revision: self.declaration.revision(),
+            ownership: loaded.ownership,
+            error: self.declaration.error().map(|error| error.to_string()),
+        };
+        self.preferences.update(cx, |preferences, cx| {
+            preferences.configure(snapshot, window, cx);
+        });
+        if self.declaration.active().is_none() {
+            self.view = View::Accounts;
+            self.read_gate.visibility(false);
+        } else if let Some(target) = self.pending_open.take() {
+            self.open_notification(target, window, cx);
+        }
+    }
+
+    /// Hand a new configuration to everything that depends on it.
+    fn apply(&mut self, config: &Arc<Config>, window: &mut Window, cx: &mut Context<Self>) {
+        self.accounts = config
+            .accounts
+            .iter()
+            .map(|account| account.id.clone())
+            .collect();
+        if let Scope::Account(account) | Scope::Folder { account, .. } = &self.scope
+            && !self.accounts.contains(account)
+        {
+            self.scope = Scope::Inbox;
+        }
+        self.browse = crate::mailbox::Browse::default();
+        let zone = crate::mailbox::dates::local_zone(config.time_zone.as_deref());
+        self.filters.update(cx, |filters, cx| {
+            filters.set_zone(zone.clone(), window, cx);
+        });
+        let handle = self.handle();
+        self.reminders.update(cx, |reminders, cx| {
+            reminders.configure(config, handle.clone(), zone.clone(), cx);
+        });
+        self.list
+            .update(cx, |list, _| list.delegate_mut().time_zone = zone);
+        self.apply_appearance(config, window, cx);
+        self.rebuild_accounts(config, window, cx);
+        self.composer.update(cx, |composer, cx| {
+            composer.configure(config, handle, window, cx);
+        });
+        self.restart_sync(config, window, cx);
+    }
+
+    /// What is wrong with the configuration file, and what that means for the accounts.
+    fn configuration_problem(&self) -> Option<String> {
+        let error = self.declaration.error()?;
+        Some(if self.declaration.active().is_some() {
+            format!("{error}. The last valid configuration remains active.")
+        } else {
+            format!("{error}. No accounts have been started.")
+        })
     }
 
     fn rebuild_accounts(
@@ -292,25 +318,84 @@ impl Workspace {
         self.announcer = self.sync_session.read(cx).announcer();
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "Declarative Kit settings composition delegates all field behavior to existing preference components."
-    )]
     pub(super) fn account_settings(&self, cx: &Context<Self>) -> impl IntoElement {
+        let settings = Settings::new(("mail-settings", self.declaration.revision()))
+            .default_selected_index(self.preferences.read(cx).page_after_reload())
+            .sidebar_width(px(220.))
+            .page(self.general_settings(cx))
+            .pages(
+                self.account_views
+                    .iter()
+                    .map(|view| crate::accounts::AccountPane::page(view, cx)),
+            )
+            .page(crate::onboarding::Onboarding::page(&self.onboarding));
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(div().flex_1().min_h_0().child(settings))
+            .child(Preferences::footer(&self.preferences, cx))
+    }
+
+    fn general_settings(&self, cx: &Context<Self>) -> SettingPage {
+        let preferences = &self.preferences;
+        let page = SettingPage::new("General").resettable(false);
+        let page = if self.declaration.active().is_some() {
+            let meaning = self
+                .meaning
+                .as_ref()
+                .map(crate::mail_semantic::Meaning::state);
+            let translation = crate::translation::Translation::installed(self.runtime.handle());
+            page.group(Preferences::appearance(preferences, cx))
+                .group(Preferences::sync(preferences, cx))
+                .group(Preferences::notifications(preferences, cx))
+                .group(Preferences::priority(preferences, cx, meaning))
+                .group(Preferences::spelling(preferences, cx))
+                .group(Preferences::translation(
+                    preferences,
+                    translation.as_deref(),
+                    cx,
+                ))
+                .group(Preferences::pictures(preferences, cx))
+                .group(Preferences::assistants(preferences, cx))
+                .group(Preferences::times(preferences, cx))
+        } else {
+            page.group(Preferences::setup(preferences, cx))
+        };
+        // Only a problem is worth a group of its own.
+        let problem = self.configuration_problem().or_else(|| {
+            self.account_views.is_empty().then(|| {
+                "No accounts are active. Add an account here or in your Nix declaration.".into()
+            })
+        });
+        let page = if let Some(problem) = problem {
+            page.group(
+                SettingGroup::new().title("Account status").item(
+                    SettingItem::render(move |_, _, _| div().text_sm().child(problem.clone()))
+                        .keywords(["accounts", "status", "errors", "reload"]),
+                ),
+            )
+        } else {
+            page
+        };
+        page.group(self.configuration_group(cx))
+    }
+
+    /// Where the configuration comes from, and reading or exporting it.
+    fn configuration_group(&self, cx: &Context<Self>) -> SettingGroup {
         let loading = self.loading_config;
         let reload_disabled = loading || self.demo || self.preferences.read(cx).busy();
+        let export_disabled = self.declaration.active().is_none() || loading;
         let workspace = cx.entity().downgrade();
         let export_workspace = workspace.clone();
-        let export_disabled = self.declaration.active().is_none() || loading;
-        let config = self.declaration.active();
         let ownership = self.preferences.read(cx).ownership_label();
         let source_details = self.preferences.clone();
-        let configuration = SettingGroup::new()
+        SettingGroup::new()
             .title("Configuration file")
             .description(ownership)
             .item(
                 SettingItem::render(move |_, _, cx| {
-                    crate::preferences::Preferences::source_details(&source_details, cx)
+                    Preferences::source_details(&source_details, cx)
                 })
                 .keywords([
                     "source",
@@ -350,100 +435,7 @@ impl Workspace {
                         })
                 })
                 .keywords(["export", "Nix", "Home Manager", "snapshot"]),
-            );
-        let general = SettingPage::new("General").resettable(false);
-        let general = if config.is_some() {
-            general
-                .group(crate::preferences::Preferences::appearance(
-                    &self.preferences,
-                    cx,
-                ))
-                .group(crate::preferences::Preferences::sync(&self.preferences, cx))
-                .group(crate::preferences::Preferences::notifications(
-                    &self.preferences,
-                    cx,
-                ))
-                .group(crate::preferences::Preferences::priority(
-                    &self.preferences,
-                    cx,
-                    self.meaning
-                        .as_ref()
-                        .map(crate::mail_semantic::Meaning::state),
-                ))
-                .group(crate::preferences::Preferences::spelling(
-                    &self.preferences,
-                    cx,
-                ))
-                .group(crate::preferences::Preferences::translation(
-                    &self.preferences,
-                    crate::translation::Translation::installed(self.runtime.handle()).as_deref(),
-                    cx,
-                ))
-                .group(crate::preferences::Preferences::pictures(
-                    &self.preferences,
-                    cx,
-                ))
-                .group(crate::preferences::Preferences::assistants(
-                    &self.preferences,
-                    cx,
-                ))
-                .group(crate::preferences::Preferences::times(
-                    &self.preferences,
-                    cx,
-                ))
-        } else {
-            general.group(crate::preferences::Preferences::setup(
-                &self.preferences,
-                cx,
-            ))
-        };
-        // Only a problem is worth a group of its own.
-        let status = self.declaration.error().map_or_else(
-            || {
-                self.account_views.is_empty().then(|| {
-                    "No accounts are active. Add an account here or in your Nix declaration."
-                        .to_owned()
-                })
-            },
-            |error| {
-                Some(if config.is_some() {
-                    format!("{error}. The last valid configuration remains active.")
-                } else {
-                    format!("{error}. No accounts have been started.")
-                })
-            },
-        );
-        let general = if let Some(status) = status {
-            general.group(
-                SettingGroup::new().title("Account status").item(
-                    SettingItem::render(move |_, _, _| div().text_sm().child(status.clone()))
-                        .keywords(["accounts", "status", "errors", "reload"]),
-                ),
             )
-        } else {
-            general
-        };
-        let general = general.group(configuration);
-        let editor = self.preferences.read(cx);
-        let settings = Settings::new(("mail-settings", self.declaration.revision()))
-            .default_selected_index(editor.page_after_reload())
-            .sidebar_width(px(220.))
-            .page(general)
-            .pages(
-                self.account_views
-                    .iter()
-                    .map(|view| crate::accounts::AccountPane::page(view, cx)),
-            )
-            .page(crate::onboarding::Onboarding::page(&self.onboarding));
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(div().flex_1().min_h_0().child(settings))
-            .child(crate::preferences::Preferences::footer(
-                &self.preferences,
-                cx,
-            ))
     }
 
     pub(super) fn export_configuration(&self, window: &Window, cx: &Context<Self>) {
