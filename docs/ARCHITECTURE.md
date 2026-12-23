@@ -238,6 +238,8 @@ UIDPLUS behavior is absent, show the limitation rather than risk unrelated mail.
 Archive removes an inbox label/membership or moves to the account's configured
 Archive; it does not hard-delete messages. In an account without an Archive folder the first
 archived message creates one, next to Sent, Trash or Drafts, once its Undo window has passed.
+When the open conversation is archived, trashed or moved, the next one in the list opens, or
+the previous one at the end. That counts as opening it, so it is marked read like any other.
 If the server refuses, the message returns to its folder and the refusal is shown. Trash is reversible; permanent purge
 is a separate explicit action and outside the first implementation slice.
 
@@ -282,14 +284,16 @@ Eligibility is evaluated against current state at every query:
 
 ```text
 message is in an inbox membership
-AND message is currently unread
 AND analysis says priority with sufficient validated confidence
-AND priority_started_at <= now < priority_expires_at
-AND read_cleared_at IS NULL AND dismissed_at IS NULL
+AND now < priority_until AND not dismissed
+AND no later message of ours is in the conversation's Sent folder
+AND (message is unread OR it has an accepted deadline)
 ```
 
-Set `read_cleared_at` on the first observed read after analysis (including read on
-another device or immediately before an in-flight analysis result commits). Marking
+Mail with a deadline therefore stays in the group after it was read, until the deadline
+passes, it is answered or it is dismissed. Any other message leaves the group for good on
+the first observed read after analysis (including read on another device or immediately
+before an in-flight analysis result commits). Marking
 unread later does not revive that old priority decision. A genuinely new unread
 message in the conversation can make the conversation priority again. Commit model
 results only if body/config revisions still match, then recheck read/dismissed
@@ -326,13 +330,14 @@ introduced without conflating it with original text or changing analysis records
 
 Under each preview show a small deadline box only when a date/action association
 is supported by an exact source span: “Due tomorrow · 28 Oct” or “Due 28 Oct,
-11:00 Europe/Paris”. The reader also shows the source quote, timezone assumption,
-and edit/dismiss controls. Never infer a deadline from an arbitrary date alone.
-An expired box may remain in the message reader as “Deadline passed”; remove it
-from active priority. The reader's deadline correction keeps one user-selected
+11:00 Europe/Paris”. The box is shown in every list the conversation is in. The reader says
+what a message wants in one line, such as “Reply by tomorrow”, with Remind me, Change date and
+Dismiss beside it. The source quote, timezone assumption and other reasons are in that line's
+tooltip and accessible name. Never infer a deadline from an arbitrary date alone.
+A passed deadline reads “Was due yesterday” in the reader and leaves active priority. The reader's deadline correction keeps one user-selected
 deadline per original, including its timezone and fixed instant. It survives
-resync, reanalysis and cache clearing. A correction may change an active expiry.
-Read, dismissed, expired and ordinary messages stay out of priority. Setting a
+resync, reanalysis and cache clearing. A corrected date counts for read, expired and ordinary
+inbox messages too, since the reader asked for it. Dismissed messages stay out of priority. Setting a
 deadline does not schedule a reminder.
 
 ## 7. Remind me and background lifecycle

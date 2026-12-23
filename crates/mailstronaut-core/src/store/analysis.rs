@@ -55,8 +55,6 @@ pub struct CorrectDeadline {
     pub time: Option<NaiveTime>,
     /// The timezone used to interpret the selection.
     pub zone: Tz,
-    /// When the user submitted the correction, in Unix seconds.
-    pub now: i64,
 }
 
 impl CorrectDeadline {
@@ -154,6 +152,8 @@ pub struct AnalysisResult {
 pub struct PriorityItem {
     /// Canonical message ID.
     pub id: i64,
+    /// The conversation it belongs to, once mail has been grouped.
+    pub conversation: Option<i64>,
     /// When priority ends.
     pub expires_at: i64,
     /// The accepted deadline, if there is one.
@@ -161,10 +161,19 @@ pub struct PriorityItem {
 }
 
 const IN_INBOX: &str = "EXISTS(SELECT 1 FROM effective_memberships s JOIN folders f ON f.id=s.folder_id AND f.account_id=s.account_id AND f.uidvalidity=s.uidvalidity WHERE s.message_id=m.id AND s.account_id=m.account_id AND f.is_inbox=1 AND s.seen=0)";
+const IN_INBOX_READ_OR_NOT: &str = "EXISTS(SELECT 1 FROM effective_memberships s JOIN folders f ON f.id=s.folder_id AND f.account_id=s.account_id AND f.uidvalidity=s.uidvalidity WHERE s.message_id=m.id AND s.account_id=m.account_id AND f.is_inbox=1)";
+/// A later message of the conversation in Sent: the reader has dealt with this one.
+const ANSWERED: &str = "EXISTS(SELECT 1 FROM conversation_members mine
+ JOIN conversation_members other ON other.account_id=mine.account_id AND other.conversation_id=mine.conversation_id
+ JOIN messages reply ON reply.id=other.message_id AND reply.received_at>m.received_at
+ JOIN memberships s ON s.message_id=reply.id AND s.account_id=reply.account_id
+ JOIN folders f ON f.id=s.folder_id AND f.role='sent'
+ WHERE mine.account_id=m.account_id AND mine.message_id=m.id)";
 
 impl Store {
-    /// Save user evidence independently of automatic analysis. A correction can
-    /// change an active priority deadline but cannot start or restart priority.
+    /// Save user evidence independently of automatic analysis. A date the reader chose is
+    /// one to be reminded of, whether or not the message was read, but never brings back
+    /// one that was dismissed.
     /// # Errors
     /// Rejects invalid civil times and originals no longer in the declared account.
     pub fn correct_deadline(
@@ -174,21 +183,25 @@ impl Store {
         let corrected = edit.resolve().ok_or(Error::InvalidInput)?;
         let due = corrected.time.map_or_else(
             || corrected.date.to_string(),
-            |time| format!("{} {}", corrected.date, time.format("%H:%M")),
+            |time| format!("{}T{}", corrected.date, time.format("%H:%M")),
         );
         let count = self.connection.execute(
             &format!(
                 "INSERT INTO deadline_corrections(message_id,data,due,priority_until)
-                 SELECT m.id,?3,?4,CASE WHEN m.read_cleared=0 AND a.dismissed=0 AND {IN_INBOX}
-                   AND (CASE WHEN c.message_id IS NULL THEN a.expires_at ELSE c.priority_until END)>?5
-                   THEN ?6 END
+                 SELECT m.id,?3,?4,CASE WHEN COALESCE(a.dismissed,0)=0 AND {IN_INBOX_READ_OR_NOT}
+                   THEN ?5 END
                  FROM messages m LEFT JOIN analysis a ON a.message_id=m.id
-                 LEFT JOIN deadline_corrections c ON c.message_id=m.id
                  WHERE m.account_id=?1 AND m.id=?2
                  ON CONFLICT(message_id) DO UPDATE SET data=excluded.data,due=excluded.due,
                    priority_until=excluded.priority_until"
             ),
-            params![edit.account, edit.message, serde_json::to_string(&corrected)?, due, edit.now, corrected.ends_at],
+            params![
+                edit.account,
+                edit.message,
+                serde_json::to_string(&corrected)?,
+                due,
+                corrected.ends_at
+            ],
         )?;
         if count == 0 {
             return Err(Error::MissingMessage);
@@ -208,7 +221,8 @@ impl Store {
             .connection
             .query_row(
                 "SELECT c.data FROM deadline_corrections c JOIN messages m ON m.id=c.message_id
-             WHERE m.account_id=?1 AND m.id=?2",
+             WHERE m.account_id=?1 AND m.id=?2 AND NOT EXISTS(
+                 SELECT 1 FROM analysis a WHERE a.message_id=m.id AND a.dismissed=1)",
                 params![account, message],
                 |row| row.get(0),
             )
@@ -343,8 +357,9 @@ impl Store {
         Ok(())
     }
 
-    /// The priority group right now, soonest to expire first. Reading is final: an original
-    /// marked read once stays out of the group even if it is later marked unread.
+    /// The priority group right now, soonest to expire first. A message with a deadline stays
+    /// until that passes, it is answered or it is dismissed. For any other, reading is final:
+    /// marked read once, it stays out of the group even if it is later marked unread.
     /// # Errors
     /// Rejects invalid limits and reports storage failures.
     pub fn priority_items(
@@ -366,9 +381,11 @@ impl Store {
                 JOIN analysis a ON a.message_id=c.message_id
                WHERE c.priority_until>?2 AND a.dismissed=0
              )
-             SELECT m.id,active.ends_at,active.due FROM active JOIN messages m ON m.id=active.message_id
-             WHERE m.read_cleared=0
-             AND m.account_id IN (SELECT value FROM json_each(?1)) AND {IN_INBOX}
+             SELECT m.id,active.ends_at,active.due,g.conversation_id FROM active JOIN messages m ON m.id=active.message_id
+             LEFT JOIN conversation_members g ON g.account_id=m.account_id AND g.message_id=m.id
+             WHERE m.account_id IN (SELECT value FROM json_each(?1))
+             AND (active.due IS NOT NULL AND {IN_INBOX_READ_OR_NOT} OR m.read_cleared=0 AND {IN_INBOX})
+             AND NOT {ANSWERED}
              ORDER BY active.ends_at,m.id DESC LIMIT ?3"
         ))?;
         query
@@ -379,6 +396,7 @@ impl Store {
                         id: row.get(0)?,
                         expires_at: row.get(1)?,
                         due: row.get(2)?,
+                        conversation: row.get(3)?,
                     })
                 },
             )?
@@ -444,7 +462,7 @@ impl Store {
     pub fn analysis_data(&self, message: i64) -> Result<Option<String>, Error> {
         self.connection
             .query_row(
-                "SELECT data FROM analysis WHERE message_id=?1",
+                "SELECT data FROM analysis WHERE message_id=?1 AND dismissed=0",
                 [message],
                 |row| row.get(0),
             )
@@ -536,13 +554,21 @@ mod tests {
     }
 
     fn give_priority(fixture: &mut Fixture, id: i64, expires_at: i64) {
+        rank(fixture, id, expires_at, None);
+    }
+
+    fn give_deadline(fixture: &mut Fixture, id: i64, expires_at: i64) {
+        rank(fixture, id, expires_at, Some("2026-11-15".into()));
+    }
+
+    fn rank(fixture: &mut Fixture, id: i64, expires_at: i64, due: Option<String>) {
         fixture
             .store
             .store_analysis(&[AnalysisResult {
                 id,
                 policy: 1,
                 expires_at: Some(expires_at),
-                due: Some("2026-11-15".into()),
+                due,
                 data: "{}".into(),
             }])
             .expect("result");
@@ -631,7 +657,7 @@ mod tests {
         let later = cache(&mut fixture, inbox, 1, false, 1_000);
         let sooner = cache(&mut fixture, inbox, 2, false, 1_000);
         give_priority(&mut fixture, later, 9_000);
-        give_priority(&mut fixture, sooner, 5_000);
+        give_deadline(&mut fixture, sooner, 5_000);
         assert_eq!(group(&fixture, 1_000), [sooner, later]);
         assert_eq!(group(&fixture, 4_999), [sooner, later]);
         assert_eq!(group(&fixture, 5_000), [later], "the end is exclusive");
@@ -669,6 +695,53 @@ mod tests {
         // A result arriving late cannot bring it back either.
         give_priority(&mut fixture, id, 9_000);
         assert_eq!(group(&fixture, 1_000), Vec::<i64>::new());
+    }
+
+    #[test]
+    fn a_deadline_stays_after_reading_until_it_passes_is_dismissed_or_answered() {
+        use mailstronaut_mail::imap::FlagChange;
+        let mut fixture = fixture();
+        let inbox = fixture.inbox;
+        let ids = [1, 2, 3].map(|uid| cache(&mut fixture, inbox, uid, false, 1_000));
+        for id in ids {
+            give_deadline(&mut fixture, id, 5_000);
+            fixture
+                .store
+                .set_flag("a", id, FlagChange::Seen, true, CONTEXT)
+                .expect("read");
+        }
+        let [kept, dismissed, answered] = ids;
+        assert_eq!(group(&fixture, 1_000), [answered, dismissed, kept]);
+        assert_eq!(group(&fixture, 5_000), Vec::<i64>::new(), "passed");
+        fixture.store.dismiss_priority(dismissed).expect("dismiss");
+        assert_eq!(group(&fixture, 1_000), [answered, kept]);
+
+        let sent = fixture
+            .store
+            .ensure_folder("a", "Sent", false)
+            .expect("folder")
+            .id;
+        fixture
+            .store
+            .select_folder("a", sent, NonZeroU32::new(42).expect("namespace"))
+            .expect("generation");
+        fixture
+            .store
+            .assign_folder_roles(
+                "a",
+                &[("Sent".into(), super::super::mailbox::FolderRole::Sent)],
+            )
+            .expect("role");
+        let reply = cache(&mut fixture, sent, 9, true, 2_000);
+        fixture
+            .store
+            .connection
+            .execute_batch(&format!(
+                "INSERT INTO conversations(id,account_id) VALUES(77,'a');
+                 INSERT INTO conversation_members VALUES('a',{answered},77),('a',{reply},77);"
+            ))
+            .expect("conversation");
+        assert_eq!(group(&fixture, 1_000), [kept]);
     }
 
     #[test]
@@ -776,14 +849,13 @@ mod tests {
         assert!(fixture.store.new_inbox_mail("a", None, 0, 0).is_err());
     }
 
-    fn correction(message: i64, now: i64) -> CorrectDeadline {
+    fn correction(message: i64) -> CorrectDeadline {
         CorrectDeadline {
             account: "a".into(),
             message,
             date: NaiveDate::from_ymd_opt(2026, 10, 25).expect("date"),
             time: None,
             zone: chrono_tz::Europe::Paris,
-            now,
         }
     }
 
@@ -795,7 +867,7 @@ mod tests {
         let id = cache(&mut fixture, inbox, 1, false, now);
         let unowned = cache(&mut fixture, inbox, 2, false, now);
         give_priority(&mut fixture, id, now + 100);
-        let edit = correction(id, now);
+        let edit = correction(id);
         let corrected = fixture
             .store
             .correct_deadline(&edit)
@@ -813,6 +885,7 @@ mod tests {
             items,
             [PriorityItem {
                 id,
+                conversation: None,
                 expires_at: end,
                 due: Some("2026-10-25".into())
             }]
@@ -847,7 +920,7 @@ mod tests {
     }
 
     #[test]
-    fn corrections_never_start_priority_for_expired_dismissed_or_read_originals() {
+    fn a_date_the_reader_chose_counts_unless_the_message_was_dismissed() {
         let mut fixture = fixture();
         let inbox = fixture.inbox;
         let now = 1_792_908_000;
@@ -861,16 +934,16 @@ mod tests {
         for id in [expired, dismissed, read] {
             fixture
                 .store
-                .correct_deadline(&correction(id, now))
+                .correct_deadline(&correction(id))
                 .expect("save evidence");
             give_priority(&mut fixture, id, now + 9000);
         }
-        assert_eq!(group(&fixture, now), Vec::<i64>::new());
+        assert_eq!(group(&fixture, now), [read, expired]);
     }
 
     #[test]
     fn an_explicit_time_in_a_dst_fold_or_gap_is_rejected() {
-        let mut edit = correction(1, 0);
+        let mut edit = correction(1);
         edit.time = NaiveTime::from_hms_opt(2, 30, 0);
         assert_eq!(edit.resolve(), None);
         edit.date = NaiveDate::from_ymd_opt(2026, 3, 29).expect("gap date");

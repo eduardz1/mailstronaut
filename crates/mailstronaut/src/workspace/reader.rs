@@ -58,7 +58,7 @@ impl Workspace {
             .when_some(self.opened_message.as_ref(), |view, message| {
                 view.child(self.received_attachments(message, cx))
                     .child(self.remote_attachments(cx))
-                    .child(self.analysis_notes(cx))
+                    .children(self.attention(cx))
             })
             .when(!self.reader_notice.is_empty(), |view| {
                 view.child(
@@ -307,44 +307,6 @@ impl Workspace {
             })
     }
 
-    /// Why this message was flagged, and each date found with the words it came from. Mail
-    /// is untrusted, so the quote is shown as plain text and only ever as a quote.
-    fn analysis_notes(&self, cx: &Context<Self>) -> impl IntoElement {
-        let notes: Vec<String> = self
-            .opened_analysis
-            .as_ref()
-            .filter(|_| self.corrected_deadline.is_none())
-            .map_or_else(Vec::new, |analysis| {
-                crate::mail_priority::explanation(analysis)
-                    .into_iter()
-                    .chain(crate::mail_priority::deadline_notes(analysis))
-                    .collect()
-            });
-        let controls = self.deadline_controls(cx);
-        div()
-            .flex_none()
-            .when(!notes.is_empty() || controls.is_some(), |view| {
-                view.mx_6()
-                    .my_3()
-                    .px_4()
-                    .py_2()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .rounded(cx.theme().radius)
-                    .bg(cx.theme().muted)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .children(notes.into_iter().enumerate().map(|(index, note)| {
-                                Label::new(note).id(("analysis-note", index)).text_sm()
-                            })),
-                    )
-                    .children(controls)
-            })
-    }
-
     fn command(
         &self,
         id: &'static str,
@@ -510,15 +472,14 @@ impl Workspace {
             )
     }
 
-    fn remind_control(&self, row: &Row, cx: &Context<Self>) -> impl IntoElement {
-        let workspace = cx.entity().downgrade();
+    fn remind_control(&self, row: &Row, cx: &Context<Self>) -> impl IntoElement + use<> {
         let scheduled = self.reminders.read(cx).is_scheduled(&row.account, row.id);
         let name = if scheduled {
             "Reminder set"
         } else {
             "Remind me"
         };
-        Button::new("remind-me")
+        let button = Button::new("remind-me")
             .ghost()
             .icon(if scheduled {
                 AssetIcon::AlarmClockCheck
@@ -527,34 +488,42 @@ impl Workspace {
             })
             .selected(scheduled)
             .accessibility_label(name)
-            .tooltip(name)
-            .disabled(self.demo)
-            .dropdown_menu(move |menu, _, _| {
-                let preset = |menu: gpui::component::menu::PopupMenu,
-                              label: &'static str,
-                              when: When| {
+            .tooltip(name);
+        self.remind_menu(button, cx)
+    }
+
+    /// When to be reminded of the open message, under any button.
+    pub(super) fn remind_menu(
+        &self,
+        button: Button,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let workspace = cx.entity().downgrade();
+        button.disabled(self.demo).dropdown_menu(move |menu, _, _| {
+            let preset =
+                |menu: gpui::component::menu::PopupMenu, label: &'static str, when: When| {
                     let workspace = workspace.clone();
                     menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
                         _ = workspace.update(cx, |this, cx| this.remind_open(&when, window, cx));
                     }))
                 };
-                let menu = preset(menu, "In one hour", When::Hour);
-                let menu = preset(menu, "This evening", When::Evening);
-                let menu = preset(menu, "Tomorrow morning", When::Tomorrow);
-                let workspace = workspace.clone();
-                menu.item(
-                    PopupMenuItem::new("Pick a time…").on_click(move |_, window, cx| {
-                        _ = workspace.update(cx, |this, cx| {
-                            if let Some(row) = &this.selected {
-                                let (account, id) = (row.account.clone(), row.id);
-                                this.reminders.update(cx, |reminders, cx| {
-                                    reminders.ask_custom(account, id, window, cx);
-                                });
-                            }
-                        });
-                    }),
-                )
-            })
+            let menu = preset(menu, "In one hour", When::Hour);
+            let menu = preset(menu, "This evening", When::Evening);
+            let menu = preset(menu, "Tomorrow morning", When::Tomorrow);
+            let workspace = workspace.clone();
+            menu.item(
+                PopupMenuItem::new("Pick a time…").on_click(move |_, window, cx| {
+                    _ = workspace.update(cx, |this, cx| {
+                        if let Some(row) = &this.selected {
+                            let (account, id) = (row.account.clone(), row.id);
+                            this.reminders.update(cx, |reminders, cx| {
+                                reminders.ask_custom(account, id, window, cx);
+                            });
+                        }
+                    });
+                }),
+            )
+        })
     }
 
     /// Commands few people need often enough for a button of their own.

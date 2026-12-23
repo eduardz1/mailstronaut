@@ -12,6 +12,7 @@ gpui::assets::icon_assets!(
         Archive,
         AtSign,
         Ban,
+        CircleAlert,
         Download,
         Ellipsis,
         ExternalLink,

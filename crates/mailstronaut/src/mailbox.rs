@@ -21,7 +21,7 @@ use gpui::{
     Role, StatefulInteractiveElement as _, Styled as _, StyledText, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use mailstronaut_core::store::mailbox::FolderRole;
+use mailstronaut_core::store::{analysis::PriorityItem, mailbox::FolderRole};
 use mailstronaut_mail::imap::FlagChange;
 use mailstronaut_search::excerpt::BodyExcerpt;
 
@@ -44,8 +44,6 @@ pub struct Row {
     /// This original's own flags, separate from the group's unread count.
     pub seen: bool,
     pub starred: bool,
-    /// The deadline that keeps it in the priority group, as an ISO local date and time.
-    pub due: Option<String>,
     /// When it leaves the priority group, if it is in it.
     pub expires_at: Option<i64>,
 }
@@ -65,7 +63,6 @@ impl From<mailstronaut_core::store::conversations::Summary> for Row {
             received_at: row.latest.received_at,
             seen: row.latest.seen,
             starred: row.latest.starred,
-            due: None,
             expires_at: None,
         }
     }
@@ -183,20 +180,30 @@ pub fn display_text(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
-/// A stored deadline as a person says it, relative to today in the same zone.
+/// The day of a deadline as a person says it, relative to today in the same zone.
+pub fn due_day(date: chrono::NaiveDate, today: chrono::NaiveDate) -> String {
+    match (date - today).num_days() {
+        0 => "today".to_owned(),
+        1 => "tomorrow".to_owned(),
+        -1 => "yesterday".to_owned(),
+        _ => date.format("%-d %b").to_string(),
+    }
+}
+
+/// A stored deadline, which is an ISO local date with or without a time.
 pub fn due_label(due: &str, today: chrono::NaiveDate) -> String {
     let (date, time) = due
-        .split_once('T')
+        .split_once(['T', ' '])
         .map_or((due, None), |(date, time)| (date, Some(time)));
     let Ok(date) = date.parse::<chrono::NaiveDate>() else {
         return "Has a deadline".into();
     };
-    let day = match (date - today).num_days() {
-        0 => "today".to_owned(),
-        1 => "tomorrow".to_owned(),
-        _ => date.format("%-d %b").to_string(),
-    };
-    time.map_or_else(|| format!("Due {day}"), |time| format!("Due {day}, {time}"))
+    let day = due_day(date, today);
+    let due = if date < today { "Was due" } else { "Due" };
+    time.map_or_else(
+        || format!("{due} {day}"),
+        |time| format!("{due} {day}, {time}"),
+    )
 }
 
 pub fn addresses(addresses: &[mailstronaut_core::mime::Mailbox]) -> String {
@@ -254,6 +261,9 @@ pub type ShowAll = Rc<dyn Fn(&mut Window, &mut App)>;
 #[derive(Default)]
 pub struct Priority {
     pub rows: Vec<Row>,
+    /// Everything that needs attention, listed at the top or not: deadlines are shown
+    /// wherever their mail is.
+    pub items: Vec<PriorityItem>,
     pub more: bool,
 }
 
@@ -295,6 +305,34 @@ pub struct Rows {
 }
 
 impl Rows {
+    fn waiting<'a>(&'a self, row: &Row) -> impl Iterator<Item = &'a PriorityItem> + use<'a> {
+        let (id, conversation) = (row.id, row.conversation);
+        self.priority.items.iter().filter(move |item| {
+            item.id == id || item.conversation.is_some() && item.conversation == conversation
+        })
+    }
+
+    /// The nearest deadline in this row's conversation.
+    pub fn due<'a>(&'a self, row: &Row) -> Option<&'a str> {
+        self.waiting(row).find_map(|item| item.due.as_deref())
+    }
+
+    /// What to read once `open` has left the list: the next conversation, else the previous.
+    pub fn neighbour(&self, open: &Row) -> Option<IndexPath> {
+        let places = || {
+            (0..=self.mailbox_section() + 1).flat_map(|section| {
+                (0..self.section(section).len())
+                    .map(move |row| IndexPath::new(row).section(section))
+            })
+        };
+        let gone = |place: &IndexPath| self.row(*place).is_some_and(|row| row.same_group(open));
+        let here = places().position(|place| gone(&place))?;
+        places()
+            .skip(here)
+            .find(|place| !gone(place))
+            .or_else(|| places().take(here).last())
+    }
+
     pub fn current(&self, target: &Row) -> Option<&Row> {
         self.items
             .iter()
@@ -358,7 +396,6 @@ impl Rows {
         }
         if let Some(row) = rows.iter().find(|row| row.same_group(open)) {
             let mut row = row.clone();
-            row.due.clone_from(&old.due);
             row.expires_at = old.expires_at;
             group.rows.insert(index.min(group.rows.len()), row);
         }
@@ -576,7 +613,7 @@ impl ListDelegate for Rows {
     ) -> Option<Self::Item> {
         let row = self.row(index)?;
         let today = mailbox_today(&self.time_zone);
-        let due = row.due.as_deref().map(|due| due_label(due, today));
+        let due = self.due(row).map(|due| due_label(due, today));
         let priority = index.section < self.mailbox_section();
         let received = short_date(row.received_at, &self.time_zone, today);
         let account = self.account_names.get(&row.account).cloned();
@@ -817,7 +854,7 @@ pub fn mailbox_today(zone: &str) -> chrono::NaiveDate {
 
 #[cfg(test)]
 mod tests {
-    use super::{Priority, Row, Rows, cut_group, date, display_text, due_label};
+    use super::{Priority, PriorityItem, Row, Rows, cut_group, date, display_text, due_label};
     use gpui::px;
     use std::collections::HashMap;
 
@@ -835,7 +872,6 @@ mod tests {
             received_at: id,
             seen: false,
             starred: false,
-            due: None,
             expires_at: None,
         }
     }
@@ -844,7 +880,6 @@ mod tests {
     fn an_open_message_keeps_its_place_in_the_group_until_another_is_opened() {
         let mut shown = Rows::default();
         shown.priority.rows = vec![row("a", 1, None), row("a", 2, None), row("a", 3, None)];
-        shown.priority.rows[1].due = Some("2999-01-01".into());
         let mailbox = [1, 2, 3].map(|id| {
             let mut row = row("a", id, None);
             row.seen = id == 2;
@@ -852,14 +887,13 @@ mod tests {
         });
         let group = || Priority {
             rows: vec![row("a", 1, None), row("a", 3, None)],
-            more: false,
+            ..Priority::default()
         };
         let ids = |group: &Priority| group.rows.iter().map(|row| row.id).collect::<Vec<_>>();
         let mut kept = group();
         shown.keep_open(&row("a", 2, None), &mut kept, &mailbox);
         assert_eq!(ids(&kept), [1, 2, 3]);
         assert!(kept.rows[1].seen, "it shows as read");
-        assert!(kept.rows[1].due.is_some());
         let mut other = group();
         shown.keep_open(&row("a", 3, None), &mut other, &mailbox);
         assert_eq!(ids(&other), [1, 3]);
@@ -871,6 +905,43 @@ mod tests {
             [1, 3],
             "an expired one leaves even while open"
         );
+    }
+
+    #[test]
+    fn a_deadline_shows_on_every_row_of_its_conversation() {
+        let rows = Rows {
+            priority: Priority {
+                items: vec![PriorityItem {
+                    id: 1,
+                    conversation: Some(10),
+                    due: Some("2026-11-15".into()),
+                    expires_at: 0,
+                }],
+                ..Priority::default()
+            },
+            ..Rows::default()
+        };
+        assert_eq!(rows.due(&row("a", 1, None)), Some("2026-11-15"));
+        assert_eq!(rows.due(&row("a", 2, Some(10))), Some("2026-11-15"));
+        assert_eq!(rows.due(&row("a", 2, None)), None);
+    }
+
+    #[test]
+    fn what_follows_a_moved_message_is_the_next_one_else_the_one_before() {
+        let mut rows = Rows {
+            items: vec![row("a", 3, None), row("a", 4, None)],
+            ..Rows::default()
+        };
+        rows.priority.rows = vec![row("a", 1, None), row("a", 2, None)];
+        let next = |id| {
+            rows.neighbour(&row("a", id, None))
+                .and_then(|place| rows.row(place))
+                .map(|row| row.id)
+        };
+        assert_eq!(next(1), Some(2));
+        assert_eq!(next(2), Some(3), "across the end of the priority group");
+        assert_eq!(next(4), Some(3), "the last one has only one before it");
+        assert_eq!(next(9), None);
     }
 
     #[test]
@@ -1020,6 +1091,7 @@ mod tests {
         assert_eq!(due_label("2026-11-15", today), "Due 15 Nov");
         assert_eq!(due_label("2026-11-15T17:30", today), "Due 15 Nov, 17:30");
         assert_eq!(due_label("2026-11-05T09:00", today), "Due tomorrow, 09:00");
+        assert_eq!(due_label("2026-11-03", today), "Was due yesterday");
         assert_eq!(due_label("not a date", today), "Has a deadline");
     }
 

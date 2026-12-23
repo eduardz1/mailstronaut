@@ -14,10 +14,12 @@ use chrono_tz::Tz;
 use mailstronaut_config::Config;
 use mailstronaut_core::{
     mime::prose,
-    store::analysis::{AnalysisInput, AnalysisResult},
+    store::analysis::{AnalysisInput, AnalysisResult, DeadlineCorrection},
     worker::Handle,
 };
-use mailstronaut_priority::{Analysis, Input, Judged, POLICY_VERSION, Reason, analyze, authored};
+use mailstronaut_priority::{
+    Analysis, Deadline, Input, Judged, POLICY_VERSION, Reason, analyze, authored,
+};
 use mailstronaut_search::semantic::{ATTENTION_REVISION, Encoder, Judgement};
 use tokio::{
     runtime::Runtime,
@@ -142,14 +144,95 @@ fn due(analysis: &Analysis) -> Option<String> {
     ))
 }
 
-/// Why a message was put in the priority group, in words, if it was.
-pub fn explanation(analysis: &Analysis) -> Option<String> {
-    if !analysis.priority {
+/// What a message wants of its reader, in one line, and what that is based on.
+#[derive(Debug, Eq, PartialEq)]
+pub struct Note {
+    pub headline: String,
+    pub reasons: Vec<String>,
+}
+
+/// One line about a message that wants something. Nothing is said about mail that wants
+/// nothing, such as an advertisement with a date in it.
+pub fn note(
+    analysis: Option<&Analysis>,
+    corrected: Option<&DeadlineCorrection>,
+    today: chrono::NaiveDate,
+) -> Option<Note> {
+    if let Some(chosen) = corrected {
+        return Some(Note {
+            headline: due_on("Due", chosen.date, chosen.time, today),
+            reasons: vec![format!("You chose this date ({}).", chosen.zone)],
+        });
+    }
+    let analysis = analysis?;
+    let because = |reason| analysis.reasons.contains(&reason);
+    if !analysis.priority && (because(Reason::BulkMail) || because(Reason::NoActionNeeded)) {
         return None;
     }
+    let certain = |deadline: &&Deadline| deadline.ends_at.is_some();
+    let nearest = analysis
+        .deadlines
+        .iter()
+        .find(|deadline| certain(deadline) && deadline.ends_at == analysis.expires_at)
+        .or_else(|| analysis.deadlines.iter().find(certain));
+    let headline = if let Some(deadline) = nearest {
+        let quote = deadline.quote.to_lowercase();
+        let verb = if REPLY.iter().any(|word| quote.contains(word)) {
+            "Reply by"
+        } else {
+            "Due"
+        };
+        due_on(verb, deadline.date, deadline.time, today)
+    } else if analysis.priority {
+        if because(Reason::ActionRequested) {
+            "Asks you for something"
+        } else if because(Reason::Problem) {
+            "Something may need fixing"
+        } else if because(Reason::Urgent) {
+            "Says it is urgent"
+        } else {
+            "Needs attention"
+        }
+        .to_owned()
+    } else {
+        // An uncertain date is quoted for the reader to judge, and decides nothing.
+        let unsure = analysis.deadlines.first()?;
+        format!("Possible deadline: “{}”", unsure.quote)
+    };
+    Some(Note {
+        headline,
+        reasons: why(analysis)
+            .into_iter()
+            .chain(analysis.deadlines.iter().map(evidence))
+            .collect(),
+    })
+}
+
+/// Words that make a deadline one for an answer, in the languages dates are read in.
+const REPLY: [&str; 7] = [
+    "reply", "respond", "answer", "rsvp", "répon", "repon", "rispo",
+];
+
+fn due_on(
+    verb: &str,
+    date: chrono::NaiveDate,
+    time: Option<chrono::NaiveTime>,
+    today: chrono::NaiveDate,
+) -> String {
+    let verb = if date < today { "Was due" } else { verb };
+    let day = crate::mailbox::due_day(date, today);
+    time.map_or_else(
+        || format!("{verb} {day}"),
+        |time| format!("{verb} {day}, {}", time.format("%H:%M")),
+    )
+}
+
+/// Why a message was put in the priority group, in words, if it was.
+fn why(analysis: &Analysis) -> Option<String> {
     let reasons: Vec<_> = analysis
         .reasons
         .iter()
+        .filter(|_| analysis.priority)
         .filter_map(|reason| match reason {
             Reason::DirectRecipient => Some("addressed to you"),
             Reason::KnownSender => Some("from someone you have written to"),
@@ -163,33 +246,22 @@ pub fn explanation(analysis: &Analysis) -> Option<String> {
     (!reasons.is_empty()).then(|| format!("Needs attention: {}.", reasons.join(", ")))
 }
 
-/// Each date found, with the exact words it came from and anything assumed about it.
-/// Uncertain ones say so: they are shown for the reader to judge, and decide nothing.
-pub fn deadline_notes(analysis: &Analysis) -> Vec<String> {
-    analysis
-        .deadlines
-        .iter()
-        .map(|deadline| {
-            let date = deadline.date.format("%-d %B %Y");
-            let when = deadline.time.map_or_else(
-                || date.to_string(),
-                |time| format!("{date}, {}", time.format("%H:%M")),
-            );
-            let zone = if deadline.zone_assumed {
-                format!("{}, assumed", deadline.zone)
-            } else {
-                "as stated".to_owned()
-            };
-            if deadline.ends_at.is_some() {
-                format!("Deadline: {when} ({zone}), from “{}”.", deadline.quote)
-            } else {
-                format!(
-                    "Possibly a deadline: “{}” could not be read with certainty, so it decides nothing.",
-                    deadline.quote
-                )
-            }
-        })
-        .collect()
+/// A date with the exact words it came from and anything assumed about it.
+fn evidence(deadline: &Deadline) -> String {
+    if deadline.ends_at.is_none() {
+        return format!("“{}” could not be read with certainty.", deadline.quote);
+    }
+    let date = deadline.date.format("%-d %B %Y");
+    let when = deadline.time.map_or_else(
+        || date.to_string(),
+        |time| format!("{date}, {}", time.format("%H:%M")),
+    );
+    let zone = if deadline.zone_assumed {
+        format!("{}, assumed", deadline.zone)
+    } else {
+        "as stated".to_owned()
+    };
+    format!("“{}” is read as {when} ({zone}).", deadline.quote)
 }
 
 /// The active configuration owns the worker, including an idle worker waiting for mail.
@@ -374,38 +446,61 @@ mod tests {
         })
     }
 
+    fn today() -> chrono::NaiveDate {
+        "2026-11-04".parse().expect("date")
+    }
+
     #[test]
-    fn a_priority_message_says_why_in_words_and_quotes_its_evidence() {
+    fn a_priority_message_says_what_it_wants_in_one_line_and_quotes_its_evidence() {
         let analysis = result("Merci de répondre avant le 15 novembre.", true);
+        let shown = note(Some(&analysis), None, today()).expect("note");
+        assert_eq!(shown.headline, "Due 15 Nov");
         assert_eq!(
-            explanation(&analysis).as_deref(),
-            Some("Needs attention: addressed to you, asks you for something, states a deadline.")
-        );
-        assert_eq!(
-            deadline_notes(&analysis),
-            ["Deadline: 15 November 2026 (Europe/Paris, assumed), from “avant le 15 novembre”."]
-        );
-        let timed = result("Please reply by 15 November at 17:30 UTC.", true);
-        assert_eq!(
-            deadline_notes(&timed),
+            shown.reasons,
             [
-                "Deadline: 15 November 2026, 17:30 (as stated), from “reply by 15 November at 17:30 UTC”."
+                "Needs attention: addressed to you, asks you for something, states a deadline.",
+                "“avant le 15 novembre” is read as 15 November 2026 (Europe/Paris, assumed).",
             ]
+        );
+        let timed = result("Please reply by 5 November at 17:30 UTC.", true);
+        let shown = note(Some(&timed), None, today()).expect("note");
+        assert_eq!(shown.headline, "Reply by tomorrow, 17:30");
+        assert_eq!(
+            shown.reasons.last().map(String::as_str),
+            Some(
+                "“reply by 5 November at 17:30 UTC” is read as 5 November 2026, 17:30 (as stated)."
+            )
         );
     }
 
     #[test]
+    fn a_date_the_reader_chose_replaces_what_was_read() {
+        let analysis = result("Please reply by 5 November.", true);
+        let chosen = DeadlineCorrection {
+            date: "2026-11-03".parse().expect("date"),
+            time: None,
+            zone: "Europe/Paris".into(),
+            ends_at: 0,
+        };
+        let shown = note(Some(&analysis), Some(&chosen), today()).expect("note");
+        assert_eq!(shown.headline, "Was due yesterday");
+        assert_eq!(shown.reasons, ["You chose this date (Europe/Paris)."]);
+    }
+
+    #[test]
     fn an_uncertain_date_is_shown_as_uncertain_and_an_ordinary_message_claims_nothing() {
-        let ambiguous = result("Due 03/04/2027.", true);
-        assert_eq!(explanation(&ambiguous), None);
+        let shown = note(Some(&result("Due 03/04/2027.", true)), None, today()).expect("note");
+        assert_eq!(shown.headline, "Possible deadline: “Due 03/04/2027”");
         assert_eq!(
-            deadline_notes(&ambiguous),
-            [
-                "Possibly a deadline: “Due 03/04/2027” could not be read with certainty, so it decides nothing."
-            ]
+            shown.reasons,
+            ["“Due 03/04/2027” could not be read with certainty."]
         );
         let ordinary = result("Here are the notes from yesterday.", true);
-        assert_eq!(explanation(&ordinary), None);
-        assert_eq!(deadline_notes(&ordinary), Vec::<String>::new());
+        assert_eq!(note(Some(&ordinary), None, today()), None);
+        let offer = result(
+            "Newsletter: the sale ends, order by 15 November. Unsubscribe",
+            false,
+        );
+        assert_eq!(note(Some(&offer), None, today()), None);
     }
 }
