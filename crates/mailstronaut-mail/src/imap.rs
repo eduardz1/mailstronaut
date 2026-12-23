@@ -77,25 +77,29 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::Authentication => "mail authentication refused; reconnect in the foreground",
-            Self::AuthenticationUnavailable => "required authentication mechanism unavailable",
-            Self::Cancelled => "mail operation cancelled",
-            Self::Configuration => "invalid mail connection configuration or credentials",
-            Self::Disconnected => "mail connection closed; reconnect required",
-            Self::FlagUnavailable => {
-                "server did not advertise permanent support for this mail flag"
+            Self::Authentication => {
+                "the server refused the login name or the password; correct them in Settings"
             }
-            Self::Network => "mail network operation failed",
-            Self::MoveUnavailable => "this mail server cannot safely move a single message",
+            Self::AuthenticationUnavailable => {
+                "the server offers no way to sign in that this account can use"
+            }
+            Self::Cancelled => "it was stopped",
+            Self::Configuration => "the settings of this account are not valid",
+            Self::Disconnected => "the server closed the connection",
+            Self::FlagUnavailable => "the server cannot keep this mark on a message",
+            Self::Network => "the server could not be reached",
+            Self::MoveUnavailable => "the server cannot move a single message safely",
             Self::ArchiveUnavailable => {
                 "this account has no Archive folder and its server refused to create one"
             }
-            Self::Protocol => "unexpected mail server response",
-            Self::ResponseLimit => "mail server response exceeds the supported limit",
-            Self::StarttlsRequired => "required STARTTLS unavailable; credentials were not sent",
-            Self::TimedOut => "mail operation timed out; reconnect required",
-            Self::Tls => "mail TLS certificate, hostname or handshake validation failed",
-            Self::TrustStore => "unable to load required mail trust certificates",
+            Self::Protocol => "the server gave an unexpected answer",
+            Self::ResponseLimit => "the server sent more than is accepted at once",
+            Self::StarttlsRequired => {
+                "the server offers no encryption, so the password was not sent"
+            }
+            Self::TimedOut => "the server took too long to answer",
+            Self::Tls => "the server could not prove who it is; check its name and certificate",
+            Self::TrustStore => "the certificates of this account could not be read",
         })
     }
 }

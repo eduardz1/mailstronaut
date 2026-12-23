@@ -174,7 +174,7 @@ impl Onboarding {
                     && this
                         .submitted
                         .as_deref()
-                        .is_some_and(|id| editor.read(cx).preferred_account() == Some(id))
+                        .is_some_and(|id| editor.read(cx).saved_account.as_deref() == Some(id))
                 {
                     this.reset(window, cx);
                 }
@@ -225,7 +225,7 @@ impl Onboarding {
         let view = view.clone();
         SettingPage::new("Add account")
             .description(
-                "Save a native account declaration, then sign in through its account page. Home Manager reapplies declared account lists on activation; export your changes to retain them.",
+                "First how to reach the server, then the password on the page of the account. If Home Manager has a list of accounts, add it there too, or the next switch takes it away.",
             )
             .resettable(false)
             .group(SettingGroup::new().item(
@@ -275,7 +275,10 @@ impl Onboarding {
     }
 
     fn add(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if !self.editor.read(cx).editable() || self.editor.read(cx).busy() || self.choosing_file {
+        if !self.editor.read(cx).takes_accounts()
+            || self.editor.read(cx).busy()
+            || self.choosing_file
+        {
             return;
         }
         match self.draft(cx).account() {
@@ -291,7 +294,10 @@ impl Onboarding {
     }
 
     fn browse_ca(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if !self.editor.read(cx).editable() || self.editor.read(cx).busy() || self.choosing_file {
+        if !self.editor.read(cx).takes_accounts()
+            || self.editor.read(cx).busy()
+            || self.choosing_file
+        {
             return;
         }
         self.choosing_file = true;
@@ -343,7 +349,10 @@ impl Onboarding {
 
     /// Take the identifier and secret from the file Google offers with a new desktop client.
     fn import_google(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if !self.editor.read(cx).editable() || self.editor.read(cx).busy() || self.choosing_file {
+        if !self.editor.read(cx).takes_accounts()
+            || self.editor.read(cx).busy()
+            || self.choosing_file
+        {
             return;
         }
         self.choosing_file = true;
@@ -571,7 +580,7 @@ fn read_registration(path: &std::path::Path) -> Option<(String, String)> {
 impl Render for Onboarding {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let editor = self.editor.read(cx);
-        let editable = editor.editable();
+        let editable = editor.takes_accounts();
         let busy = editor.busy() || self.choosing_file;
         let dirty = editor.dirty();
         let disabled = !editable || busy;
@@ -582,10 +591,10 @@ impl Render for Onboarding {
             provider == "google" && self.inputs.client.read(cx).value().trim().is_empty();
         let hint = if !editable {
             Some(
-                "Create an app-owned native source in Configuration, or manage these accounts in your Nix declaration.",
+                "Your accounts come from a Nix file which Mailstronaut does not change. Add the account there.",
             )
         } else if dirty {
-            Some("Save or discard pending preferences before adding an account.")
+            Some("Save or discard your other changes first.")
         } else {
             None
         };
@@ -594,7 +603,7 @@ impl Render for Onboarding {
             .when_some(self.error, |view, error| view.child(Alert::error("account-validation", error)))
             .child(Form::vertical().columns(2)
                 .child(Self::select("Provider", &self.provider, disabled).col_span(2))
-                .child(Self::line("Account ID", &self.inputs.id, disabled).required(true).description("A stable name for your Nix declaration."))
+                .child(Self::line("Account ID", &self.inputs.id, disabled).required(true).description("A short name, such as work. It stays the same in the Nix file."))
                 .child(Self::line("Your name", &self.inputs.name, disabled).required(true))
                 .child(Self::line("Email address", &self.inputs.address, disabled).col_span(2).required(true))
                 .when(manual, |form| form
@@ -609,7 +618,7 @@ impl Render for Onboarding {
                     .child(Self::line("Authorization URL", &self.inputs.authorization, disabled).required(true).col_span(2))
                     .child(Self::line("Token URL", &self.inputs.token, disabled).required(true).col_span(2))
                     .child(Self::line("Scopes", &self.inputs.scopes, disabled).required(true).col_span(2)))
-                .when(provider == "icloud", |form| form.child(Field::new().col_span(2).description("After saving, use an Apple app-specific password in the encrypted account controls."))))
+                .when(provider == "icloud", |form| form.child(Field::new().col_span(2).description("Apple gives out app-specific passwords at account.apple.com. You are asked for it after adding the account."))))
             .when(provider == "google", |view| view.child(self.google(disabled, cx)))
             .child(self.advanced(disabled, cx))
             .child(Button::new("add-account").primary().label(if busy { "Working…" } else if google_unconfigured { "Choose the registration file first" } else { "Add account" })

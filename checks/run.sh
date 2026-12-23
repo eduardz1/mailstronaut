@@ -9,9 +9,9 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 checks=(
-  window bus accounts/gui accessibility/names background/{gui,lifecycle,sync}
+  window bus accounts/adding accessibility/names background/{gui,instance,lifecycle,sync}
   compose/{actions:full,actions:no-move,actions:neither,attachments,delivery,discard,failures,forward,gui,identity,sent-copy}
-  mailbox/{reading,recovery,offline:instance,offline:onboarding}
+  mailbox/{reading,recovery}
   onboarding/{auth-gui,oauth-gui} priority/gui reminders/choose settings/settings reader/{reader,performance,privacy} search/{filters,gui,meaning}
   sync/{archive,faults,gui,history,idle,large,multi-progress,notify:private,notify:preview,notify:disabled,older}
 )
@@ -37,8 +37,8 @@ PY
 APP=$(realpath "${APP:-target/debug/mailstronaut}")
 APP_TESTS=$(program mailstronaut) CREDENTIAL_TESTS=$(program credentials) IMAP_TESTS=$(program imap_tls)
 SMTP_TESTS=$(program smtp) OAUTH_TESTS=$(program oauth) WORKER_TESTS=$(program worker)
-THREAD_TESTS=$(program thread_gui_seed) RENDER_TESTS=$(program mailstronaut_render)
-export APP APP_TESTS CREDENTIAL_TESTS IMAP_TESTS SMTP_TESTS OAUTH_TESTS WORKER_TESTS THREAD_TESTS RENDER_TESTS
+RENDER_TESTS=$(program mailstronaut_render)
+export APP APP_TESTS CREDENTIAL_TESTS IMAP_TESTS SMTP_TESTS OAUTH_TESTS WORKER_TESTS RENDER_TESTS
 
 one() {
   local name=$1 script=checks/${1%%:*}.sh variant='' log

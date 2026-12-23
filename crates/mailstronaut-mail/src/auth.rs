@@ -32,7 +32,9 @@ impl fmt::Display for Error {
         match self {
             Self::Credential(error) => error.fmt(f),
             Self::OAuth(error) => error.fmt(f),
-            Self::Missing => f.write_str("No stored password; save it in Accounts."),
+            Self::Missing => {
+                f.write_str("There is no password for this account yet: enter it in Settings.")
+            }
             Self::Configuration => f.write_str("Invalid account authentication configuration."),
         }
     }

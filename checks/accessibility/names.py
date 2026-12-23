@@ -99,7 +99,7 @@ with App() as app:
     key("Tab")
     app.focus("Email address")
     key("ctrl", "shift", "e")
-    app.find("Native Nix snapshot")
+    app.find("Settings as Nix")
     key("Escape")
     say("settings are named and in order")
 

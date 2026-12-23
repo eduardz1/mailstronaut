@@ -56,8 +56,6 @@ impl Preferences {
             .is_some_and(|config| config.managed)
         {
             Ownership::Managed.label()
-        } else if self.snapshot.ownership == Ownership::AppOwned {
-            "These settings are saved to this Nix file. Home Manager declarations apply again on activation."
         } else {
             self.snapshot.ownership.label()
         }

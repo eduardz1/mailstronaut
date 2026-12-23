@@ -72,12 +72,14 @@ impl Ownership {
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
-            Self::AppOwned => "Editable native Nix file",
-            Self::Managed => "Managed by your Nix declaration",
-            Self::ReadOnly => "Read-only native Nix file",
-            Self::External => "User-authored source · edit the expression directly",
-            Self::Missing => "Initialize a native config.nix to get started",
-            Self::Unavailable => "Native source is unavailable",
+            Self::AppOwned => {
+                "These settings are saved to this Nix file. With Home Manager, what it declares applies again on the next switch."
+            }
+            Self::Managed => "Home Manager writes this file. Change the settings there.",
+            Self::ReadOnly => "This Nix file is read-only.",
+            Self::External => "You wrote this Nix file yourself, so Mailstronaut only reads it.",
+            Self::Missing => "There is no file yet. The first account you add begins one.",
+            Self::Unavailable => "The file could not be read.",
         }
     }
 }

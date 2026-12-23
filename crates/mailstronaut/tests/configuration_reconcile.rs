@@ -449,7 +449,7 @@ async fn adding_an_account_preserves_existing_raw_declarations_and_rejects_dupli
         "id": "new", "provider": "icloud", "address": "new@icloud.com",
         "displayName": "New", "userName": "new", "auth": {"kind": "password", "secretRef": "new-key"}
     })).expect("typed account");
-    let saved = persistence::add_account(Path::new(BINARY), &path, &expected, added, &cancel)
+    let saved = persistence::add_account(Path::new(BINARY), &path, Some(&expected), added, &cancel)
         .await
         .expect("add account");
     assert_eq!(saved.accounts.len(), 2);
@@ -476,7 +476,7 @@ async fn adding_an_account_preserves_existing_raw_declarations_and_rejects_dupli
         persistence::add_account(
             Path::new(BINARY),
             &path,
-            &saved,
+            Some(&saved),
             saved.accounts[1].clone(),
             &cancel
         )
@@ -487,13 +487,27 @@ async fn adding_an_account_preserves_existing_raw_declarations_and_rejects_dupli
         persistence::add_account(
             Path::new(BINARY),
             &path,
-            &expected,
+            Some(&expected),
             saved.accounts[1].clone(),
             &cancel
         )
         .await,
         Err(persistence::Error::Changed)
     ));
+    assert_eq!(fs::read(&path).expect("preserved source"), bytes);
+
+    // Without a file the account begins one, but never in the place of another.
+    let account = saved.accounts[1].clone();
+    let first = root.path().join("first.nix");
+    for path in [&first, &path] {
+        let result =
+            persistence::add_account(Path::new(BINARY), path, None, account.clone(), &cancel).await;
+        if *path == first {
+            assert_eq!(result.expect("first account").accounts.len(), 1);
+        } else {
+            assert!(matches!(result, Err(persistence::Error::Exists)));
+        }
+    }
     assert_eq!(fs::read(&path).expect("preserved source"), bytes);
 }
 

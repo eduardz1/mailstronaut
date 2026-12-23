@@ -64,12 +64,11 @@ pub fn initialize(path: &Path) -> Result<(), Error> {
     if edit.current().is_some() {
         return Err(Error::Exists);
     }
-    edit.commit(
-        "{\n  schemaVersion = 1;\n  accounts = [ ];\n}\n",
-        WriteMode::Initialize,
-    )
-    .map_err(Error::Source)
+    edit.commit(EMPTY, WriteMode::Initialize)
+        .map_err(Error::Source)
 }
+
+const EMPTY: &str = "{\n  schemaVersion = 1;\n  accounts = [ ];\n}\n";
 
 /// Reapply exactly the declared attributes before defaults, preserving omissions.
 /// # Errors
@@ -141,20 +140,33 @@ pub async fn preferences(
 
 /// Append one account while preserving explicit keys and omissions in existing
 /// account declarations. No credentials are accepted or retrieved here.
+///
+/// Without anything expected there must be no file yet, and the account begins one.
 /// # Errors
 /// Refuses stale/unowned sources, duplicate IDs and invalid complete candidates.
 pub async fn add_account(
     executable: &Path,
     path: &Path,
-    expected: &Config,
+    expected: Option<&Config>,
     account: Account,
     cancel: &CancellationToken,
 ) -> Result<Config, Error> {
-    let (edit, mut current) = checked_edit(executable, path, expected, cancel).await?;
+    let (edit, mut current, mode) = if let Some(expected) = expected {
+        let (edit, current) = checked_edit(executable, path, expected, cancel).await?;
+        (edit, current, WriteMode::Application)
+    } else {
+        let edit = source::Edit::begin(path).map_err(Error::Source)?;
+        if edit.current().is_some() {
+            return Err(Error::Exists);
+        }
+        let empty = process::evaluate(executable, EMPTY, cancel)
+            .await
+            .map_err(Error::Evaluation)?;
+        (edit, empty, WriteMode::Initialize)
+    };
     current.accounts.push(account.clone());
     validate(&current)?;
-    let text = edit.current().ok_or(Error::Source(source::Error::Read))?;
-    let mut raw = process::evaluate_raw(executable, text, cancel)
+    let mut raw = process::evaluate_raw(executable, edit.current().unwrap_or(EMPTY), cancel)
         .await
         .map_err(Error::Evaluation)?;
     let accounts = raw
@@ -165,15 +177,7 @@ pub async fn add_account(
         .as_array_mut()
         .ok_or(Error::Shape)?;
     accounts.push(serde_json::to_value(account).map_err(|_| Error::Shape)?);
-    candidate(
-        executable,
-        edit,
-        raw,
-        serde_json::json!({}),
-        WriteMode::Application,
-        cancel,
-    )
-    .await
+    candidate(executable, edit, raw, serde_json::json!({}), mode, cancel).await
 }
 
 /// Update login names in one account while retaining the remaining raw declaration.

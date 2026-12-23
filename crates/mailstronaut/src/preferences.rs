@@ -8,23 +8,19 @@ mod writing;
 use std::sync::Arc;
 
 use gpui::component::{
-    Disableable as _,
-    button::Button,
     combobox::{ComboboxEvent, ComboboxState},
     searchable_list::SearchableVec,
-    setting::{SelectIndex, SettingGroup, SettingItem},
+    setting::SelectIndex,
     time_field::{HourCycle, TimeFieldEvent, TimeFieldState},
 };
-use gpui::{
-    App, AppContext as _, Context, Entity, EventEmitter, SharedString, Subscription, Window,
-};
+use gpui::{AppContext as _, Context, Entity, EventEmitter, SharedString, Subscription, Window};
 use mailstronaut_config::{Account, source::Ownership};
 use mailstronaut_spelling::installed;
 use tokio::runtime::Runtime;
 use tokio_util::sync::CancellationToken;
 
 use values::{SYSTEM_ZONE, Snapshot, Values};
-use writing::{Destination, Operation, WriteRequest};
+use writing::{Operation, WriteRequest};
 
 pub enum Event {
     Changed,
@@ -42,7 +38,8 @@ pub struct Preferences {
     error: Option<String>,
     last_reload: Option<i64>,
     generation: u64,
-    destination: Option<Destination>,
+    /// The account which was added or changed last.
+    pub saved_account: Option<String>,
     morning: Entity<TimeFieldState>,
     evening: Entity<TimeFieldState>,
     zone: Entity<ComboboxState<SearchableVec<SharedString>>>,
@@ -133,7 +130,7 @@ impl Preferences {
             error: None,
             last_reload: None,
             generation: 0,
-            destination: None,
+            saved_account: None,
             morning,
             evening,
             zone,
@@ -216,43 +213,29 @@ impl Preferences {
                 .is_some_and(|config| !config.managed)
     }
 
+    pub fn takes_accounts(&self) -> bool {
+        self.editable() || self.unwritten()
+    }
+
     pub fn dirty(&self) -> bool {
         self.initial != self.draft
     }
 
-    pub fn can_initialize(&self) -> bool {
-        !self.busy()
-            && self.snapshot.ownership == Ownership::Missing
+    /// Nothing is configured yet: the first account begins the file.
+    pub fn unwritten(&self) -> bool {
+        self.snapshot.ownership == Ownership::Missing
             && self.snapshot.config.is_none()
             && self.snapshot.error.is_none()
     }
 
-    pub fn preferred_account(&self) -> Option<&str> {
-        match &self.destination {
-            Some(Destination::Account(id)) => Some(id),
-            _ => None,
-        }
-    }
-
-    const fn prefers_setup(&self) -> bool {
-        matches!(self.destination, Some(Destination::AddAccount))
-    }
-
+    /// The page of an account which was just added or changed; to begin with, the one to add it.
     pub fn page_after_reload(&self) -> SelectIndex {
-        let page_ix = self.snapshot.config.as_ref().map_or(0, |config| {
-            self.preferred_account()
-                .and_then(|id| config.accounts.iter().position(|account| account.id == id))
-                .map_or_else(
-                    || {
-                        if self.prefers_setup() && self.editable() {
-                            config.accounts.len() + 1
-                        } else {
-                            0
-                        }
-                    },
-                    |index| index + 1,
-                )
-        });
+        let accounts = self.snapshot.config.as_ref().map(|config| &config.accounts);
+        let page_ix = self
+            .saved_account
+            .as_ref()
+            .and_then(|id| accounts?.iter().position(|account| account.id == *id))
+            .map_or_else(|| usize::from(self.unwritten()), |index| index + 1);
         SelectIndex {
             page_ix,
             group_ix: None,
@@ -261,27 +244,10 @@ impl Preferences {
 
     pub fn add_account(&mut self, account: Account, window: &Window, cx: &mut Context<Self>) {
         if self.dirty() {
-            self.error =
-                Some("Save or discard pending preferences before adding an account.".into());
+            self.error = Some("Save or discard your other changes first.".into());
             cx.emit(Event::Changed);
             return;
         }
         self.submit(WriteRequest::Account(Box::new(account)), window, cx);
-    }
-
-    pub fn setup(view: &Entity<Self>, cx: &App) -> SettingGroup {
-        let state = view.read(cx);
-        let disabled = !state.can_initialize();
-        let creating = state.operation == Operation::Initializing;
-        let editor = view.clone();
-        SettingGroup::new().title("Get started")
-            .description("Install your Home Manager declaration, or create an app-owned native Nix file and add accounts here.")
-            .item(SettingItem::render(move |options, _, _| {
-                let editor = editor.clone();
-                Button::new("initialize-config")
-                    .label(if creating { "Creating…" } else { "Create native configuration" })
-                    .disabled(disabled || options.is_disabled())
-                    .on_click(move |_, window, cx| editor.update(cx, |this, cx| this.submit(WriteRequest::Initialize, window, cx)))
-            }).keywords(["create", "initialize", "setup", "configuration"]))
     }
 }

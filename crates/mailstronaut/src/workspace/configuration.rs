@@ -33,7 +33,7 @@ impl Loaded {
         shared: crate::SharedStore,
         cancel: CancellationToken,
     ) -> Result<Self, String> {
-        let path = path.ok_or("Unable to locate native Nix configuration.")?;
+        let path = path.ok_or("Unable to find the folder for the configuration.")?;
         let executable =
             std::env::current_exe().map_err(|_| "Unable to locate configuration helper.")?;
         let config = source::load(path.clone(), &executable, &cancel).await;
@@ -305,6 +305,7 @@ impl Workspace {
             .size_full()
             .flex()
             .flex_col()
+            .child(self.sync_alert(cx))
             .child(div().flex_1().min_h_0().child(settings))
             .child(Preferences::footer(&self.preferences, cx))
     }
@@ -327,13 +328,13 @@ impl Workspace {
                 .group(Preferences::assistants(preferences, cx))
                 .group(Preferences::times(preferences, cx))
         } else {
-            page.group(Preferences::setup(preferences, cx))
+            page
         };
         // Only a problem is worth a group of its own.
         let problem = self.configuration_problem().or_else(|| {
-            self.account_views.is_empty().then(|| {
-                "No accounts are active. Add an account here or in your Nix declaration.".into()
-            })
+            self.account_views
+                .is_empty()
+                .then(|| "There is no account yet. Add one here, or with Home Manager.".into())
         });
         let page = if let Some(problem) = problem {
             page.group(

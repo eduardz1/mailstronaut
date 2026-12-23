@@ -176,7 +176,7 @@ pub async fn launch(
     background: bool,
     link: Option<String>,
 ) -> Result<Option<Primary>, &'static str> {
-    let config = config.ok_or("Unable to locate the native configuration.")?;
+    let config = config.ok_or("Unable to find the folder for the configuration.")?;
     let absolute =
         std::path::absolute(config).map_err(|_| "Unable to resolve configuration path.")?;
     // Source identity is its declared location, not the current file target:
