@@ -154,6 +154,7 @@ impl Render for Filters {
             .child(div().text_sm().child("Received between (inclusive)"))
             .child(
                 DatePicker::new(&self.dates)
+                    .accessibility_label("Dates")
                     .cleanable(true)
                     .placeholder("Any date")
                     .presets(presets),

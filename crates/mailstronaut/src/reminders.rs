@@ -227,7 +227,11 @@ impl Reminders {
                 .confirm()
                 .title("Remind me at")
                 .description(format!("Times are in {zone}."))
-                .child(DatePicker::new(&picker).placeholder("Choose a date and time"))
+                .child(
+                    DatePicker::new(&picker)
+                        .placeholder("Choose a date and time")
+                        .accessibility_label("Date and time"),
+                )
                 .ok_text("Set reminder")
                 .on_ok(move |_, window, cx| {
                     let value = picker2.read(cx).date_time();
