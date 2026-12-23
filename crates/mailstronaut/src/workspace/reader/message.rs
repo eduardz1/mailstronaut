@@ -16,7 +16,7 @@ use gpui::component::{
     menu::{DropdownMenu as _, PopupMenuItem},
 };
 use gpui::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
     StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use mailstronaut_core::{
@@ -160,7 +160,14 @@ impl Workspace {
                             .text_color(muted),
                     )
                 } else if self.reader_mode == ReaderMode::Html {
-                    view.child(self.html_reader.clone())
+                    // The page is a picture. This is what a screen reader says of it.
+                    view.child(
+                        div()
+                            .id("message-page")
+                            .role(Role::Document)
+                            .aria_label(self.text_reader.read(cx).value())
+                            .child(self.html_reader.clone()),
+                    )
                 } else {
                     // Plain text scrolls by itself, inside most of the window.
                     let height = (self.page.bounds().size.height - px(140.)).max(px(240.));

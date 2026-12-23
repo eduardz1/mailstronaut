@@ -124,6 +124,7 @@ impl Composer {
             .border_color(cx.theme().border)
             .child(
                 Label::new(name)
+                    .id(name)
                     .w(px(56.))
                     .flex_none()
                     .text_sm()

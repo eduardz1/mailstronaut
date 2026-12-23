@@ -160,7 +160,11 @@ impl Workspace {
                 .confirm()
                 .title("Correct deadline")
                 .description(description)
-                .child(DatePicker::new(&picker).placeholder("Choose a date"))
+                .child(
+                    DatePicker::new(&picker)
+                        .placeholder("Choose a date")
+                        .accessibility_label("Date"),
+                )
                 .ok_text("Save deadline")
                 .on_ok(move |_, window, cx| {
                     let DateTime::Single(Some(local)) = picker.read(cx).date_time() else {

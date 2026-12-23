@@ -133,14 +133,14 @@ impl Workspace {
                 .as_ref()
                 .is_some_and(|answer| answer.sequence < invitation.sequence);
         let muted = cx.theme().muted_foreground;
-        let line = |icon: AssetIcon, text: String| {
+        let line = |id: &'static str, icon: AssetIcon, text: String| {
             div()
                 .flex()
                 .items_start()
                 .gap_2()
                 .text_color(muted)
                 .child(Icon::new(icon).small().flex_none().mt_0p5())
-                .child(Label::new(text).text_sm().flex_1().min_w_0())
+                .child(Label::new(text).id(id).text_sm().flex_1().min_w_0())
         };
         let people = meeting.people(own);
         Some(
@@ -155,21 +155,25 @@ impl Workspace {
                                 .font_semibold()
                                 .when(cancelled, |title| title.line_through().text_color(muted)),
                         )
-                        .child(line(AssetIcon::Calendar, invitation.when.text(zone)))
+                        .child(line(
+                            "when",
+                            AssetIcon::Calendar,
+                            invitation.when.text(zone),
+                        ))
                         .children(
                             invitation
                                 .repeats
                                 .clone()
-                                .map(|text| line(AssetIcon::Repeat, text)),
+                                .map(|text| line("repeats", AssetIcon::Repeat, text)),
                         )
                         .children(
                             invitation
                                 .place
                                 .clone()
-                                .map(|place| line(AssetIcon::MapPin, place)),
+                                .map(|place| line("place", AssetIcon::MapPin, place)),
                         )
                         .children(people.map(|text| {
-                            line(AssetIcon::User, text)
+                            line("people", AssetIcon::User, text)
                                 .when(cancelled, |line| line.text_color(cx.theme().danger))
                         }))
                         .when(changed, |view| {
