@@ -16,6 +16,8 @@ chmod 700 "$root" "$XDG_RUNTIME_DIR"
 unset DBUS_SESSION_BUS_ADDRESS AT_SPI_BUS_ADDRESS DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET SWAYSOCK
 bus='' keyring=''
 cleanup() {
+  # The short folder that flatpak/in-sandbox.sh had to make elsewhere.
+  if [[ -L $XDG_RUNTIME_DIR/flatpak ]]; then rm -rf -- "$(readlink "$XDG_RUNTIME_DIR/flatpak")"; fi
   for pid in "$keyring" "$bus"; do
     if [[ -n $pid ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
   done
