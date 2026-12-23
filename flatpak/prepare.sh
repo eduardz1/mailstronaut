@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Reproduce production Flatpak archives from the package's standard Nix inputs.
+# Everything the Flatpak is built from, as the Nix package has it.
 set -euo pipefail
 unset TAR_OPTIONS XZ_DEFAULTS XZ_OPT
 update=false
@@ -15,6 +15,7 @@ exec {prepare_lock}>"$state/.prepare.lock"
 flock "$prepare_lock"
 src=$(nix eval --no-update-lock-file --raw .#mailstronaut-without-model.src)
 deps=$(nix build --no-link --print-out-paths --no-update-lock-file .#mailstronaut-without-model.cargoDeps)
+model=$(nix build --no-link --print-out-paths --no-update-lock-file .#semantic-model)
 cmp Cargo.lock "$src/Cargo.lock"
 cmp Cargo.lock "$deps/Cargo.lock"
 if [[ -e "$src/.cargo" ]]; then
@@ -42,7 +43,7 @@ for pair in 'app app-source' 'vendor vendor'; do
     | xz -6 --format=xz --check=crc64 --threads=0 --block-size=24MiB --no-adjust \
       > "$staging/$archive.tar.xz"
 done
-python3 - "$staging" "$update" <<'PY'
+python3 - "$staging" "$update" "$model" <<'PY'
 import hashlib
 import json
 import pathlib
@@ -67,6 +68,15 @@ if changed:
                  'bash flatpak/prepare.sh --update-pins as a maintainer.')
     manifest.write_text(json.dumps(data, indent=2) + '\n')
     print('Updated manifest source pins.')
+# The builder looks for the model among its downloads. Nix has the same files already.
+for source in module['sources']:
+    if 'url' in source:
+        name = source['dest-filename']
+        content = (pathlib.Path(sys.argv[3]) / source['dest'].removeprefix('model').strip('/') / name).read_bytes()
+        assert hashlib.sha256(content).hexdigest() == source['sha256'], name
+        place = pathlib.Path('target/flatpak/state/downloads', source['sha256'])
+        place.mkdir(parents=True, exist_ok=True)
+        (place / name).write_bytes(content)
 PY
 mv "$staging/app-source.tar.xz" "$state/app-source.tar.xz"
 mv "$staging/vendor.tar.xz" "$state/vendor.tar.xz"
