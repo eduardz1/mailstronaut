@@ -10,6 +10,7 @@ mod civil;
 mod composer;
 mod config_cli;
 mod config_export;
+mod conversation;
 mod html_reader;
 mod html_worker;
 mod instance;
@@ -30,7 +31,6 @@ mod preferences;
 mod read_gate;
 mod reminders;
 mod search_filters;
-mod thread_reader;
 mod workspace;
 
 use std::{cell::RefCell, env, path::PathBuf, process::ExitCode, rc::Rc, sync::Arc};

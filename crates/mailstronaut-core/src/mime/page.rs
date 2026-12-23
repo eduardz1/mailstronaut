@@ -97,7 +97,16 @@ pub(super) fn html(text: &str, flow: Flow) -> String {
     let mut output = String::with_capacity(text.len() + text.len() / 4);
     let mut depth = 0;
     let mut open = false;
-    for line in lines(text, flow) {
+    let lines = lines(text, flow);
+    let earlier = earlier(&lines);
+    for (index, line) in lines.into_iter().enumerate() {
+        if Some(index) == earlier {
+            if open {
+                output.push_str("</div>");
+                open = false;
+            }
+            output.push_str("<div class=\"mailstronaut_quote\">");
+        }
         let wanted = line.depth.min(MAX_QUOTE_DEPTH);
         if wanted != depth && open {
             output.push_str("</div>");
@@ -135,12 +144,77 @@ pub(super) fn html(text: &str, flow: Flow) -> String {
     for _ in 0..depth {
         output.push_str("</blockquote>");
     }
+    if earlier.is_some() {
+        output.push_str("</div>");
+    }
     output
+}
+
+/// Where the earlier message below a reply begins, with the line that names its author. A
+/// quote with anything but a signature after it was answered line by line, and is not one.
+fn earlier(lines: &[Line<'_>]) -> Option<usize> {
+    let quoted = |line: &Line<'_>| line.depth > 0;
+    let blank = |line: &Line<'_>| line.text.trim().is_empty();
+    let signature = lines
+        .iter()
+        .rposition(|line| line.depth == 0 && line.text == "-- ");
+    let last = lines.iter().rposition(quoted)?;
+    if lines[last + 1..signature.map_or(lines.len(), |at| at.max(last + 1))]
+        .iter()
+        .any(|line| !blank(line))
+    {
+        return None;
+    }
+    let first = lines[..last]
+        .iter()
+        .rposition(|line| !quoted(line) && !blank(line))
+        .map_or(0, |before| before + 1);
+    let start = first + lines[first..].iter().position(quoted)?;
+    // Long attributions are wrapped onto a second line.
+    let mut named = start;
+    for (index, line) in lines[..start].iter().enumerate().rev() {
+        if blank(line) {
+            if named < start {
+                break;
+            }
+        } else if (named == start && line.text.trim_end().ends_with(':'))
+            || (named < start && start - named < 4 && !line.text.ends_with('.'))
+        {
+            named = index;
+        } else {
+            break;
+        }
+    }
+    Some(named)
+}
+
+/// What the sender wrote, without the earlier message quoted below it.
+pub(super) fn written(text: &str) -> std::borrow::Cow<'_, str> {
+    let lines = lines(text, Flow::default());
+    let own = earlier(&lines).map_or(&[][..], |at| &lines[..at]);
+    if own.iter().all(|line| line.text.trim().is_empty()) {
+        return text.into();
+    }
+    let own: Vec<_> = own.iter().map(|line| line.text.as_ref()).collect();
+    own.join("\n").into()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Flow, html, lines, unquote};
+    use super::{Flow, html, lines, unquote, written};
+
+    #[test]
+    fn a_preview_leaves_out_the_quoted_message_unless_nothing_else_was_written() {
+        let reply = "Done.\n\nNoor\n\nOn Monday, Ada wrote:\n> Could you?\n";
+        assert_eq!(written(reply).trim_end(), "Done.\n\nNoor");
+        for kept in [
+            "Only words.",
+            "On Monday, Ada wrote:\n> Could you?",
+            "> Could you?\nYes.",
+        ] {
+            assert_eq!(written(kept), kept);
+        }
+    }
 
     const PLAIN: Flow = Flow {
         flowed: false,
@@ -204,5 +278,28 @@ mod tests {
         assert_eq!(page.matches("<blockquote").count(), 1);
         assert_eq!(page.matches("</blockquote>").count(), 1);
         assert_eq!(html("\n \n", PLAIN), "");
+    }
+
+    #[test]
+    fn an_earlier_message_below_a_reply_is_set_apart_with_its_author() {
+        let at = |text: &str| super::earlier(&lines(text, PLAIN));
+        assert_eq!(
+            at("Yes.\n\nOn Monday, A wrote:\n> Shall we?\n>\n> A"),
+            Some(2)
+        );
+        assert_eq!(
+            at("Yes.\n\nOn Monday at 10:00,\nA <a@example.test> wrote:\n\n> Shall we?"),
+            Some(2)
+        );
+        assert_eq!(at("Yes.\n> Shall we?\n\n-- \nB"), Some(1));
+        assert_eq!(at("> Shall we?\n\nYes.\n"), None);
+        assert_eq!(at("> Shall we?\nYes.\n> When?\nNow."), None);
+        assert_eq!(at("No quote:\nhere"), None);
+        let page = html("Yes.\n\nA wrote:\n> One\n>> Two\n\n-- \nB", PLAIN);
+        assert_eq!(page.matches("<div").count(), page.matches("</div>").count());
+        assert!(
+            page.contains("</div><div class=\"mailstronaut_quote\"><div"),
+            "{page}"
+        );
     }
 }

@@ -28,8 +28,8 @@ use gpui::component::{
 };
 use gpui::{
     Anchor, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _,
-    InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Render, Styled as _,
-    Subscription, Task, Window, div, prelude::FluentBuilder as _, px,
+    InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Render, ScrollHandle,
+    Styled as _, Subscription, Task, Window, div, prelude::FluentBuilder as _, px,
 };
 use mailstronaut_config::{Account, Appearance, Config, source};
 use mailstronaut_core::{
@@ -46,6 +46,7 @@ use mailstronaut_search::excerpt::BodyExcerpt;
 use tokio::runtime::Runtime;
 use tokio_util::sync::CancellationToken;
 
+use crate::conversation::Conversation;
 use crate::mailbox::{Priority, Row, Rows};
 
 mod attachment_open;
@@ -165,6 +166,12 @@ enum ReaderMode {
     Html,
 }
 
+/// A message being answered below its conversation.
+struct Replying {
+    row: Row,
+    draft: String,
+}
+
 pub struct Workspace {
     focus: FocusHandle,
     link_focus: FocusHandle,
@@ -199,8 +206,11 @@ pub struct Workspace {
     read_gate: crate::read_gate::Gate,
     list: Entity<ListState<Rows>>,
     _list_events: Subscription,
-    thread_reader: Entity<crate::thread_reader::ThreadReader>,
-    _thread_events: Subscription,
+    conversation: Entity<Conversation>,
+    _conversation_changes: Subscription,
+    /// The scroll position of the open conversation.
+    page: ScrollHandle,
+    replying: Option<Replying>,
     selected: Option<Row>,
     move_picker: Option<move_picker::Picker>,
     body: String,
@@ -588,8 +598,10 @@ impl Workspace {
             this.refresh(window, cx);
         });
         let text_reader = cx.new(|cx| TextareaState::new(window, cx));
-        let html_reader =
-            cx.new(|cx| crate::html_reader::HtmlReader::new(runtime.handle(), window, cx));
+        let page = ScrollHandle::new();
+        let html_reader = cx.new(|cx| {
+            crate::html_reader::HtmlReader::new(runtime.handle(), page.clone(), window, cx)
+        });
         let html_events = cx.subscribe_in(&html_reader, window, |this, _, event, window, cx| {
             this.html_event(event, window, cx);
         });
@@ -650,22 +662,8 @@ impl Workspace {
                 this.sync_session.read(cx).wake_all();
             }
         });
-        let thread_reader =
-            cx.new(|cx| crate::thread_reader::ThreadReader::new(runtime.clone(), window, cx));
-        let thread_events = cx.subscribe_in(
-            &thread_reader,
-            window,
-            |this, _, event: &crate::thread_reader::Open, window, cx| {
-                if this.view == View::Inbox
-                    && this
-                        .selected
-                        .as_ref()
-                        .is_some_and(|row| row.same_group(&event.0))
-                {
-                    this.open(event.0.clone(), window, cx);
-                }
-            },
-        );
+        let conversation = cx.new(|_| Conversation::new(runtime.clone()));
+        let conversation_changes = cx.observe(&conversation, |_, _, cx| cx.notify());
         let appearance = cx.observe_window_appearance(window, |this, window, cx| {
             if this.theme_override.is_none() {
                 Theme::sync_system_appearance(Some(window), cx);
@@ -691,12 +689,26 @@ impl Workspace {
             )
         });
         let composer_events = cx.subscribe_in(&composer, window, |this, _, event, window, cx| {
-            if let crate::composer::Event::Closed(message) = event {
-                window.push_notification(
-                    Notification::success(message.clone()).delivery(NotificationDelivery::InApp),
-                    cx,
-                );
-                this.navigate(this.scope.clone(), window, cx);
+            match event {
+                crate::composer::Event::Closed(message) => {
+                    window.push_notification(
+                        Notification::success(message.clone())
+                            .delivery(NotificationDelivery::InApp),
+                        cx,
+                    );
+                    this.replying = None;
+                    if this.view == View::Compose {
+                        this.navigate(this.scope.clone(), window, cx);
+                    }
+                }
+                // The Drafts & outbox page shows it by itself.
+                crate::composer::Event::NotSent(_) if this.view == View::Compose => {}
+                crate::composer::Event::NotSent(reason) => {
+                    this.replying = None;
+                    Self::warn_not_sent(reason.clone(), window, cx);
+                }
+                crate::composer::Event::Expand => this.show_compose(window, cx),
+                crate::composer::Event::Changed => {}
             }
             cx.notify();
         });
@@ -779,8 +791,10 @@ impl Workspace {
             read_gate,
             list,
             _list_events: list_events,
-            thread_reader,
-            _thread_events: thread_events,
+            conversation,
+            _conversation_changes: conversation_changes,
+            page,
+            replying: None,
             selected: None,
             move_picker: None,
             body: String::new(),
@@ -1146,8 +1160,7 @@ impl Workspace {
         self.move_picker = None;
         self.text_reader
             .update(cx, |reader, cx| reader.set_value("", window, cx));
-        self.thread_reader
-            .update(cx, crate::thread_reader::ThreadReader::clear);
+        self.conversation.update(cx, Conversation::clear);
         self.cancel_reader_requests();
         self.reading_generation = self.reading_generation.wrapping_add(1);
         self.html_reader
@@ -1423,6 +1436,9 @@ impl Workspace {
                 .delegate()
                 .keep_open(open, &mut group, &rows);
         }
+        // Newer mail may belong to the conversation being read.
+        self.conversation
+            .update(cx, |conversation, cx| conversation.refresh(window, cx));
         self.watch_priority_expiry(&group.items, window, cx);
         let excerpt = BodyExcerpt::for_words(&self.query);
         let workspace = cx.entity().downgrade();
@@ -1631,11 +1647,16 @@ impl Workspace {
     fn open(&mut self, row: Row, window: &mut Window, cx: &mut Context<Self>) {
         self.headers_open = false;
         if let Some(handle) = self.handle() {
-            let zone = self.list.read(cx).delegate().time_zone.clone();
-            self.thread_reader.update(cx, |thread, cx| {
-                thread.show(row.clone(), handle, zone, window, cx);
+            let another = self.conversation.update(cx, |conversation, cx| {
+                conversation.show(row.clone(), handle, window, cx)
             });
+            if another {
+                self.page.set_offset(gpui::Point::default());
+            } else {
+                self.page.scroll_to_top_of_item(self.open_place(row.id, cx));
+            }
         }
+        self.composer.update(cx, |composer, cx| composer.flush(cx));
         self.cancel_reader_requests();
         self.reading_generation = self.reading_generation.wrapping_add(1);
         let generation = self.reading_generation;
@@ -1983,8 +2004,8 @@ impl Workspace {
                 match result {
                     Ok(Ok(())) => {
                         this.refresh_rows(window, cx);
-                        this.thread_reader
-                            .update(cx, |thread, cx| thread.refresh(window, cx));
+                        this.conversation
+                            .update(cx, |conversation, cx| conversation.refresh(window, cx));
                         // Changes reach the server on the account's next cycle.
                         this.sync_session.read(cx).wake_all();
                     }
@@ -2008,7 +2029,7 @@ impl Workspace {
     /// What a key acts on: the highlighted row while the list has the keyboard, and the open
     /// message otherwise.
     fn commanded(&self, window: &Window, cx: &App) -> Option<Row> {
-        if self.view != View::Inbox {
+        if self.view != View::Inbox || self.composer.read(cx).is_focused(window, cx) {
             return None;
         }
         let list = self.list.read(cx);
@@ -2446,9 +2467,31 @@ impl Workspace {
         cx.notify();
     }
 
+    /// A reply written below its conversation has left the screen, so its failure must not.
+    fn warn_not_sent(reason: gpui::SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        let workspace = cx.entity().downgrade();
+        window.push_notification(
+            Notification::error(reason)
+                .delivery(NotificationDelivery::InApp)
+                .action(move |_, _, cx| {
+                    let workspace = workspace.clone();
+                    Button::new("open-outbox")
+                        .label("Open outbox")
+                        .on_click(cx.listener(move |notification, _, window, cx| {
+                            _ = workspace.update(cx, |this, cx| this.show_compose(window, cx));
+                            notification.dismiss(window, cx);
+                        }))
+                }),
+            cx,
+        );
+    }
+
     fn show_compose(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.cancel_reader_requests();
         self.view = View::Compose;
+        self.replying = None;
+        self.composer
+            .update(cx, |composer, cx| composer.set_inline(false, cx));
         self.read_gate.visibility(false);
         self.html_reader
             .update(cx, crate::html_reader::HtmlReader::hide);
@@ -2621,7 +2664,50 @@ impl Workspace {
         });
     }
 
+    /// The message being answered here, while its conversation is open.
+    fn answering(&self, cx: &App) -> bool {
+        self.replying.as_ref().is_some_and(|reply| {
+            self.composer.read(cx).holds(&reply.draft)
+                && self
+                    .selected
+                    .as_ref()
+                    .is_some_and(|open| open.same_group(&reply.row))
+        })
+    }
+
+    /// Put an answer aside. What was written stays a draft.
+    fn leave_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.replying = None;
+        self.composer.update(cx, |composer, cx| {
+            composer.flush(cx);
+            composer.refresh_lists(window, cx);
+        });
+        self.list.update(cx, |list, cx| list.focus(window, cx));
+        cx.notify();
+    }
+
+    fn continue_reply(&mut self, draft: String, window: &Window, cx: &mut Context<Self>) {
+        let Some(row) = self.selected.clone() else {
+            return;
+        };
+        let account = row.account.clone();
+        self.replying = Some(Replying {
+            row,
+            draft: draft.clone(),
+        });
+        self.composer.update(cx, |composer, cx| {
+            composer.set_inline(true, cx);
+            composer.open_saved(account, draft, window, cx);
+        });
+        cx.notify();
+    }
+
     fn respond(&mut self, kind: Kind, window: &Window, cx: &mut Context<Self>) {
+        if self.composer.read(cx).busy() {
+            self.reader_notice = "Another message is still being sent. Answer after that.".into();
+            cx.notify();
+            return;
+        }
         let (Some(row), Some(message), Some(config)) = (
             self.selected.as_ref(),
             self.opened_message.as_ref(),
@@ -2639,13 +2725,20 @@ impl Workspace {
                     .opened_omitted
                     .as_ref()
                     .map_or(0, |omitted| omitted.attachments.len());
-                self.show_compose(window, cx);
-                self.composer.update(cx, |composer, cx| match message {
-                    Some(message) => {
-                        composer.open_forward(draft, message, on_server, window, cx);
-                    }
-                    None => composer.open_prepared(draft, window, cx),
+                self.replying = Some(Replying {
+                    row: row.clone(),
+                    draft: draft.id.clone(),
                 });
+                self.composer.update(cx, |composer, cx| {
+                    composer.set_inline(true, cx);
+                    match message {
+                        Some(message) => {
+                            composer.open_forward(draft, message, on_server, window, cx);
+                        }
+                        None => composer.open_prepared(draft, window, cx),
+                    }
+                });
+                cx.notify();
             }
             Err(error) => {
                 self.reader_notice = error.to_string();
@@ -3542,7 +3635,9 @@ impl Workspace {
             }
         }))
         .on_action(cx.listener(|this, _: &LeaveSearch, window, cx| {
-            if this.view == View::Inbox && this.leave_search(window, cx) {
+            if this.view == View::Inbox && this.composer.read(cx).is_focused(window, cx) {
+                this.leave_reply(window, cx);
+            } else if this.view == View::Inbox && this.leave_search(window, cx) {
                 this.refresh(window, cx);
                 this.list.update(cx, |list, cx| list.focus(window, cx));
             } else {

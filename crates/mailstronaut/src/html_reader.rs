@@ -1,4 +1,5 @@
-//! Native scroll area around bounded Blitz viewport pixels, with no HTML events.
+//! One message's page inside a scrolled conversation: as tall as the message, with bounded
+//! Blitz pixels only where it is visible, and no HTML events.
 
 use std::{rc::Rc, sync::Arc, time::Duration};
 
@@ -52,6 +53,7 @@ struct Tile {
     view: View,
     origin: (f64, f64),
     image: Arc<RenderImage>,
+    has_quote: bool,
 }
 
 /// How long the previous message's page may stand in for one being prepared. Most are ready
@@ -63,12 +65,24 @@ const HOLD: Duration = Duration::from_millis(250);
 struct Held {
     tile: Tile,
     offset: gpui::Point<Pixels>,
+    extent: gpui::Size<Pixels>,
     _expiry: Task<()>,
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Each is a separate fact about the page, and any mix of them can hold."
+)]
 pub struct HtmlReader {
     focus: FocusHandle,
+    /// The conversation's own scroll position, which this page is a part of.
+    page: ScrollHandle,
+    /// Sideways, for a message wider than the window.
     scroll: ScrollHandle,
+    /// Where the page last was in the window.
+    shown: Option<Shown>,
+    /// Whether earlier mail quoted below this message is unfolded.
+    quote: bool,
     extent: gpui::Size<Pixels>,
     content: Option<Arc<Content>>,
     epoch: u64,
@@ -97,7 +111,12 @@ pub struct HtmlReader {
 impl EventEmitter<Event> for HtmlReader {}
 
 impl HtmlReader {
-    pub fn new(runtime: &tokio::runtime::Handle, window: &Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        runtime: &tokio::runtime::Handle,
+        page: ScrollHandle,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         cx.bind_keys([
             KeyBinding::new("pagedown", PageDown, Some("MailHtml")),
             KeyBinding::new("pageup", PageUp, Some("MailHtml")),
@@ -133,7 +152,10 @@ impl HtmlReader {
         let (sender, pointer) = channels.unzip();
         Self {
             focus: cx.focus_handle(),
+            page,
             scroll: ScrollHandle::new(),
+            shown: None,
+            quote: false,
             extent: gpui::size(px(1.), px(1.)),
             content: None,
             epoch: 0,
@@ -162,7 +184,7 @@ impl HtmlReader {
         self.content = Some(content);
         self.epoch = epoch;
         self.scroll.set_offset(point(px(0.), px(0.)));
-        self.extent = gpui::size(px(1.), px(1.));
+        self.quote = false;
         if self.sender.is_none() {
             cx.emit(Event::Failed(epoch));
         }
@@ -174,7 +196,8 @@ impl HtmlReader {
         let held = self.held.take().or_else(|| {
             Some(Held {
                 tile: self.tile.take()?,
-                offset: self.scroll.offset(),
+                offset: self.shown?.offset,
+                extent: self.extent,
                 _expiry: cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(HOLD).await;
                     _ = this.update(cx, |this, cx| {
@@ -203,6 +226,7 @@ impl HtmlReader {
         self.release();
         self.links = Arc::default();
         self.web_images = Arc::default();
+        self.extent = gpui::size(px(1.), px(1.));
         self.ready = false;
         self.over_link = false;
         if let Some(sender) = &self.sender {
@@ -213,6 +237,7 @@ impl HtmlReader {
 
     /// Ask for another raster when the current one no longer surrounds the visible part.
     fn show_part(&mut self, visible: &Visible, cx: &mut Context<Self>) {
+        self.shown = Some(visible.shown);
         if self.content.is_none() {
             return;
         }
@@ -319,6 +344,7 @@ impl HtmlReader {
                         view,
                         origin: (frame.origin_x, frame.origin_y),
                         image: Arc::new(RenderImage::new([image::Frame::new(pixels)])),
+                        has_quote: frame.has_quote,
                     });
                     if serial == self.serial {
                         self.selected_text = selected_text;
@@ -354,6 +380,16 @@ impl HtmlReader {
         self.web_images.clone()
     }
 
+    /// Whether the message quotes earlier mail, and whether that is unfolded.
+    pub fn quote(&self) -> Option<bool> {
+        self.tile.as_ref()?.has_quote.then_some(self.quote)
+    }
+
+    pub fn toggle_quote(&mut self, cx: &mut Context<Self>) {
+        self.quote = !self.quote;
+        cx.notify();
+    }
+
     pub fn links(&self) -> Arc<[Link]> {
         self.links.clone()
     }
@@ -367,11 +403,12 @@ impl HtmlReader {
     /// The document position under a window position, in the layout being shown.
     fn document_point(&self, position: gpui::Point<Pixels>) -> Option<(View, (f64, f64))> {
         let requested = self.requested?;
-        let bounds = self.scroll.bounds();
-        if !same_layout(&self.tile.as_ref()?.view, &requested) || !bounds.contains(&position) {
+        let shown = self.shown?;
+        if !same_layout(&self.tile.as_ref()?.view, &requested) || !shown.bounds.contains(&position)
+        {
             return None;
         }
-        let position = position - bounds.origin - self.scroll.offset();
+        let position = position - shown.bounds.origin - shown.offset;
         Some((
             requested,
             (
@@ -446,32 +483,29 @@ impl HtmlReader {
     }
 
     fn scroll_page(&self, direction: f32, cx: &mut Context<Self>) {
-        let offset = self.scroll.offset();
-        self.scroll.set_offset(point(
+        let offset = self.page.offset();
+        self.page.set_offset(point(
             offset.x,
-            (offset.y - self.scroll.bounds().size.height * (0.8 * direction))
-                .clamp(-self.scroll.max_offset().y, px(0.)),
+            (offset.y - self.page.bounds().size.height * (0.8 * direction))
+                .clamp(-self.page.max_offset().y, px(0.)),
         ));
         cx.notify();
     }
 
     fn surface(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
-        let scroll = self.scroll.clone();
-        let weak = cx.entity().downgrade();
-        let tile = self.tile.clone();
-        let held = self
-            .held
-            .as_ref()
-            .map(|held| (held.tile.clone(), held.offset));
-        let announced = self.ready;
-        let dark = cx.theme().mode.is_dark();
-        let paper = paper(cx);
-        let scale = window.scale_factor();
+        let extent = self.held.as_ref().map_or(self.extent, |held| held.extent);
+        // A few lines are always asked for, or a message below the fold would never load.
+        let height = extent.height.max(px(48.));
+        let wide = extent.width > self.scroll.bounds().size.width + px(1.);
         div()
             .id("html-viewport")
             .relative()
-            .size_full()
-            .overflow_scroll()
+            .w_full()
+            .h(height)
+            .overflow_x_hidden()
+            .when(wide, |view| {
+                view.overflow_x_scroll().restrict_scroll_to_axis()
+            })
             .track_scroll(&self.scroll)
             .track_focus(&self.focus)
             .on_mouse_down(
@@ -504,53 +538,74 @@ impl HtmlReader {
                 MouseButton::Left,
                 cx.listener(|this, _, _, _| this.drag = None),
             )
-            .child(div().flex_none().w(self.extent.width).h(self.extent.height))
-            .child(
-                canvas(
-                    move |_, _, cx| {
-                        let visible = Rc::new(Visible {
-                            bounds: scroll.bounds(),
-                            offset: scroll.offset(),
-                            scale,
-                            dark,
-                            paper,
-                        });
-                        if visible.bounds.size.width > px(0.) && visible.bounds.size.height > px(0.)
-                        {
-                            let (weak, visible) = (weak.clone(), visible.clone());
-                            cx.defer(move |cx| {
-                                _ = weak.update(cx, |this, cx| this.show_part(&visible, cx));
-                            });
-                        }
-                        (visible, weak)
-                    },
-                    move |_, (visible, weak), window, cx| {
-                        let Some(tile) = tile else {
-                            if let Some((tile, offset)) = held
-                                && tile.view.dark == visible.dark
-                            {
-                                visible.at(offset).paint(tile, window);
-                            }
-                            return;
-                        };
-                        if visible.paint(tile, window) && !announced {
-                            cx.defer(move |cx| {
-                                _ = weak.update(cx, |this, cx| {
-                                    if this.content.is_some() && !this.ready {
-                                        this.ready = true;
-                                        cx.emit(Event::Ready(this.epoch));
-                                    }
-                                });
-                            });
-                        }
-                    },
-                )
-                .absolute()
-                .inset_0()
-                .size_full(),
-            )
-            .vertical_scrollbar(&self.scroll)
+            .child(div().flex_none().w(extent.width).h(height))
+            .child(self.raster(window, cx).absolute().inset_0().size_full())
             .horizontal_scrollbar(&self.scroll)
+    }
+
+    /// Paints the finished part of the page, and asks for more when it no longer covers what
+    /// the window shows.
+    fn raster(
+        &self,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + gpui::Styled + use<> {
+        let (page, scroll) = (self.page.clone(), self.scroll.clone());
+        let weak = cx.entity().downgrade();
+        let tile = self.tile.clone();
+        let held = self
+            .held
+            .as_ref()
+            .map(|held| (held.tile.clone(), held.offset));
+        let announced = self.ready;
+        let dark = cx.theme().mode.is_dark();
+        let paper = paper(cx);
+        let scale = window.scale_factor();
+        let quote = self.quote;
+        canvas(
+            move |_, window, cx| {
+                let visible = Rc::new(Visible {
+                    shown: Shown::new(
+                        scroll.bounds(),
+                        scroll.offset().x,
+                        window.content_mask().bounds,
+                    ),
+                    window: page.bounds().size.height,
+                    scale,
+                    dark,
+                    paper,
+                    quote,
+                });
+                let size = visible.shown.bounds.size;
+                if size.width > px(0.) && size.height > px(0.) {
+                    let (weak, visible) = (weak.clone(), visible.clone());
+                    cx.defer(move |cx| {
+                        _ = weak.update(cx, |this, cx| this.show_part(&visible, cx));
+                    });
+                }
+                (visible, weak)
+            },
+            move |_, (visible, weak), window, cx| {
+                let Some(tile) = tile else {
+                    if let Some((tile, offset)) = held
+                        && tile.view.dark == visible.dark
+                    {
+                        visible.at(offset).paint(tile, window);
+                    }
+                    return;
+                };
+                if visible.paint(tile, window) && !announced {
+                    cx.defer(move |cx| {
+                        _ = weak.update(cx, |this, cx| {
+                            if this.content.is_some() && !this.ready {
+                                this.ready = true;
+                                cx.emit(Event::Ready(this.epoch));
+                            }
+                        });
+                    });
+                }
+            },
+        )
     }
 }
 
@@ -574,18 +629,47 @@ fn same_layout(a: &View, b: &View) -> bool {
     } == *b
 }
 
-/// The part of the document inside the scroll area.
-struct Visible {
+/// The part of the window that shows the page, and where the page starts from there.
+#[derive(Clone, Copy)]
+struct Shown {
     bounds: Bounds<Pixels>,
     offset: gpui::Point<Pixels>,
+}
+
+impl Shown {
+    fn new(page: Bounds<Pixels>, sideways: Pixels, mask: Bounds<Pixels>) -> Self {
+        let bounds = page.intersect(&mask);
+        Self {
+            bounds,
+            offset: point(
+                page.origin.x + sideways - bounds.origin.x,
+                page.origin.y - bounds.origin.y,
+            ),
+        }
+    }
+}
+
+/// What a raster has to cover, and how.
+struct Visible {
+    shown: Shown,
+    /// The height of the whole reading area. Layout follows this, whatever part of it shows
+    /// this page.
+    window: Pixels,
     scale: f32,
     dark: bool,
     paper: [u8; 3],
+    quote: bool,
 }
 
 impl Visible {
     const fn at(&self, offset: gpui::Point<Pixels>) -> Self {
-        Self { offset, ..*self }
+        Self {
+            shown: Shown {
+                offset,
+                ..self.shown
+            },
+            ..*self
+        }
     }
 
     fn paint(&self, tile: Tile, window: &mut Window) -> bool {
@@ -597,8 +681,8 @@ impl Visible {
 
     fn scroll(&self) -> (f64, f64) {
         (
-            (-f64::from(self.offset.x)).max(0.0),
-            (-f64::from(self.offset.y)).max(0.0),
+            (-f64::from(self.shown.offset.x)).max(0.0),
+            (-f64::from(self.shown.offset.y)).max(0.0),
         )
     }
 
@@ -608,9 +692,10 @@ impl Visible {
         if !scale.is_finite() || !(0.5..=8.0).contains(&scale) {
             return None;
         }
-        let size = self.bounds.size;
+        let size = gpui::size(self.shown.bounds.size.width, self.window);
+        let offset = self.shown.offset;
         let limit = f64::from(mailstronaut_render::MAX_SIDE);
-        if ![self.offset.x, self.offset.y]
+        if ![offset.x, offset.y]
             .into_iter()
             .all(|n| f64::from(n).is_finite())
             || ![size.width, size.height].into_iter().all(|n| {
@@ -631,7 +716,9 @@ impl Visible {
             return None;
         }
         let (scroll_x, scroll_y) = self.scroll();
-        let above = f64::from(height - window_height) / 2.0 / f64::from(scale);
+        // Centred on what is visible, which can be less than the whole window.
+        let seen = f64::from(self.shown.bounds.size.height).min(f64::from(size.height));
+        let above = (f64::from(height) / f64::from(scale) - seen) / 2.0;
         Some(View {
             width,
             height,
@@ -639,6 +726,7 @@ impl Visible {
             scale,
             dark: self.dark,
             paper: self.paper,
+            quote: self.quote,
             scroll_x,
             scroll_y: (scroll_y - above).max(0.0),
         })
@@ -655,8 +743,8 @@ impl Visible {
         };
         let (x, y) = self.scroll();
         let (width, height) = (
-            f64::from(self.bounds.size.width),
-            f64::from(self.bounds.size.height),
+            f64::from(self.shown.bounds.size.width),
+            f64::from(self.shown.bounds.size.height),
         );
         // Half a pixel absorbs the rounding between logical and physical sizes.
         covers(
@@ -672,7 +760,7 @@ impl Visible {
             tile.scroll_y,
             f64::from(tile.height) / scale,
             extent.1,
-            ((f64::from(tile.height) / scale - height) / 4.0).max(0.0),
+            (f64::from(tile.height - tile.window_height) / scale / 4.0).max(0.0),
         )
     }
 
@@ -683,8 +771,8 @@ impl Visible {
             |n: f64| Pixels::from((n * f64::from(self.scale)).round() / f64::from(self.scale));
         Bounds::new(
             point(
-                align(f64::from(self.bounds.origin.x + self.offset.x) + tile.origin.0),
-                align(f64::from(self.bounds.origin.y + self.offset.y) + tile.origin.1),
+                align(f64::from(self.shown.bounds.origin.x + self.shown.offset.x) + tile.origin.0),
+                align(f64::from(self.shown.bounds.origin.y + self.shown.offset.y) + tile.origin.1),
             ),
             gpui::size(
                 Pixels::from(f64::from(tile.view.width) / f64::from(scale)),
@@ -700,22 +788,20 @@ impl Render for HtmlReader {
             cx.drop_image(image, Some(window));
         }
         div()
-            .size_full()
-            .flex()
-            .flex_col()
+            .w_full()
             .key_context("MailHtml")
             .on_action(cx.listener(|this, _: &CopySelection, _, cx| this.copy_selection(cx)))
             .on_action(cx.listener(|this, _: &PageDown, _, cx| this.scroll_page(1.0, cx)))
             .on_action(cx.listener(|this, _: &PageUp, _, cx| this.scroll_page(-1.0, cx)))
             .on_action(cx.listener(|this, _: &DocumentHome, _, cx| {
-                this.scroll.set_offset(point(px(0.), px(0.)));
+                this.page.set_offset(point(px(0.), px(0.)));
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &DocumentEnd, _, cx| {
-                this.scroll.set_offset(-this.scroll.max_offset());
+                this.page.set_offset(-this.page.max_offset());
                 cx.notify();
             }))
-            .child(div().flex_1().min_h_0().child(self.surface(window, cx)))
+            .child(self.surface(window, cx))
     }
 }
 
@@ -725,11 +811,15 @@ mod tests {
 
     fn visible(width: f32, height: f32, scale: f32, x: f32, y: f32) -> Visible {
         Visible {
-            bounds: Bounds::new(point(px(500.), px(200.)), gpui::size(px(width), px(height))),
-            offset: point(px(x), px(y)),
+            shown: Shown {
+                bounds: Bounds::new(point(px(500.), px(200.)), gpui::size(px(width), px(height))),
+                offset: point(px(x), px(y)),
+            },
+            window: px(height),
             scale,
             dark: true,
             paper: [10; 3],
+            quote: false,
         }
     }
 
@@ -771,6 +861,28 @@ mod tests {
     }
 
     #[test]
+    fn a_page_partly_scrolled_away_asks_for_the_part_in_the_window() {
+        // 3,000 pixels of page in a 400-pixel window, scrolled so that 100 of them show.
+        let page = Bounds::new(point(px(20.), px(300.)), gpui::size(px(600.), px(3000.)));
+        let window = Bounds::new(point(px(0.), px(0.)), gpui::size(px(700.), px(400.)));
+        let shown = Shown::new(page, px(0.), window);
+        assert_eq!(shown.bounds.size, gpui::size(px(600.), px(100.)));
+        assert_eq!(shown.offset, point(px(0.), px(0.)));
+        let up = Bounds::new(point(px(20.), px(-900.)), page.size);
+        let shown = Shown::new(up, px(-30.), window);
+        assert_eq!(shown.bounds.size, gpui::size(px(600.), px(400.)));
+        assert_eq!(shown.offset, point(px(-30.), px(-900.)));
+        let visible = Visible {
+            shown,
+            window: px(400.),
+            ..visible(1., 1., 1.0, 0., 0.)
+        };
+        let view = visible.tile().expect("tile");
+        assert_eq!((view.window_height, view.height), (400, 1200));
+        assert!((view.scroll_y - 500.0).abs() < 0.01);
+    }
+
+    #[test]
     fn small_scrolls_reuse_the_raster_and_document_ends_never_ask_for_more() {
         let extent = (600.0, 5000.0);
         let tile = visible(600., 400., 1.0, 0., -1000.).tile().expect("tile");
@@ -800,6 +912,7 @@ mod tests {
             view: visible(600., 400., 2.0, 0., -900.).tile().expect("tile"),
             origin: (0.0, 500.0),
             image: Arc::new(RenderImage::new(Vec::<image::Frame>::new())),
+            has_quote: false,
         };
         let place = visible(600., 400., 2.0, 0., -900.3).place(&tile);
         assert_eq!(place.origin, point(px(500.), px(-200.5)));

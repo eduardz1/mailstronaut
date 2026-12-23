@@ -130,6 +130,7 @@ fn target() -> Link {
             scale: 1.0,
             dark: false,
             paper: [255; 3],
+            quote: true,
             scroll_x: 0.0,
             scroll_y: 0.0,
         })

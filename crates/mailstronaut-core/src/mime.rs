@@ -600,6 +600,11 @@ pub fn automated(raw: &[u8]) -> bool {
         || value("Auto-Submitted").is_some_and(|value| value != "no")
 }
 
+/// The first words the sender wrote.
+pub(crate) fn preview(text: &str) -> String {
+    prose(&page::written(text), PREVIEW_BYTES)
+}
+
 /// Parse a bounded RFC 5322 message without fetching resources or executing HTML.
 ///
 /// # Errors
@@ -660,7 +665,7 @@ pub fn project(raw: &[u8]) -> Result<Projection, Error> {
             .or_else(|| html.as_deref().map(mail_parser::html_to_text));
         let preview = source.map(|content| Preview {
             source: PreviewSource::Extracted,
-            text: prose(&content, PREVIEW_BYTES),
+            text: preview(&content),
             body_revision: revision,
         });
         (text, html, preview)

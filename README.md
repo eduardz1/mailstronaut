@@ -71,10 +71,11 @@ before adding them to their authoritative account declaration.
 
 The sidebar opens each account's cached mail and individual known folders. Opening
 a folder also includes it in synchronization. Cached conversations load as you scroll.
-Expand a thread's message count to choose a cached original, including Sent
-ancestry; arrows select passively and Enter or a click opens only that original.
-Details shows parsed recipients and dates in the declared timezone, with UTC as
-the fallback. Folder changes, thread expansion and paging never mark mail Seen.
+A conversation opens at its newest message, with the others, including your own answers, as
+lines above and below it. Choose a line to read that message instead. "…" shows the earlier
+message quoted in a reply. Reply opens under the conversation: Ctrl+Enter sends, Escape puts
+the draft away. The arrow beside the recipients shows all addresses. Folder changes and
+paging never mark mail Seen.
 
 The native text reader uses GPUI Kit's read-only multiline component. Use
 Ctrl+Shift+T to focus message text, Ctrl+A/C to select/copy, and the usual

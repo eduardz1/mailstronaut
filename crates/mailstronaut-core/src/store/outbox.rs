@@ -82,6 +82,8 @@ pub struct DraftSummary {
     pub to: String,
     /// Last committed editor revision.
     pub revision: u64,
+    /// The message this answers, without angle brackets.
+    pub in_reply_to: Option<String>,
 }
 
 /// Durable SMTP state; only Pending can begin a network attempt.
@@ -333,6 +335,7 @@ impl Store {
                 revision: u64::try_from(revision).map_err(|_| Error::InvalidInput)?,
                 subject: content.subject,
                 to: content.to,
+                in_reply_to: content.in_reply_to,
             })
         })
         .collect()
