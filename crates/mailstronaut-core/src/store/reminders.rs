@@ -1,4 +1,4 @@
-//! Durable, account-local reminders independent of Seen/priority/server labels.
+//! Reminders, kept only on this computer.
 
 use super::{Error, Store};
 use rusqlite::{OptionalExtension as _, params};
@@ -9,7 +9,7 @@ use uuid::Uuid;
 pub enum State {
     /// Waiting for its UTC instant, including overdue records while muted.
     Pending,
-    /// One fenced notification call is in progress.
+    /// A notification is being shown.
     Delivering,
     /// The desktop accepted the notification; entry remains visible in the app.
     Delivered,
@@ -47,13 +47,13 @@ pub struct Reminder {
     pub time_zone: String,
     /// Monotonic revision fencing old edits/actions/results.
     pub generation: i64,
-    /// Durable lifecycle state.
+    /// Lifecycle state.
     pub state: State,
     /// Stable application notification ID, allocated before desktop handoff.
     pub notification: String,
     /// Whether the same account still has the exact original target.
     pub available: bool,
-    /// Cached subject for native display; never emitted by Debug.
+    /// Cached subject for display; never emitted by Debug.
     pub title: String,
 }
 impl core::fmt::Debug for Reminder {
@@ -104,7 +104,7 @@ fn read(row: &rusqlite::Row<'_>) -> rusqlite::Result<Reminder> {
     })
 }
 impl Store {
-    /// Return a bounded visible page. Disabled/unbound legacy accounts are excluded.
+    /// Return a visible page. Disabled/unbound legacy accounts are excluded.
     /// # Errors
     /// Rejects excess account selections and storage errors.
     pub fn reminders(&self, accounts: &[String]) -> Result<Vec<Reminder>, Error> {

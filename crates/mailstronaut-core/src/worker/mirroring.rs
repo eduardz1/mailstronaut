@@ -67,7 +67,7 @@ impl Handle {
     /// Remove expired cached originals without contacting the mail server.
     ///
     /// # Errors
-    /// Rejects retired requests, stale mailbox contexts and storage failures.
+    /// Rejects outdated requests, stale mailbox contexts and storage failures.
     pub async fn evict_cached_before(
         &self,
         account: String,
@@ -84,9 +84,9 @@ impl Handle {
         .await
     }
 
-    /// Persist a bounded authenticated LIST result while retaining offline folders.
+    /// Persist an authenticated LIST result while retaining offline folders.
     /// # Errors
-    /// Rejects invalid names and failed durable writes.
+    /// Rejects invalid names and failed writes.
     pub async fn remember_folders(
         &self,
         account: String,
@@ -99,7 +99,7 @@ impl Handle {
 
     /// Record which folders serve the standard mail roles.
     /// # Errors
-    /// Rejects duplicate roles and failed durable writes.
+    /// Rejects duplicate roles and failed writes.
     pub async fn assign_folder_roles(
         &self,
         account: String,
@@ -183,7 +183,7 @@ impl Handle {
             .await
     }
 
-    /// The durable history pass of one folder, if one was started.
+    /// The history pass of one folder, if one was started.
     ///
     /// # Errors
     /// Returns a redacted worker or storage error.
@@ -221,7 +221,7 @@ impl Handle {
             .await
     }
 
-    /// Enqueue one bounded original. Backpressure suspends the caller without
+    /// Enqueue one original. Backpressure suspends the caller without
     /// blocking the GUI or retaining an unbounded number of message bodies.
     ///
     /// # Errors

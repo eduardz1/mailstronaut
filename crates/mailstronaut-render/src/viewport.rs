@@ -1,4 +1,4 @@
-//! Retained passive document; only bounded viewport pixels leave its owner thread.
+//! A message laid out as a page, of which only the visible part is drawn.
 
 use anyrender::{AntiAliasing, ImageRenderer as _, PaintScene as _};
 use anyrender_vello_cpu::VelloCpuImageRenderer;
@@ -40,9 +40,9 @@ pub struct View {
     pub height: u32,
     /// Physical height of the window onto the document, used for viewport-relative layout.
     pub window_height: u32,
-    /// Physical pixels per logical CSS pixel, from the native window.
+    /// Physical pixels per logical CSS pixel, from the window.
     pub scale: f32,
-    /// Selected native color scheme, forwarded to Blitz media queries.
+    /// Selected color scheme, forwarded to Blitz media queries.
     pub dark: bool,
     /// The window's own background, used where the email has none.
     pub paper: [u8; 3],
@@ -78,7 +78,7 @@ impl View {
 
 /// One immutable message and its reusable DOM/font/raster resources.
 ///
-/// Construct, paint and drop on one bounded rendering worker, never the UI thread.
+/// Construct, paint and drop on one rendering worker, never the UI thread.
 /// It exposes no DOM events, navigation, shell or resource-loading authority.
 pub struct Document {
     dom: BaseDocument,
@@ -288,7 +288,7 @@ impl Document {
         self.rewritten = true;
     }
 
-    /// Relayout for native size/theme changes and rasterize only the visible area.
+    /// Relayout for size/theme changes and rasterize only the visible area.
     /// Oversized scroll requests clamp to content instead of allocating more pixels.
     ///
     /// # Errors
@@ -310,7 +310,7 @@ impl Document {
                     &page,
                     AntiAliasing::Disabled,
                 );
-                // The document already lays out at the native scale; no further zoom applies.
+                // The document already lays out at the scale of the window; no further zoom applies.
                 let (dom, width, height) = (&mut self.dom, view.width, view.height);
                 if view.dark {
                     let mut scene = Night::new(scene, scale, paper);

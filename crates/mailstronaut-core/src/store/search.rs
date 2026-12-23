@@ -32,7 +32,7 @@ pub struct SearchText {
 /// One queued message; without text, it must leave the index.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SearchItem {
-    /// Canonical message ID.
+    /// Message ID.
     pub id: i64,
     /// Current text, if the message still has any.
     pub text: Option<SearchText>,
@@ -50,7 +50,7 @@ pub struct SearchBatch {
 }
 
 impl Store {
-    /// Canonical original IDs in the enabled account/folder/inbox scope.
+    /// Original IDs in the enabled account/folder/inbox scope.
     /// Supply these to the text collector before its hit limit; recheck scope
     /// when projecting results because memberships may change during a search.
     /// This reads identifiers only, including headers-only cached mail.

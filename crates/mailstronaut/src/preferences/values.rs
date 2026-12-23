@@ -87,7 +87,7 @@ impl Values {
         }
         if self.poll_seconds != baseline.poll_seconds {
             // Kit supplies f64; standard parsing accepts only a whole, nonnegative
-            // u32 without a lossy numeric cast. The canonical schema sets bounds.
+            // u32 without a lossy numeric cast. The schema sets bounds.
             let seconds = self
                 .poll_seconds
                 .to_string()

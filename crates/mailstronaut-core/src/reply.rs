@@ -1,4 +1,4 @@
-//! Local, reviewable reply, reply-all and forward preparation.
+//! Drafts that answer or forward a message.
 
 use core::{error::Error as StdError, fmt};
 use std::collections::BTreeSet;
@@ -98,7 +98,7 @@ pub fn prepare(
         .filter_map(|mailbox| mailbox.address.as_deref()?.parse::<Address>().ok())
         .find(receiving_identity);
     // Use the configured spelling, not a case variant from an untrusted header:
-    // the native identity selector and frozen-envelope guard use that identity.
+    // the identity selector and frozen-envelope guard use that identity.
     let sender = receiving
         .and_then(|received| {
             own.iter()
@@ -321,7 +321,7 @@ fn ancestry(message: &Projection, content: &mut Content) {
         content.references.push(parent.into());
     }
     // Only complete identifiers fit; oldest history is expendable, never slice
-    // an identifier or remove the direct parent to make a bounded header.
+    // an identifier or remove the direct parent to make the header fit.
     while content.references.len() > 256
         || content.references.iter().map(String::len).sum::<usize>() > 4096
     {

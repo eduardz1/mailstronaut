@@ -1,4 +1,4 @@
-//! One bounded sync loop per account. Automatic sync also maintains an IDLE
+//! One sync loop per account. Automatic sync also maintains an IDLE
 //! connection that wakes it as soon as the inbox changes.
 //!
 //! IDLE only says "look now": every change still goes through the ordinary cycle, and
@@ -118,7 +118,7 @@ impl Session {
         self.access.clone()
     }
 
-    /// Whether the active declaration asks the native app to continue after close.
+    /// Whether the active declaration asks the app to continue after close.
     pub fn background_enabled(&self) -> bool {
         self.config
             .as_ref()

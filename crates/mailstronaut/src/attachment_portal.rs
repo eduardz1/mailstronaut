@@ -1,4 +1,4 @@
-//! Read-only file handoff through the desktop application chooser.
+//! Opens an attachment in another application.
 use std::{
     fs::File, io::Write as _, os::unix::fs::PermissionsExt as _, path::Path, sync::Arc,
     time::Duration,

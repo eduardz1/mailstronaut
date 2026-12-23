@@ -1,4 +1,4 @@
-//! One retained passive document on its own thread; latest request, bounded replies.
+//! Lays out and draws the open message on a thread of its own, always for the latest request.
 
 use std::sync::Arc;
 

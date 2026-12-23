@@ -120,7 +120,8 @@ pub enum Authentication<'a> {
 }
 
 /// An authenticated connection. Its raw session/stream are deliberately private.
-/// Any failed/cancelled operation retires its session to avoid protocol desynchronization.
+/// A failed or cancelled operation drops the connection, so that a late answer is never
+/// taken for that of another.
 pub struct Connection {
     session: Option<Session<Wire>>,
     capabilities: BTreeSet<String>,
@@ -128,7 +129,7 @@ pub struct Connection {
 }
 impl Connection {
     /// Connect and authenticate only after validating implicit/required-upgrade TLS.
-    /// Native roots and explicit CA files use Rustls' standard certificate/hostname
+    /// System roots and explicit CA files use Rustls' standard certificate/hostname
     /// verifier. No accept-invalid-certificate or plaintext fallback exists.
     ///
     /// # Errors
@@ -254,7 +255,7 @@ impl Connection {
     /// The result's sequence-number fields must never be used for message identity.
     ///
     /// # Errors
-    /// Returns a redacted error and retires the stream on any failed operation.
+    /// Returns a redacted error and drops the connection after any failure.
     pub async fn select(
         &mut self,
         mailbox: &str,

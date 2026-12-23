@@ -1,4 +1,4 @@
-//! Kit's component icons plus only the additional Lucide icons used by mail actions.
+//! Icons: those of the Kit, and a few more for mail.
 
 use std::borrow::Cow;
 

@@ -1,11 +1,11 @@
-//! Civil-time reminder policy using the existing timezone database.
+//! When a reminder is due, in the time zone of its reader.
 
 use chrono::{
     DateTime, Days, LocalResult, NaiveDateTime, NaiveTime, TimeDelta, TimeZone as _, Utc,
 };
 use chrono_tz::Tz;
 
-/// A native user's explicit time selection, never derived from message instructions.
+/// A user's explicit time selection, never derived from message instructions.
 #[derive(Clone, Debug)]
 pub enum When {
     /// An elapsed hour from now, independent of DST changes.

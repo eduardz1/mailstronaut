@@ -1,13 +1,13 @@
-//! Web and mail link values validated with the renderer's existing URL library.
+//! Which links of a message can be opened.
 
 use core::fmt;
 
-/// Maximum distinct external links retained for one bounded email document.
+/// Maximum distinct external links retained for one email document.
 pub const MAX_LINKS: usize = 128;
 /// Maximum encoded length of an external web address.
 pub const MAX_LINK_BYTES: usize = 4096;
 
-/// A canonical HTTP(S) or `mailto:` target from a sanitized email; not navigation authority.
+/// An HTTP(S) or `mailto:` target from a sanitized email; not navigation authority.
 ///
 /// Constructed only by the renderer. A host must still require an explicit user
 /// action on the current document before giving this value to a browser portal.
@@ -48,7 +48,7 @@ impl Link {
         self.0.starts_with("mailto:")
     }
 
-    /// Canonical address, including the ASCII host, for native display/portal use.
+    /// Address, including the ASCII host, for display/portal use.
     /// Never include it in application errors, logs or generic Debug output.
     #[must_use]
     pub fn as_str(&self) -> &str {

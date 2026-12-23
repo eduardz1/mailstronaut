@@ -1,4 +1,4 @@
-//! Durable, revisioned read/star intentions bound to exact IMAP UID namespaces.
+//! Messages marked as read or starred here, until the server knows.
 
 use core::num::NonZeroU32;
 
@@ -9,7 +9,8 @@ use sha2::{Digest as _, Sha256};
 
 use super::{Error, Store};
 
-/// A claimed idempotent flag operation. The attempt token fences late callbacks.
+/// A read or star change on its way to the server. The token tells a late answer from an
+/// earlier attempt apart.
 #[derive(Clone, Debug)]
 pub struct Attempt {
     id: String,
@@ -29,7 +30,7 @@ pub struct Attempt {
     pub desired: bool,
 }
 
-/// Visible counts distinguish queued/failed work from retired server identities.
+/// Visible counts distinguish queued/failed work from outdated server identities.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Counts {
     /// Pending or currently submitted intentions.
@@ -59,7 +60,7 @@ pub fn context(account: &Account) -> Result<String, Error> {
 
 impl Store {
     /// Bind cached UID namespaces to an authenticated account configuration.
-    /// On a change (including legacy unknown provenance), retire old operations
+    /// On a change (or when the origin is unknown), withdraw old operations
     /// and memberships, retaining originals and all user-owned message state.
     /// Call only after connecting/authenticating the supplied configuration.
     ///
@@ -99,8 +100,8 @@ impl Store {
         Ok(changed)
     }
 
-    /// Queue/coalesce a read/star intention for every current folder copy of this
-    /// canonical message. Local queries overlay it immediately, including offline.
+    /// Queue a read or star change for every current folder copy of this
+    /// message. Local queries overlay it immediately, including offline.
     /// No network I/O occurs and another account can never acquire its UIDs.
     ///
     /// # Errors
@@ -239,7 +240,7 @@ impl Store {
         Ok(())
     }
 
-    /// Retain a failed or retired intention without implicitly retrying it. Flag
+    /// Keep a failed or outdated change without retrying it. Flag
     /// STORE is idempotent, but a lost acknowledgment can already have applied it.
     ///
     /// # Errors

@@ -1,4 +1,4 @@
-//! Scoped, redacted credential access using the standard oo7 backend.
+//! Passwords and tokens, in the desktop's keyring.
 
 use core::{error::Error as StdError, fmt, time::Duration};
 use std::sync::Arc;
@@ -132,9 +132,9 @@ impl Store {
     pub fn supports_native_replacement(&self) -> bool {
         matches!(&*self.0, oo7::Keyring::DBus(_))
     }
-    /// Connect only to an existing, unlocked native Secret Service collection.
+    /// Connect only to an existing, unlocked Secret Service collection.
     ///
-    /// This never creates a collection or requests unlock. Native automatic work
+    /// This never creates a collection or requests unlock. Automatic work
     /// may use it before the UI opens. Sandboxed callers must instead retain a
     /// store initialized through the foreground portal; this native-only method
     /// does not select or initialize the sandbox backend.
@@ -282,7 +282,7 @@ impl Store {
         .map_err(|_| Error::TimedOut)?
     }
 
-    /// Replace an existing native Secret Service item without creating one.
+    /// Replace an existing Secret Service item without creating one.
     ///
     /// Sandboxed file-backed keyrings cannot guarantee this operation against a
     /// concurrent deletion and are refused. A missing item returns `false`.
@@ -357,8 +357,7 @@ impl Store {
 
 #[cfg(test)]
 impl Store {
-    /// A file-backed store over one unlocked keyring file: the shape a sandbox holds without
-    /// native replacement.
+    /// A store in one unlocked file, as an application in a sandbox has.
     pub(crate) async fn file_backed_for_tests(
         path: &std::path::Path,
         key: &[u8],

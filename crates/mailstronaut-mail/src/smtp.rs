@@ -1,4 +1,4 @@
-//! Standard lettre submission. The engine persists intent before calling submit.
+//! Hands a message to the submission server, once.
 
 use core::{error::Error as StdError, fmt, time::Duration};
 

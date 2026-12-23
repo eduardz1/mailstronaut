@@ -1,9 +1,9 @@
-//! Bounded snapshots of explicitly selected local files, independent of the store worker.
+//! Reads the files somebody chose to attach.
 
 use mailstronaut_mail::compose::{self, AttachmentData};
 use std::{fs::File, io::Read as _, path::PathBuf};
 
-/// Copy selected regular files into bounded owned snapshots, without retaining paths.
+/// Copy selected regular files into owned snapshots, without retaining paths.
 /// Call from a blocking task; this function performs filesystem I/O.
 /// # Errors
 /// Returns a static redacted explanation for access, name, type, size or change failures.

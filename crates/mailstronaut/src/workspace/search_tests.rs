@@ -1,4 +1,4 @@
-//! Regression coverage for ranked list refresh across word-match tiers.
+//! How a list of search results is refreshed.
 use super::listing::conversation_prefix;
 use crate::mail_search::MailSearch;
 use core::num::NonZeroU32;

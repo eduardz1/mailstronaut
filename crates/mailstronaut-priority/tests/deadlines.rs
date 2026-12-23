@@ -10,7 +10,6 @@ use chrono_tz::{America::Havana, Europe::Paris, Tz, US::Pacific};
 use mailstronaut_priority::{
     Analysis, Input, POLICY_VERSION, Reason, Status, analyze,
     deadline::{Deadline, Form, find},
-    in_priority,
 };
 
 /// Wednesday, 4 November 2026, in the morning.
@@ -588,12 +587,6 @@ fn a_message_that_arrives_after_its_deadline_is_not_prioritized_for_it() {
     assert!(!result.priority);
     assert_eq!(result.expires_at, None);
     assert!(result.reasons.contains(&Reason::AlreadyExpired));
-    assert!(!in_priority(
-        result.expires_at,
-        late.received_at,
-        false,
-        false
-    ));
 }
 
 #[test]
@@ -636,19 +629,6 @@ fn a_future_obligation_survives_an_older_deadline_in_the_same_message() {
                 .timestamp()
         )
     );
-}
-
-#[test]
-fn reading_dismissing_or_expiry_ends_priority_for_good() {
-    let (expires, now) = (Some(2_000), 1_000);
-    assert!(in_priority(expires, now, false, false));
-    assert!(!in_priority(expires, now, true, false), "read");
-    assert!(!in_priority(expires, now, false, true), "dismissed");
-    assert!(
-        !in_priority(expires, 2_000, false, false),
-        "the end is exclusive"
-    );
-    assert!(!in_priority(None, now, false, false));
 }
 
 #[test]

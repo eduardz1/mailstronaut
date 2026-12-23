@@ -1,4 +1,4 @@
-//! Same-executable resource-limited RFC grouping child, initialized before the GUI.
+//! The child process that groups messages, with limits on what it may use.
 
 use std::{
     io::{self, Read as _, Write as _},

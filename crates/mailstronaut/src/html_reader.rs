@@ -1,5 +1,5 @@
-//! One message's page inside a scrolled conversation: as tall as the message, with bounded
-//! Blitz pixels only where it is visible, and no HTML events.
+//! One message inside a scrolled conversation: as tall as the message, drawn only where it
+//! is visible.
 
 use std::{rc::Rc, sync::Arc, time::Duration};
 

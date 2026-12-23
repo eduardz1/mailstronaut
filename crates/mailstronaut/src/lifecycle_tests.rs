@@ -1,4 +1,4 @@
-//! Real native lifecycle feasibility, not a background-mail implementation.
+//! Closing and opening windows in a private session.
 
 use std::{cell::Cell, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 
@@ -119,7 +119,7 @@ async fn scenario(cx: &mut AsyncApp, root: PathBuf, environment: GraphicalEnviro
     detached(cx);
     assert_eq!(renderer_threads(), 0);
     let retained = cx.new(|_| 0usize);
-    // A failed native attachment must leave the headless loop usable for retry.
+    // A failed attachment must leave the headless loop usable for retry.
     let mut missing = environment.clone();
     missing.wayland_display = Some(root.join("runtime/missing-wayland").into_os_string());
     let attempt = cx.update(|cx| cx.request_windowing(WindowingRequest::Windowed(missing)));

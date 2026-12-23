@@ -8,6 +8,7 @@
 //! Only when neither finds anything are typos corrected, and only in words that no mail
 //! contains, because a correctly spelled word should not bring back everything that merely
 //! looks like it. Relevance scoring is not used, because recency predicts what a person
+
 //! wants in mail better than term frequency.
 
 pub mod excerpt;
@@ -76,7 +77,7 @@ impl From<TantivyError> for Error {
 /// One message's searchable text.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Document {
-    /// Canonical message ID in the store.
+    /// Message ID in the store.
     pub id: i64,
     /// Owning account, for isolating results.
     pub account: String,
@@ -101,7 +102,7 @@ pub struct Filter {
     pub received_before: Option<i64>,
     /// Literal sender substring, ASCII case-insensitive.
     pub sender: String,
-    /// Current canonical originals in the selected scope. `Some(empty)` permits none.
+    /// Current originals in the selected scope. `Some(empty)` permits none.
     /// Shared across segment predicates without cloning the complete set.
     pub originals: Option<Arc<BTreeSet<i64>>>,
 }

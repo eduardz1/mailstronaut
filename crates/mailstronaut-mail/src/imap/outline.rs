@@ -111,7 +111,7 @@ impl Connection {
     /// that this cannot mark it read. Returns None if it has since been expunged.
     ///
     /// # Errors
-    /// A malformed or excessive response retires the session.
+    /// A malformed or excessive response drops the connection.
     pub async fn outline(
         &mut self,
         expected: &Metadata,
@@ -255,7 +255,7 @@ impl Connection {
     ///
     /// # Errors
     /// Rejects a malformed section number and a part over [`MAX_PART_OCTETS`]; a failed
-    /// transfer retires the session.
+    /// transfer drops the connection.
     pub async fn part(
         &mut self,
         uid: NonZeroU32,

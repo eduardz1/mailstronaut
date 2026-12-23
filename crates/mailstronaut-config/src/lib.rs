@@ -1,14 +1,9 @@
-//! Typed, secret-free configuration contract for Mailstronaut.
-/// Internal evaluator child protocol.
+//! What Mailstronaut's configuration can say. It never holds a password or token.
+
 pub mod helper;
 pub mod native;
-/// Shared native configuration activation and guarded application saves.
 pub mod persistence;
-
-/// Parent lifecycle for the short-lived configuration evaluator.
 pub mod process;
-
-/// Native configuration files and last-valid runtime snapshots.
 pub mod source;
 
 use core::iter::once;
@@ -29,7 +24,7 @@ pub struct Config {
     pub locale: Option<String>,
     /// Time zone identifier.
     pub time_zone: Option<String>,
-    /// Native theme selection.
+    /// Theme selection.
     #[serde(default)]
     pub appearance: Appearance,
     /// Background operation settings.
@@ -70,7 +65,7 @@ pub struct Config {
     pub accounts: Vec<Account>,
 }
 
-/// Native theme selection.
+/// Theme selection.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 #[non_exhaustive]
@@ -104,7 +99,6 @@ pub struct Notifications {
     pub show_preview: bool,
 }
 impl Default for Notifications {
-    #[inline]
     fn default() -> Self {
         Self {
             enabled: true,
@@ -150,7 +144,6 @@ pub struct Sync {
     pub max_body_bytes: u32,
 }
 impl Default for Sync {
-    #[inline]
     fn default() -> Self {
         Self {
             automatic: true,
@@ -171,7 +164,6 @@ pub struct Priority {
     pub max_ttl_hours: u32,
 }
 impl Default for Priority {
-    #[inline]
     fn default() -> Self {
         Self {
             enabled: true,
@@ -192,7 +184,6 @@ pub struct Spelling {
     pub dictionaries: Option<Vec<String>>,
 }
 impl Default for Spelling {
-    #[inline]
     fn default() -> Self {
         Self {
             enabled: true,
@@ -236,7 +227,6 @@ pub struct Reminders {
     pub evening: String,
 }
 impl Default for Reminders {
-    #[inline]
     fn default() -> Self {
         Self {
             morning: "09:00".into(),
@@ -454,8 +444,6 @@ enum AuthKind {
 
 impl TryFrom<RawAuth> for Auth {
     type Error = &'static str;
-
-    #[inline]
     fn try_from(raw: RawAuth) -> Result<Self, Self::Error> {
         match raw.kind {
             AuthKind::Password => {
@@ -546,7 +534,6 @@ pub struct ValidationError {
 impl Config {
     /// Validate all configuration values without accessing the network or filesystem.
     #[must_use = "Reject invalid configuration before applying it."]
-    #[inline]
     pub fn validate(&self) -> Vec<ValidationError> {
         let mut errors = Vec::new();
         let mut check = |ok: bool, field: &'static str, message: &'static str| {

@@ -1,4 +1,4 @@
-//! Same-binary configuration evaluator child and its internal wire response.
+//! The child process that evaluates a configuration file, and how it answers.
 use core::{error::Error, str::from_utf8};
 use std::fs::OpenOptions;
 use std::io::{self, Read as _, Write};
@@ -41,14 +41,12 @@ impl core::fmt::Debug for Response {
 /// Failure to impose limits, read input, serialize, or write the response exits
 /// unsuccessfully. Source and evaluator diagnostics are never emitted.
 #[must_use = "Return this status from the evaluator child."]
-#[inline]
 pub fn run() -> ExitCode {
     run_mode(false)
 }
 
 /// As [`run`], but return the evaluated data without applying the schema.
 #[must_use = "Return this status from the evaluator child."]
-#[inline]
 pub fn run_raw() -> ExitCode {
     run_mode(true)
 }
@@ -103,7 +101,7 @@ fn run_inner(raw: bool) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Evaluate only bounded UTF-8 input and redact errors.
+/// Evaluate only UTF-8 input and redact errors.
 fn evaluate(source: &[u8]) -> Response {
     if source.len() > MAX_SOURCE_BYTES {
         return Response::Rejected;
@@ -120,7 +118,7 @@ fn evaluate(source: &[u8]) -> Response {
     Response::Success(Box::new(config))
 }
 
-/// Evaluate only bounded UTF-8 input to plain data, redacting errors.
+/// Evaluate only UTF-8 input to plain data, redacting errors.
 fn evaluate_raw(source: &[u8]) -> Response {
     if source.len() > MAX_SOURCE_BYTES {
         return Response::Rejected;

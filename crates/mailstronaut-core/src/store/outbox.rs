@@ -1,4 +1,4 @@
-//! Transactional editable drafts, frozen submission intent and attempt fencing.
+//! Drafts, and messages from the moment they are sent.
 
 pub mod attachments;
 
@@ -64,7 +64,7 @@ pub struct DraftSummary {
     pub in_reply_to: Option<String>,
 }
 
-/// Durable SMTP state; only Pending can begin a network attempt.
+/// SMTP state; only Pending can begin a network attempt.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Phase {
     /// Frozen and eligible for an explicit submit.
@@ -113,7 +113,7 @@ pub struct Summary {
     pub id: String,
     /// Stable account ID.
     pub account: String,
-    /// Current durable phase.
+    /// Current phase.
     pub phase: Phase,
     /// Static redacted failure/reconciliation guidance.
     pub error: Option<String>,
@@ -133,7 +133,7 @@ pub struct SentCopy {
     pub original: Vec<u8>,
 }
 
-/// A claimed network attempt. Its token fences callbacks from earlier attempts.
+/// A message on its way out. The token tells a late answer from an earlier attempt apart.
 #[derive(Clone, Debug)]
 pub struct Submission {
     /// Sending intent ID.
@@ -425,7 +425,7 @@ impl Store {
     /// changed back to Pending here; only an explicit retry decision can do so.
     ///
     /// # Errors
-    /// Rejects stale callbacks and storage failures, retaining durable intent.
+    /// Rejects stale callbacks and storage failures, retaining intent.
     pub fn finish_submission(
         &mut self,
         submission: &Submission,

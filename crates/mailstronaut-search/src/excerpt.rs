@@ -1,4 +1,4 @@
-//! Literal match ranges in an already selected original's displayed excerpt.
+//! Where the words of a search are in the text shown.
 
 use std::ops::Range;
 

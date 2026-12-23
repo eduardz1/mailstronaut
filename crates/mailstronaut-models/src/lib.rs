@@ -1,6 +1,7 @@
-//! Explicitly installed, checksum-verified CPU sentence embeddings.
+//! Sentence embeddings from a model installed on this computer.
 //!
 //! No downloads, networking, GPU, dynamic code or model-selected file paths. The
+
 //! caller owns one encoder on a blocking worker; never load it on the UI thread.
 
 mod attention;
@@ -16,8 +17,6 @@ use safetensors::tensor::{Dtype, Metadata};
 use serde::Deserialize;
 use tokenizers::{EncodeOptions, Tokenizer};
 
-/// The only sentence model accepted by this version.
-pub const MODEL_REVISION: &str = "e8f8c211226b894fcb81acc59f3b34ba3efd5f42";
 /// Hash-pinned installation metadata, also consumed by Nix packaging.
 pub const MODEL_MANIFEST: &str = include_str!("../models/minilm.json");
 /// Versioned model plus projection policy; changing windows invalidates old vectors.
@@ -41,7 +40,7 @@ pub enum Error {
     Installation,
     /// The pinned model cannot be initialized or evaluated.
     Inference,
-    /// The caller retired model verification or a bounded document projection.
+    /// The caller retired model verification or a document projection.
     Cancelled,
     /// A query exceeds the limit, contains controls, or has no readable text.
     Input,
@@ -69,7 +68,7 @@ struct Manifest {
     files: Vec<Artifact>,
 }
 
-/// Owned bounded document embeddings, with honest analysis coverage.
+/// Owned document embeddings, and how much of the text they cover.
 #[derive(Debug)]
 pub struct Projection {
     /// Overlapping sentence-model windows, in source order.
@@ -279,7 +278,7 @@ impl Encoder {
         Ok(result)
     }
 
-    /// Encode one bounded query. A query too long for the model is rejected rather
+    /// Encode one query. A query too long for the model is rejected rather
     /// than silently searching for a different, truncated meaning.
     /// # Errors
     /// Rejects empty/control/oversized inputs and failed inference.

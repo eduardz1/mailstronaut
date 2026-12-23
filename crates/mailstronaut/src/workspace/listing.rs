@@ -64,7 +64,7 @@ async fn merged_row_aliases(
     Ok(aliases)
 }
 
-/// Refresh the already-loaded metadata prefix in bounded store batches.
+/// Refresh the already-loaded metadata prefix in store batches.
 #[expect(
     clippy::too_many_arguments,
     reason = "Bounded prefix refresh shares scope, query, filters, and cancellation with the page reader."

@@ -1,4 +1,4 @@
-//! Synthetic durable submission states. No SMTP server or user mail is contacted.
+//! Synthetic submission states. No SMTP server or user mail is contacted.
 
 use mailstronaut_core::{
     store::{

@@ -1,4 +1,4 @@
-//! Private-bus web-link transport fixture. Never launches a browser or fetches URLs.
+//! Runs only on a private session bus. No browser is started and no address fetched.
 
 use std::{collections::HashMap, fs::OpenOptions, io::Write as _, path::PathBuf, time::Duration};
 

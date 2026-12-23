@@ -1,4 +1,4 @@
-//! Explicit attachment actions for the current original.
+//! Opening files of a message in another application.
 use super::*;
 
 impl Workspace {

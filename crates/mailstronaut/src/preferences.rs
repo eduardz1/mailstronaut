@@ -1,4 +1,4 @@
-//! Staged native preferences using the standard Kit Settings fields.
+//! The General page of Settings. Nothing changes until it is saved.
 
 mod sections;
 pub mod values;

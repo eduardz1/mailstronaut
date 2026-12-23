@@ -1,4 +1,4 @@
-//! Parent-side lifecycle for the limited same-executable configuration helper.
+//! Runs the child process that evaluates a configuration, with limits on what it may use.
 
 use core::{error::Error as ErrorTrait, fmt, time::Duration};
 use std::{
@@ -43,7 +43,6 @@ pub enum EvaluationError {
 }
 
 impl fmt::Display for EvaluationError {
-    #[inline]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match *self {
             Self::Cancelled => "configuration evaluation cancelled",
@@ -60,11 +59,11 @@ impl fmt::Display for EvaluationError {
 
 impl ErrorTrait for EvaluationError {}
 
-/// Evaluate native Nix in the limited helper without blocking the async runtime.
+/// Evaluate Nix in the limited helper without blocking the async runtime.
 ///
 /// `executable` must be this application's absolute executable path. The child
 /// receives only the internal flag, never source text in arguments. Stderr is
-/// discarded; stdout is bounded internal IPC. Explicit cancellation, timeouts and
+/// discarded; stdout is internal IPC. Explicit cancellation, timeouts and
 /// transport errors all kill and reap the child before returning. Aborting the
 /// calling task uses Tokio's kill-on-drop fallback; prefer the cancellation token
 /// so cleanup can be awaited. The caller must keep Tokio's process driver alive.
@@ -72,7 +71,6 @@ impl ErrorTrait for EvaluationError {}
 /// # Errors
 /// Returns a redacted error for oversized input, cancellation, timeout, process
 /// failure, invalid IPC or rejected configuration. No host Nix is invoked.
-#[inline]
 pub async fn evaluate(
     executable: &Path,
     source: &str,
@@ -92,7 +90,7 @@ pub async fn evaluate(
     }
 }
 
-/// Evaluate native Nix to plain data, before schema defaults are applied, in the same
+/// Evaluate Nix to plain data, before schema defaults are applied, in the same
 /// limited helper. Reconciling declarations needs to see what was actually declared.
 ///
 /// # Errors
@@ -149,7 +147,7 @@ async fn run(
     result
 }
 
-/// Exchange bounded data concurrently so neither pipe can deadlock the parent.
+/// Exchange data concurrently so neither pipe can deadlock the parent.
 async fn exchange(child: &mut Child, source: &str) -> Result<helper::Response, EvaluationError> {
     let mut input = child.stdin.take().ok_or(EvaluationError::Transport)?;
     let output = child.stdout.take().ok_or(EvaluationError::Transport)?;

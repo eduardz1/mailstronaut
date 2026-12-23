@@ -37,7 +37,7 @@ impl Connection {
     /// flag, and flag writes stay refused until a later SELECT.
     ///
     /// # Errors
-    /// Returns a redacted error and retires the stream on any failed operation.
+    /// Returns a redacted error and drops the connection after any failure.
     pub async fn examine(
         &mut self,
         mailbox: &str,
@@ -64,7 +64,7 @@ impl Connection {
     /// and renewal is what notices a connection that died without closing.
     ///
     /// # Errors
-    /// A lost connection or a failed DONE retires the stream; the caller reconnects.
+    /// The connection is of no use after a failure; the caller reconnects.
     pub async fn idle(
         &mut self,
         renew: Duration,

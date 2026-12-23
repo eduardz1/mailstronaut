@@ -1,4 +1,4 @@
-//! Display-independent entry points for native Nix configuration.
+//! The commands that work without a window.
 
 use std::{
     env,
@@ -138,7 +138,7 @@ fn configuration_command(arguments: &[OsString]) -> Result<String, String> {
     native::export(&validated).map_err(|_error| "unable to export configuration".into())
 }
 
-/// Select the same native source for GUI startup and explicit CLI checks.
+/// Select the same source for GUI startup and explicit CLI checks.
 pub fn selected_path(arguments: &[OsString]) -> Option<PathBuf> {
     if let [flag, path] | [flag, path, _] = arguments
         && flag == OsStr::new("--config")

@@ -1,4 +1,4 @@
-//! SQLite schema and content-addressed message blobs.
+//! The database of cached mail, drafts and reminders.
 
 use core::time::Duration;
 use std::{
@@ -10,15 +10,12 @@ use std::{
 use rusqlite::{Connection, TransactionBehavior, params};
 
 pub mod analysis;
-/// Durable per-folder history passes: resumable, fenced and never deleting mail.
 pub mod backfill;
 pub mod browse;
 pub mod conversations;
 pub mod flags;
 pub mod mailbox;
-/// Durable archive, trash and move intentions.
 pub mod moves;
-/// Durable drafts and immutable, explicitly submitted outbox records.
 pub mod outbox;
 pub mod people;
 pub mod reminders;
@@ -47,7 +44,7 @@ pub enum Error {
     OperationConflict,
     /// Invalid identity, page size or filesystem encoding.
     InvalidInput,
-    /// A server UID cannot be rebound to a different canonical message.
+    /// A server UID cannot be rebound to a different message.
     IdentityConflict,
     /// The requested message is not cached in this account.
     MissingMessage,
@@ -97,13 +94,11 @@ impl From<serde_json::Error> for Error {
 }
 
 impl From<io::Error> for Error {
-    #[inline]
     fn from(value: io::Error) -> Self {
         Self::Io(value)
     }
 }
 impl From<rusqlite::Error> for Error {
-    #[inline]
     fn from(value: rusqlite::Error) -> Self {
         Self::Sql(value)
     }
@@ -114,7 +109,6 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error on filesystem, SQLite, or migration failure.
-    #[inline]
     pub fn open(root: &Path) -> Result<Self, Error> {
         fs::create_dir_all(root)?;
         fs::set_permissions(root, fs::Permissions::from_mode(0o700))?;
@@ -139,7 +133,6 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error if SQLite cannot save the account.
-    #[inline]
     pub fn ensure_account(&mut self, account_id: &str) -> Result<(), Error> {
         self.connection.execute(
             "INSERT OR IGNORE INTO accounts (id) VALUES (?1)",
@@ -157,7 +150,6 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error on an invalid existing blob, filesystem, or SQLite failure.
-    #[inline]
     pub fn ingest_message(&mut self, account_id: &str, bytes: &[u8]) -> Result<i64, Error> {
         let transaction = self
             .connection
@@ -176,7 +168,6 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error if SQLite or filesystem access fails.
-    #[inline]
     pub fn collect_orphan_blobs(&mut self) -> Result<(), Error> {
         let transaction = self
             .connection

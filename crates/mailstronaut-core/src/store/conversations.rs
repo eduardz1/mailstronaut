@@ -1,4 +1,4 @@
-//! Revision-fenced account-local conversation identities and normalized ancestry.
+//! Which messages belong to one conversation.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -17,7 +17,7 @@ pub struct Snapshot {
     pub account: String,
     /// Account-local metadata generation; commits reject stale helper output.
     pub revision: i64,
-    /// The complete bounded account dataset, including cached Sent/Archive roots.
+    /// The complete account dataset, including cached Sent/Archive roots.
     pub messages: Vec<Message>,
 }
 
@@ -45,7 +45,7 @@ pub(super) fn routing(projection: &Projection) -> Result<(String, Option<&str>, 
 }
 
 impl Store {
-    /// Read a bounded complete account snapshot only when its projection is stale.
+    /// Read a complete account snapshot only when its groups are out of date.
     /// All cached messages participate, allowing Sent/Archive and missing-inbox
     /// ancestors to connect replies without treating subjects as identity.
     ///
@@ -77,7 +77,7 @@ impl Store {
         let mut bytes = 0_usize;
         while let Some(row) = rows.next()? {
             // Too many to group: the list shows every message on its own, which is
-            // what it does for any account without a current projection.
+            // what it does for any account without current groups.
             if messages.len() == threads::MAX_MESSAGES {
                 return Ok(None);
             }
@@ -237,7 +237,8 @@ impl Store {
     ///
     /// # Errors
     /// Rejects unknown/cross-account IDs or invalid stored alias chains.
-    pub fn resolve_conversation(&self, account: &str, id: i64) -> Result<i64, Error> {
+    #[cfg(test)]
+    fn resolve_conversation(&self, account: &str, id: i64) -> Result<i64, Error> {
         self.connection
             .query_row(
                 "SELECT COALESCE(merged_into,id) FROM conversations WHERE account_id=?1 AND id=?2",
@@ -248,7 +249,7 @@ impl Store {
             .ok_or(Error::MissingMessage)
     }
 
-    /// Return only merged identities from a bounded set of previously displayed groups.
+    /// Return only merged identities from a set of previously displayed groups.
     ///
     /// # Errors
     /// Rejects oversized account or identity batches and storage failures.
@@ -300,7 +301,7 @@ pub struct Summary {
 
 impl Store {
     /// Page account-local inbox conversations once, using latest inbox activity.
-    /// Stale/unavailable projection falls back to distinct messages explicitly.
+    /// Without current groups, every message stands alone.
     ///
     /// # Errors
     /// Rejects oversized account/page selections and storage failures.
@@ -317,7 +318,7 @@ impl Store {
     /// Includes Sent/Archive, never expands across configuration account IDs.
     ///
     /// # Errors
-    /// Returns missing-message, invalid projection or storage failures.
+    /// Fails for missing messages, invalid groups and storage failures.
     pub fn conversation_messages(
         &self,
         account: &str,

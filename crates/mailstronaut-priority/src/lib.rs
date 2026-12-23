@@ -1,8 +1,9 @@
-//! Local priority rules and deadline extraction.
+//! The rules that decide what needs attention, and until when.
 //!
 //! No network and no clock: a message's own text, dates and headers decide, together with what
 //! a local model made of its meaning when there is one. Without a model, rules decide alone.
 //! Output is versioned, and carries reasons and evidence so that the interface never has to
+
 //! claim more than was found.
 
 pub mod deadline;
@@ -280,19 +281,4 @@ fn lifetime(input: &Input<'_>, bulk: bool, urgent: bool) -> i64 {
         _ => 3,
     };
     (days * 24).min(i64::from(input.max_ttl_hours)) * HOUR
-}
-
-/// Whether a stored result puts this message in the priority group right now. Reading or
-/// dismissing it is final: marking it unread again must not bring it back.
-#[must_use]
-pub const fn in_priority(
-    expires_at: Option<i64>,
-    now: i64,
-    read_cleared: bool,
-    dismissed: bool,
-) -> bool {
-    match expires_at {
-        Some(expires_at) => expires_at > now && !read_cleared && !dismissed,
-        None => false,
-    }
 }

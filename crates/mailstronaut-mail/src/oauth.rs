@@ -1,4 +1,4 @@
-//! Public-client OAuth using the standard OAuth2 library.
+//! Signs in with the browser, as Google asks for.
 //!
 //! Authorization codes/URLs/tokens never become diagnostic strings or config data.
 
@@ -18,7 +18,7 @@ use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
-/// Retained maximum token endpoint body, excluding bounded transport buffers.
+/// Retained maximum token endpoint body, excluding transport buffers.
 const RESPONSE_LIMIT: usize = 64 * 1024;
 type Client = BasicClient<EndpointSet, EndpointNotSet, EndpointNotSet, EndpointNotSet, EndpointSet>;
 

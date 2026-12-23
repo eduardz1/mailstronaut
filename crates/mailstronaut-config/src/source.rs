@@ -1,4 +1,4 @@
-//! Bounded file loading and atomic adoption of a validated configuration.
+//! Reads the configuration file, and keeps the last valid one when a new one is not.
 
 use core::{error::Error as StdError, fmt};
 use std::{
@@ -68,7 +68,7 @@ pub enum Ownership {
 }
 
 impl Ownership {
-    /// Short ownership description for the native source view.
+    /// Short ownership description for the source view.
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
@@ -142,7 +142,7 @@ impl Drop for Edit {
 }
 
 impl Edit {
-    /// Lock a native source before reading it. All application writers share this.
+    /// Lock a source before reading it. All application writers share this.
     /// # Errors
     /// Rejects non-regular/symlink lock files, busy writers and unstable snapshots.
     pub fn begin(path: &Path) -> Result<Self, Error> {
@@ -188,7 +188,7 @@ impl Edit {
         Ok(edit)
     }
 
-    /// The bounded source captured while acquiring the path.
+    /// The source captured while acquiring the path.
     #[must_use]
     pub fn current(&self) -> Option<&str> {
         self.text.as_deref()
@@ -269,7 +269,7 @@ fn identity(path: &Path) -> Result<Option<(u64, u64)>, Error> {
     }
 }
 
-/// Read a native source, following Home Manager symlinks without rewriting them.
+/// Read a source, following Home Manager symlinks without rewriting them.
 ///
 /// # Errors
 /// Returns a redacted error for a non-file, inaccessible/invalid text or excess size.
@@ -308,7 +308,7 @@ pub fn read(path: &Path) -> Result<Option<String>, Error> {
     String::from_utf8(bytes).map(Some).map_err(|_| Error::Read)
 }
 
-/// Read off the UI thread and evaluate using the bounded same-binary helper.
+/// Read off the UI thread and evaluate using the same-binary helper.
 /// No accounts, credentials, Nix daemon, or network services are contacted.
 ///
 /// # Errors

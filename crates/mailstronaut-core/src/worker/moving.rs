@@ -126,9 +126,9 @@ impl Handle {
             .await
     }
 
-    /// Persist an offline read/star intention before acknowledging the UI.
+    /// Store a read or star change, also while offline.
     /// # Errors
-    /// Rejects stale server provenance, missing messages and storage failures.
+    /// Rejects stale server identities, missing messages and storage failures.
     pub async fn set_flag(
         &self,
         account: String,
@@ -176,7 +176,7 @@ impl Handle {
             .await
     }
 
-    /// Retain a failed/retired flag without implicitly retrying it.
+    /// Keep a failed or outdated flag change without retrying it.
     /// # Errors
     /// Rejects stale callbacks and storage failures.
     pub async fn fail_flag(&self, attempt: Attempt, conflict: bool) -> Result<(), Error> {

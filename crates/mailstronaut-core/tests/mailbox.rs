@@ -1,4 +1,4 @@
-//! Synthetic durable mailbox behavior, independent of any real server/account.
+//! Synthetic mailbox behavior, independent of any real server/account.
 
 use core::num::{NonZeroU32, NonZeroU64};
 

@@ -12,7 +12,7 @@ use crate::{
 use super::{Error, Handle};
 
 impl Handle {
-    /// Read stale account metadata for an isolated RFC projection, without bodies.
+    /// Read stale account metadata for grouping in the child process, without bodies.
     /// # Errors
     /// Rejects metadata budgets, corrupt indexes or unavailable storage.
     pub async fn conversation_snapshot(
@@ -66,7 +66,7 @@ impl Handle {
         .await
     }
 
-    /// Read a bounded local conversation page in an enabled account/folder scope.
+    /// Read a local conversation page in an enabled account/folder scope.
     /// # Errors
     /// Rejects scope/query/page limits and storage failures.
     pub async fn conversation_page(
@@ -163,7 +163,7 @@ impl Handle {
         self.ask(move |store| store.unread_counts(&accounts)).await
     }
 
-    /// Read bounded cached conversation members, including Sent/Archive ancestry.
+    /// Read cached conversation members, including Sent/Archive ancestry.
     /// # Errors
     /// Rejects unknown/cross-account messages and unavailable storage.
     pub async fn conversation_messages(
@@ -175,7 +175,7 @@ impl Handle {
             .await
     }
 
-    /// Read a bounded keyset page of cached originals, without opening any body.
+    /// Read a keyset page of cached originals, without opening any body.
     /// # Errors
     /// Rejects invalid/foreign identities, excessive pages and storage failures.
     pub async fn conversation_member_page(
@@ -189,7 +189,7 @@ impl Handle {
             .await
     }
 
-    /// Read enabled accounts' pending/failed/retired flag counts.
+    /// Read enabled accounts' counts of pending, failed and outdated flag changes.
     /// # Errors
     /// Rejects oversized selections and storage failures.
     pub async fn flag_counts(&self, accounts: Vec<String>) -> Result<Counts, Error> {

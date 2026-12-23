@@ -1,4 +1,4 @@
-//! A bounded channel to one dedicated blocking SQLite owner, not a daemon/RPC service.
+//! The database runs on a thread of its own, and everything else asks it from here.
 
 mod finding;
 mod judging;

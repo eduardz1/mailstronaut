@@ -526,7 +526,7 @@ fn random_mailbox(seed: u64) -> (tempfile::TempDir, Store, Vec<(&'static str, i6
         messages.push((account, id));
     }
     project(&mut store, "a");
-    // Leave account b with a stale projection on odd seeds, so it lists ungrouped.
+    // Leave account b with outdated groups on odd seeds, so it lists ungrouped.
     if seed.is_multiple_of(2) {
         project(&mut store, "b");
     }

@@ -1,4 +1,4 @@
-//! Local account/folder navigation and literal full-text queries.
+//! Pages of conversations in an inbox, account or folder, and those that match a search.
 
 use super::{
     Error, Store,
@@ -81,7 +81,7 @@ impl SearchFilter {
     }
 }
 
-/// One bounded filtered conversation read. Ranked hits come from the local index.
+/// One filtered conversation read. Ranked hits come from the local index.
 #[derive(Clone)]
 pub struct FilteredPage {
     /// Enabled configuration account identities.
@@ -424,7 +424,7 @@ impl Store {
     }
 
     /// Read semantic-ranked originals only if their exact indexed sources still
-    /// match. Revision checks and conversation projection share one SQLite query.
+    /// match. Revision checks and grouping share one SQLite query.
     /// Stale hits keep their rank/cursor positions but cannot match or be opened.
     /// # Errors
     /// Rejects missing/invalid revisions, oversized hit lists, filters and storage errors.

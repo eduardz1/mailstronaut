@@ -1,4 +1,4 @@
-//! Synthetic private-bus acceptance; never contacts the user's notification server.
+//! Runs only on a private session bus with a notification service of its own.
 use super::{
     service::{handle_action, step},
     *,

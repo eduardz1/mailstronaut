@@ -1,4 +1,4 @@
-//! Shared bounded native activation and preference writes. No GUI or secret values.
+//! Writes changes to the configuration file, and only if it is ours to write.
 
 use core::fmt;
 use std::path::Path;
@@ -16,7 +16,7 @@ use crate::{
 pub enum Error {
     /// Initialization cannot adopt or replace an existing source.
     Exists,
-    /// A typed candidate failed canonical schema validation; fields are static.
+    /// A typed candidate failed schema validation; fields are static.
     Validation(Vec<crate::ValidationError>),
     /// A preference patch could not be deserialized as the typed schema.
     Shape,
@@ -53,7 +53,7 @@ impl fmt::Display for Error {
 }
 impl std::error::Error for Error {}
 
-/// Create an inert native source without replacing any existing path.
+/// Create an inert source without replacing any existing path.
 ///
 /// CLI and onboarding share the same ownership marker, writer lock and no-clobber
 /// publication. The constant contains no account or secret declaration.

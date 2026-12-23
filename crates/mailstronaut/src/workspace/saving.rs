@@ -79,7 +79,7 @@ impl Workspace {
                                     &download,
                                 )
                                 .await?;
-                            // Decoding already-fetched bytes can finish after the account retired.
+                            // Decoding already-fetched bytes can finish after the account changed.
                             if download.is_cancelled() {
                                 return Err("Attachment download cancelled.".to_owned());
                             }

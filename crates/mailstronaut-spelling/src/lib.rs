@@ -1,6 +1,7 @@
 //! Spelling in several languages at once, with whichever Hunspell dictionaries are installed.
 //!
 //! A message has no language setting. Each paragraph is read in the language that knows most
+
 //! of its words, so a French reply with an English quotation is right in both.
 
 mod installed;

@@ -1,4 +1,4 @@
-//! Bounded, passive Blitz HTML layout and CPU rasterization, without window or I/O authority.
+//! Draws the HTML of a message. It opens no files and fetches nothing.
 
 mod fonts;
 mod links;
@@ -40,7 +40,7 @@ pub const MAX_PIXELS: u64 = 16_777_216;
 /// Redacted boundary errors; mail bodies and URLs never enter diagnostics.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
-    /// HTML or sanitized DOM exceeds the bounded reader budget.
+    /// HTML or sanitized DOM exceeds the reader budget.
     ContentLimit,
     /// Invalid, excessive or overflowing viewport dimensions.
     Dimensions,
@@ -75,14 +75,14 @@ pub struct Frame {
     pub origin_y: f64,
     /// CSS content width, bounded independently from the viewport raster.
     pub content_width: f64,
-    /// CSS content height; the host may use this for its native scrollbar.
+    /// CSS content height; the host may use this for its scrollbar.
     pub content_height: f64,
     /// Denied resource attempts, without retaining untrusted URLs.
     pub blocked_resources: usize,
     /// Images on the web that the message shows and that were left out, each address once.
     /// One of a pixel or two is there to report that the mail was opened, and is not listed.
     pub remote_images: Arc<[String]>,
-    /// Bounded canonical web links for explicit native actions; never auto-opened.
+    /// Web links of the message. None is opened unless somebody clicks it.
     pub links: Arc<[Link]>,
     /// Whether earlier mail is quoted below a reply. [`View::quote`] says if it is laid out.
     pub has_quote: bool,
@@ -200,7 +200,7 @@ fn body_attributes(input: &str) -> Option<&str> {
 /// Rasterize passive HTML using Blitz and the existing Vello CPU backend.
 ///
 /// Run on a blocking rendering task; this function owns all document/font objects.
-/// External resources, navigation and native shell capabilities are not supplied.
+/// External resources, navigation and shell capabilities are not supplied.
 ///
 /// # Errors
 /// Rejects oversized HTML and invalid/oversized viewport allocations.

@@ -125,7 +125,7 @@ impl Handle {
     /// Freeze exactly the displayed, committed editor revision.
     ///
     /// # Errors
-    /// Rejects stale/closed/invalid drafts and failed durable writes.
+    /// Rejects stale/closed/invalid drafts and failed writes.
     pub async fn queue_draft(
         &self,
         account: String,
@@ -171,7 +171,7 @@ impl Handle {
     /// Persist only this claimed attempt's result; never retry Unknown implicitly.
     ///
     /// # Errors
-    /// Rejects stale attempts and failed durable writes.
+    /// Rejects stale attempts and failed writes.
     pub async fn finish_submission(
         &self,
         submission: Submission,
@@ -204,7 +204,7 @@ impl Handle {
             .await
     }
 
-    /// List bounded outgoing state for enabled accounts.
+    /// List outgoing state for enabled accounts.
     ///
     /// # Errors
     /// Returns a request/metadata/storage error.

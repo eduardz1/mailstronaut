@@ -5,7 +5,7 @@ use crate::store::{self, Store};
 use super::{Error, Handle};
 
 impl Handle {
-    /// Current canonical IDs in an enabled search scope, before bounded text collection.
+    /// Current IDs in an enabled search scope, before text collection.
     /// # Errors
     /// Rejects disabled/invalid scopes and storage failures.
     pub async fn search_scope(
@@ -58,7 +58,7 @@ impl Handle {
         self.commit(Store::requeue_search).await
     }
 
-    /// Read bounded changes for the independent semantic consumer.
+    /// Read changes for the independent semantic consumer.
     /// # Errors
     /// Rejects invalid limits and reports storage failures.
     pub async fn semantic_pending(&self, limit: u32) -> Result<store::semantic::Batch, Error> {
@@ -80,7 +80,7 @@ impl Handle {
         self.commit(Store::requeue_semantic).await
     }
 
-    /// Canonical allowed original revisions, scoped before any vector result limit.
+    /// Allowed original revisions, scoped before any vector result limit.
     /// # Errors
     /// Rejects invalid scope/filters and reports storage failures.
     pub async fn semantic_candidates(

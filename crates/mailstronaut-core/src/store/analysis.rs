@@ -30,7 +30,7 @@ pub struct DeadlineCorrection {
 pub struct CorrectDeadline {
     /// The original's owning account.
     pub account: String,
-    /// Canonical message ID.
+    /// Message ID.
     pub message: i64,
     /// The selected civil date.
     pub date: NaiveDate,
@@ -82,7 +82,7 @@ impl CorrectDeadline {
 /// A newly arrived message, as far as announcing it needs.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NewMail {
-    /// Canonical message ID.
+    /// Message ID.
     pub id: i64,
     /// Displayed sender.
     pub sender: String,
@@ -95,7 +95,7 @@ pub struct NewMail {
 /// A message waiting for analysis.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AnalysisInput {
-    /// Canonical message ID.
+    /// Message ID.
     pub id: i64,
     /// Owning account.
     pub account: String,
@@ -118,7 +118,7 @@ pub struct AnalysisInput {
 /// One message's result.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AnalysisResult {
-    /// Canonical message ID.
+    /// Message ID.
     pub id: i64,
     /// Version of the rules or model that produced this.
     pub policy: u32,
@@ -133,7 +133,7 @@ pub struct AnalysisResult {
 /// A message in the priority group.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PriorityItem {
-    /// Canonical message ID.
+    /// Message ID.
     pub id: i64,
     /// The conversation it belongs to, once mail has been grouped.
     pub conversation: Option<i64>,

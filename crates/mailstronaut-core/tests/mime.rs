@@ -1,10 +1,6 @@
 //! Synthetic MIME projection behavior.
 
 #[cfg(test)]
-#[expect(
-    clippy::needless_return,
-    reason = "Synthetic fixtures fail the test on unexpected parsing or missing data; return lints conflict."
-)]
 mod tests {
     use core::ops::Range;
 
@@ -70,10 +66,7 @@ mod tests {
         assert_eq!(result.text.as_deref(), Some("Caf\u{e9}  plain"));
         assert_eq!(result.html.as_deref(), Some("<b>HTML</b>"));
         assert_eq!(
-            result
-                .preview
-                .as_ref()
-                .map(|preview| return preview.text.as_str()),
+            result.preview.as_ref().map(|preview| preview.text.as_str()),
             Some("Caf\u{e9} plain")
         );
         assert_eq!(result.headers.from[0].name.as_deref(), Some("Ren\u{e9}"));
@@ -88,10 +81,7 @@ mod tests {
         let raw = b"MIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=x\r\n\r\n--x\r\nContent-Type: text/html\r\n\r\n<p>Hello <b>world</b></p>\r\n--x\r\nContent-Type: image/png; name=a.png\r\nContent-ID: <same>\r\nContent-Transfer-Encoding: base64\r\n\r\nYWJj\r\n--x\r\nContent-Type: image/png; name=b.png\r\nContent-ID: <same>\r\n\r\nxyz\r\n--x--\r\n";
         let result = mime::project(raw).expect("synthetic message");
         assert_eq!(
-            result
-                .preview
-                .as_ref()
-                .map(|preview| return preview.text.as_str()),
+            result.preview.as_ref().map(|preview| preview.text.as_str()),
             Some("Hello world")
         );
         assert_eq!(result.attachments.len(), 2);
@@ -153,10 +143,7 @@ mod tests {
         assert!(result.headers.message_id.is_none());
         assert_eq!(result.headers.from.len(), 0);
         assert_eq!(
-            result
-                .preview
-                .as_ref()
-                .map(|preview| return preview.text.as_str()),
+            result.preview.as_ref().map(|preview| preview.text.as_str()),
             Some("hello world")
         );
     }

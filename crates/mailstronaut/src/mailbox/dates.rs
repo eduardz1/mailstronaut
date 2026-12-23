@@ -57,7 +57,7 @@ pub fn long_date(timestamp: i64, zone: &str) -> String {
     })
 }
 
-/// Native display follows the declared timezone; date formatting stays in Chrono.
+/// Display follows the declared timezone; date formatting stays in Chrono.
 pub fn date(timestamp: i64, zone: &str) -> String {
     civil(timestamp, zone).map_or_else(
         || "Date unavailable".into(),
