@@ -243,7 +243,15 @@ mod tests {
 
         faces.configure(false);
         assert!(faces.picture("ada@example.test").is_none());
-        drop(runtime);
-        assert!(!kept.exists());
+        // The folder is removed in the background.
+        runtime.block_on(async {
+            for _ in 0..1000 {
+                if !kept.exists() {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            panic!("the kept pictures are still there");
+        });
     }
 }
