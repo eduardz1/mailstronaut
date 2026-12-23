@@ -28,6 +28,8 @@ trap 'chmod -R u+w "$staging" || true; rm -rf -- "$staging"' EXIT
 cp -R --reflink=auto --no-preserve=ownership "$src" "$staging/app"
 cp -R --reflink=auto --no-preserve=ownership "$deps" "$staging/vendor"
 chmod -R u+w "$staging"
+# Only the tests of the Nix package need these, and a change to one is no change of the application.
+rm -r "$staging/app/checks"
 config="$staging/vendor/.cargo/config.toml"
 if ! grep -q '@vendor@' "$config"; then
   printf '%s\n' 'Nix vendor configuration lacks the expected path placeholder.' >&2
