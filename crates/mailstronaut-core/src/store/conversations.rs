@@ -401,7 +401,7 @@ impl Store {
         let conversation:Option<Option<i64>>=self.connection.query_row("SELECT cm.conversation_id FROM messages m LEFT JOIN conversation_members cm ON cm.account_id=m.account_id AND cm.message_id=m.id WHERE m.account_id=?1 AND m.id=?2",params![account,message],|row|row.get(0)).optional()?;
         let conversation = conversation.ok_or(Error::MissingMessage)?;
         let mut statement=self.connection.prepare_cached("SELECT m.id,m.account_id,m.subject,m.sender,m.preview,m.received_at,MIN(s.seen),MAX(s.starred),MAX(f.is_inbox) FROM messages m JOIN effective_memberships s ON s.account_id=m.account_id AND s.message_id=m.id JOIN folders f ON f.id=s.folder_id AND f.account_id=s.account_id AND f.uidvalidity=s.uidvalidity LEFT JOIN conversation_members cm ON cm.account_id=m.account_id AND cm.message_id=m.id WHERE m.account_id=?1 AND ((?3 IS NULL AND m.id=?2) OR (?3 IS NOT NULL AND cm.conversation_id=?3)) AND (?4 IS NULL OR m.received_at<?4 OR (m.received_at=?4 AND m.id<?5)) GROUP BY m.id ORDER BY CASE WHEN ?7 AND m.id=?2 THEN 0 ELSE 1 END,m.received_at DESC,m.id DESC LIMIT ?6")?;
-        statement
+        let mut members = statement
             .query_map(
                 params![
                     account,
@@ -418,8 +418,9 @@ impl Store {
                     Ok(message)
                 },
             )?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(Error::from)
+            .collect::<Result<Vec<_>, _>>()?;
+        self.address(&mut members, false)?;
+        Ok(members)
     }
 }
 

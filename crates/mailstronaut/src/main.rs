@@ -12,6 +12,7 @@ mod composer;
 mod config_cli;
 mod config_export;
 mod conversation;
+mod faces;
 mod html_reader;
 mod html_worker;
 mod indexes;
@@ -60,6 +61,7 @@ struct Services {
     previews: attachment_portal::Previews,
     indexes: indexes::Indexes,
     desk: assistant::Desk,
+    faces: faces::Faces,
 }
 
 gpui::actions!(
@@ -213,6 +215,10 @@ fn main() -> ExitCode {
     let ui_runtime = runtime.clone();
     let root = directories::BaseDirs::new()
         .map(|directories| directories.data_local_dir().join("mailstronaut"));
+    let faces = faces::Faces::new(
+        runtime.handle().clone(),
+        root.as_ref().map(|root| root.join("faces")),
+    );
     let indexes = indexes::Indexes::new(runtime.clone(), root);
     let (desk, drafts) = assistant::Desk::new(runtime.clone(), indexes.clone());
     if runtime.block_on(instance.serve(desk.clone())).is_err() {
@@ -241,6 +247,7 @@ fn main() -> ExitCode {
                 previews: crate::attachment_portal::Previews::default(),
                 indexes: indexes.clone(),
                 desk,
+                faces,
             };
             if let Some((declaration, owner)) = &startup {
                 assert!(services.store.set(owner.clone()).is_ok(), "new store owner");

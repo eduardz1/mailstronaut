@@ -537,7 +537,8 @@ impl Store {
         Ok(rows)
     }
 
-    /// Say who the mail in a Sent or Drafts folder is for: all of it is from the reader.
+    /// Add the addresses, and in a Sent or Drafts folder who the mail is for: all of it is from
+    /// the reader.
     fn name_recipients(
         &self,
         folder: Option<i64>,
@@ -548,6 +549,7 @@ impl Store {
             [folder],
             |row| row.get(0),
         )?;
+        self.address(rows.iter_mut().map(|row| &mut row.latest), outgoing)?;
         if !outgoing {
             return Ok(());
         }

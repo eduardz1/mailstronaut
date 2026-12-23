@@ -854,7 +854,7 @@ Use the [priority/model component mapping](INTERFACE.md#p09-priority-deadlines-a
 - [ ] Include licenses/notices/reproducible sources and explicit optional model
   provisioning. Do not publish/sign or submit provider/Flathub forms without consent.
 
-## P12 — Several languages and assistants
+## P12 — Several languages, assistants and pictures
 
 - [x] Check the spelling of what is written in every language at once, with the installed Hunspell
   dictionaries. [Evidence](evidence/P12-languages.md#spelling-23-december-2026)
@@ -862,6 +862,8 @@ Use the [priority/model component mapping](INTERFACE.md#p09-priority-deadlines-a
   run here and are installed one by one. [Evidence](evidence/P12-languages.md#translation-23-december-2026)
 - [x] Let an assistant of the user's choice find and read mail and write drafts in the composer, only if
   allowed, and never send. [Evidence](evidence/P12-languages.md#assistants-23-december-2026)
+- [x] Show the pictures people chose for their address beside their mail, if the user wants them looked
+  up. [Evidence](evidence/P12-languages.md#pictures-of-people-23-december-2026)
 
 ## P11 — v0.1 completion audit
 

@@ -58,6 +58,7 @@ struct Values {
     priority: bool,
     spelling: bool,
     assistants: bool,
+    pictures: bool,
     /// Names of the dictionaries in use, or every one.
     dictionaries: Option<Vec<String>>,
     /// The language to read mail in, or none for that of the desktop.
@@ -85,6 +86,7 @@ impl Values {
             priority: config.priority.enabled,
             spelling: config.spelling.enabled,
             assistants: config.assistants.enabled,
+            pictures: config.pictures.enabled,
             dictionaries: config.spelling.dictionaries.clone(),
             into: config.translation.into.clone().unwrap_or_default(),
         }
@@ -162,6 +164,9 @@ impl Values {
         }
         if self.priority != baseline.priority {
             native::merge(&mut patch, json!({"priority": {"enabled": self.priority}}));
+        }
+        if self.pictures != baseline.pictures {
+            native::merge(&mut patch, json!({"pictures": {"enabled": self.pictures}}));
         }
         if self.assistants != baseline.assistants {
             native::merge(
@@ -708,6 +713,21 @@ impl Preferences {
                 })
                 .keywords(KEYWORDS),
             )
+    }
+
+    pub fn pictures(view: &Entity<Self>, cx: &App) -> SettingGroup {
+        let disabled = !view.read(cx).editable() || view.read(cx).busy();
+        let (enabled, set_enabled) =
+            Self::bind(view, |v| v.pictures, |v, value| v.pictures = value);
+        SettingGroup::new().title("Pictures").item(
+            SettingItem::new(
+                "Show pictures of the people who write to you",
+                SettingField::switch(enabled, set_enabled),
+            )
+            .description("Looked up at Libravatar, which also asks Gravatar. It is sent a code made from each address, and can recognise the addresses it knows. Everybody else keeps their initials.")
+            .keywords(["avatar", "Gravatar", "Libravatar", "photo", "sender"])
+            .disabled(disabled),
+        )
     }
 
     pub fn assistants(view: &Entity<Self>, cx: &App) -> SettingGroup {

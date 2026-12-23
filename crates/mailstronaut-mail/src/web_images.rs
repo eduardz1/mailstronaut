@@ -11,7 +11,7 @@ use std::{
 
 use futures_util::{StreamExt as _, stream};
 use reqwest::{
-    Client, ClientBuilder, Url,
+    Client, ClientBuilder, Response, Url,
     dns::{Addrs, Name, Resolve, Resolving},
     redirect::Policy,
 };
@@ -30,11 +30,7 @@ const FOR_ALL: Duration = Duration::from_secs(30);
 /// refused, also when a public name or a redirect leads there: mail must not reach a router
 /// or a service on this computer. What is missing after half a minute stays missing.
 pub async fn load(urls: &[String]) -> Vec<(String, Vec<u8>)> {
-    let Ok(client) = options()
-        .https_only(true)
-        .dns_resolver(Arc::new(Public))
-        .build()
-    else {
+    let Ok(client) = public_client() else {
         return Vec::new();
     };
     let urls: Vec<_> = urls.iter().take(MOST_IMAGES).cloned().collect();
@@ -61,6 +57,14 @@ pub async fn load(urls: &[String]) -> Vec<(String, Vec<u8>)> {
     images
 }
 
+/// Only reaches the public internet, and only over HTTPS.
+pub(crate) fn public_client() -> reqwest::Result<Client> {
+    options()
+        .https_only(true)
+        .dns_resolver(Arc::new(Public))
+        .build()
+}
+
 fn options() -> ClientBuilder {
     Client::builder()
         // Some image servers refuse a request without any.
@@ -77,10 +81,15 @@ fn options() -> ClientBuilder {
 }
 
 async fn download(client: &Client, url: Url, limit: usize) -> Option<Vec<u8>> {
-    let mut response = client.get(url).send().await.ok()?;
+    let response = client.get(url).send().await.ok()?;
     if !response.status().is_success() {
         return None;
     }
+    body(response, limit).await
+}
+
+/// The bytes of a reply, unless there are more than `limit` of them.
+pub(crate) async fn body(mut response: Response, limit: usize) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.ok()? {
         if bytes.len() + chunk.len() > limit {

@@ -53,6 +53,9 @@ pub struct Config {
     /// Reading mail in another language.
     #[serde(default)]
     pub translation: Translation,
+    /// Pictures beside the people in the list.
+    #[serde(default)]
+    pub pictures: Pictures,
     /// Programs that may read the mail for the user.
     #[serde(default)]
     pub assistants: Assistants,
@@ -205,6 +208,14 @@ pub struct Translation {
     /// The language to read mail in, such as `en`. Absent or null follows the desktop.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub into: Option<String>,
+}
+/// Pictures that people chose for their address, from Libravatar and through it Gravatar.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+#[non_exhaustive]
+pub struct Pictures {
+    /// Whether to look them up. That tells the directory which known addresses write here.
+    pub enabled: bool,
 }
 /// Assistants on this computer, which reach the mail with `mailstronaut mcp`.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]

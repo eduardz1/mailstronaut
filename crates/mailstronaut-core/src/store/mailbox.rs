@@ -207,6 +207,9 @@ pub struct Summary {
     pub subject: String,
     /// Decoded display sender.
     pub sender: String,
+    /// The address whose picture may stand beside it: the sender's, or in a folder of mail the
+    /// reader wrote, that of the first person it is for.
+    pub address: Option<String>,
     /// Extracted preview, never a generated summary.
     pub preview: String,
     /// Server internal date in UTC seconds.
@@ -662,12 +665,33 @@ pub(super) fn read_summary(row: &rusqlite::Row<'_>) -> rusqlite::Result<Summary>
         account: row.get(1)?,
         subject: row.get(2)?,
         sender: row.get(3)?,
+        address: None,
         preview: row.get(4)?,
         received_at: row.get(5)?,
         seen: row.get(6)?,
         starred: row.get(7)?,
         inbox: true,
     })
+}
+impl Store {
+    /// Add the address to each of these messages.
+    pub(super) fn address<'a>(
+        &self,
+        rows: impl IntoIterator<Item = &'a mut Summary>,
+        outgoing: bool,
+    ) -> Result<(), Error> {
+        let mut query = self.connection.prepare_cached(
+            "SELECT json_extract(metadata,CASE WHEN ?2 THEN '$.headers.to[0].address' ELSE '$.headers.from[0].address' END)
+             FROM messages WHERE id=?1 AND json_valid(metadata)",
+        )?;
+        for row in rows {
+            row.address = query
+                .query_row(params![row.id, outgoing], |found| found.get(0))
+                .optional()?
+                .flatten();
+        }
+        Ok(())
+    }
 }
 fn check_generation(
     tx: &Transaction<'_>,
