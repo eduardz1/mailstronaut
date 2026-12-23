@@ -15,7 +15,7 @@ use gpui::{
 use mailstronaut_core::{reminders::When, reply::Kind, store::folders::FolderRole};
 use mailstronaut_mail::imap::FlagChange;
 
-use super::super::{Panes, ReaderMode, Workspace};
+use super::super::{ReaderMode, Workspace};
 
 impl Workspace {
     fn command(
@@ -93,12 +93,7 @@ impl Workspace {
             .child(self.star_control(row.starred, cx))
     }
 
-    pub(super) fn reader_toolbar(
-        &self,
-        row: &Row,
-        panes: Panes,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
+    pub(super) fn reader_toolbar(&self, row: &Row, cx: &Context<Self>) -> Toolbar {
         let unavailable = self.opened_message.is_none() || self.demo;
         let respond = |kind: Kind| {
             move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
@@ -113,14 +108,10 @@ impl Workspace {
         };
         let line = || Separator::vertical().h_4().mx_1();
         Toolbar::new("message-actions")
-            .flex_none()
             .px_4()
             .py_2()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .when(panes == Panes::One, |bar| {
-                bar.content(Self::back_button(cx))
-            })
+            .content(Self::back_button(cx))
+            .content(line())
             .content(
                 ToolbarGroup::new("message-respond")
                     .label("Respond")
@@ -185,6 +176,9 @@ impl Workspace {
             .content(line())
             .content(self.state_controls(row, cx))
             .content(div().flex_1())
+            .child(self.step_button(false, cx))
+            .child(self.step_button(true, cx))
+            .content(line())
             .content(
                 ToolbarGroup::new("message-more")
                     .label("More")

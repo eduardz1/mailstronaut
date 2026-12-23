@@ -8,26 +8,26 @@ use gpui::component::{
     input::Input,
     list::List,
     popover::Popover,
-    resizable::{h_resizable, resizable_panel},
+    sidebar::SidebarToggleButton,
 };
 use gpui::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Window,
     div, prelude::FluentBuilder as _, px,
 };
 
-use super::{Panes, View, Workspace};
+use super::{Panes, View, Workspace, panes::FolderBar};
 
 impl Workspace {
-    fn shown(&self, panes: Panes, cx: &Context<Self>) -> gpui::AnyElement {
+    fn shown(&self, cx: &Context<Self>) -> gpui::AnyElement {
         match self.view {
             View::Settings => self.account_settings(cx).into_any_element(),
-            View::Mail => self.mailbox(panes, cx).into_any_element(),
+            View::Mail => self.mailbox(cx).into_any_element(),
             View::Compose => self.composer.clone().into_any_element(),
             View::Reminders => self.reminders.clone().into_any_element(),
         }
     }
 
-    fn mailbox(&self, panes: Panes, cx: &Context<Self>) -> impl IntoElement {
+    fn mailbox(&self, cx: &Context<Self>) -> impl IntoElement {
         if let Some(error) = &self.startup_error {
             return Empty::new()
                 .size_full()
@@ -50,25 +50,14 @@ impl Workspace {
                 )
                 .into_any_element();
         }
-        if self.covers_list(panes, cx) {
-            return self.reader(panes, cx);
+        if self.covers_list(cx) {
+            self.reader(cx)
+        } else {
+            self.message_list(cx).into_any_element()
         }
-        if panes == Panes::One {
-            return self.message_list(cx).into_any_element();
-        }
-        h_resizable("mail-panes")
-            .child(
-                resizable_panel()
-                    .size(px(380.))
-                    .size_range(px(280.)..px(640.))
-                    .fixed()
-                    .child(self.message_list(cx)),
-            )
-            .child(resizable_panel().child(self.reader(panes, cx)))
-            .into_any_element()
     }
 
-    fn top_bar(&self, panes: Panes, cx: &Context<Self>) -> impl IntoElement {
+    fn top_bar(&self, panes: Panes, folders: FolderBar, cx: &Context<Self>) -> impl IntoElement {
         let filters = self.filters.clone();
         let row = div()
             .size_full()
@@ -76,8 +65,22 @@ impl Workspace {
             .items_center()
             .gap_2()
             .pr_2()
-            .when(panes != Panes::Three, |row| {
-                row.child(self.places_button(cx))
+            .map(|row| {
+                if panes == Panes::One {
+                    return row.child(self.places_button(cx));
+                }
+                row.child(
+                    SidebarToggleButton::new()
+                        .collapsed(folders == FolderBar::Rail)
+                        .accessibility_label("Show the names of the folders")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.folder_bar = Some(match folders {
+                                FolderBar::Rail => FolderBar::Names,
+                                FolderBar::Names => FolderBar::Rail,
+                            });
+                            cx.notify();
+                        })),
+                )
             })
             .child(
                 Button::new("compose")
@@ -85,8 +88,6 @@ impl Workspace {
                     .icon(AssetIcon::SquarePen)
                     .accessibility_label("Compose")
                     .when(panes != Panes::One, |button| button.label("Compose"))
-                    // Together with the button after it as wide as the folders below.
-                    .when(panes == Panes::Three, |button| button.w(px(146.)))
                     .tooltip("Compose · Ctrl+N")
                     .disabled(self.accounts.is_empty() || !self.composer.read(cx).has_store())
                     .on_click(cx.listener(|this, _, window, cx| this.compose(window, cx))),
@@ -100,13 +101,13 @@ impl Workspace {
                     .loading(self.sync.requested)
                     .on_click(cx.listener(|this, _, window, cx| this.sync_now(window, cx))),
             )
+            .when(panes != Panes::One, |row| row.child(div().flex_1()))
             .child(
                 div()
                     .id("mail-search")
                     .flex_1()
-                    .min_w_0()
-                    .when(panes != Panes::One, |search| search.max_w(px(480.)))
-                    .when(panes == Panes::Three, gpui::Styled::pl_3)
+                    .min_w(px(160.))
+                    .when(panes != Panes::One, |search| search.max_w(px(620.)))
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(
                         Input::new(&self.search)
@@ -166,7 +167,17 @@ impl Render for Workspace {
         let background = cx.theme().background;
         let foreground = cx.theme().foreground;
         let panes = Panes::of(window);
-        let page = self.shown(panes, cx);
+        let folders = self
+            .folder_bar
+            .unwrap_or_else(|| FolderBar::fitting(window));
+        let wide = panes != Panes::One;
+        if self.list.read(cx).delegate().wide != wide {
+            self.list.update(cx, |list, cx| {
+                list.delegate_mut().wide = wide;
+                cx.notify();
+            });
+        }
+        let page = self.shown(cx);
         Self::with_actions(div(), cx)
             .size_full()
             .key_context("Mailstronaut")
@@ -175,22 +186,14 @@ impl Render for Workspace {
             .flex_col()
             .bg(background)
             .text_color(foreground)
-            .child(self.top_bar(panes, cx))
+            .child(self.top_bar(panes, folders, cx))
             .child(div().flex_1().min_h_0().map(|view| {
-                if panes != Panes::Three {
+                if panes == Panes::One {
                     return view.child(page);
                 }
-                view.child(
-                    h_resizable("workspace-panes")
-                        .child(
-                            resizable_panel()
-                                .size(px(210.))
-                                .size_range(px(190.)..px(320.))
-                                .fixed()
-                                .child(self.sidebar(window, cx)),
-                        )
-                        .child(resizable_panel().child(page)),
-                )
+                view.flex()
+                    .child(self.sidebar(folders, window, cx))
+                    .child(div().flex_1().min_w_0().h_full().child(page))
             }))
             // The composer says what became of the draft in a line of its own.
             .when(self.view != View::Compose, |view| {

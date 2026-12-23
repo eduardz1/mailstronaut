@@ -3,6 +3,7 @@
 pub mod cells;
 pub mod dates;
 mod delegate;
+mod wide;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -22,6 +23,7 @@ use crate::faces::Faces;
 use dates::{date_heading, mailbox_today};
 
 const ROW_HEIGHT: Pixels = px(80.);
+const WIDE_ROW_HEIGHT: Pixels = px(46.);
 
 const SECTION_HEIGHT: Pixels = px(36.);
 
@@ -217,6 +219,8 @@ pub struct Rows {
     /// Whether the user asked for every conversation that needs attention.
     pub show_all_priority: bool,
     pub loading: bool,
+    /// There is room for a row in one line.
+    pub wide: bool,
     pub searching: bool,
     pub indexing_words: bool,
     /// Mail is being fetched, so an empty list is probably only empty for now.
@@ -272,6 +276,18 @@ impl Rows {
             .skip(here)
             .find(|place| !gone(place))
             .or_else(|| places().take(here).filter(|place| !gone(place)).last())
+    }
+
+    /// The row before or after this one, as they are listed.
+    pub fn beside(&self, row: &Row, after: bool) -> Option<&Row> {
+        let rows = || (0..self.sections()).flat_map(|section| self.section(section));
+        let here = rows().position(|other| other.same_group(row))?;
+        let there = if after {
+            here.checked_add(1)
+        } else {
+            here.checked_sub(1)
+        }?;
+        rows().nth(there)
     }
 
     pub fn current(&self, target: &Row) -> Option<&Row> {
@@ -371,20 +387,29 @@ impl Rows {
         !self.related.is_empty() && !self.more
     }
 
+    const fn row_height(&self) -> Pixels {
+        if self.wide {
+            WIDE_ROW_HEIGHT
+        } else {
+            ROW_HEIGHT
+        }
+    }
+
     fn positions(&self) -> impl Iterator<Item = (&Row, Pixels)> {
         let header = if self.has_headings() {
             SECTION_HEIGHT
         } else {
             px(0.)
         };
+        let height = self.row_height();
         let mut y = px(0.);
         (0..self.sections()).flat_map(move |section| {
             let first = y + header;
             let rows = self.section(section);
-            y = first + ROW_HEIGHT * rows.len();
+            y = first + height * rows.len();
             rows.iter()
                 .enumerate()
-                .map(move |(row, item)| (item, first + ROW_HEIGHT * row))
+                .map(move |(row, item)| (item, first + height * row))
         })
     }
 
@@ -393,7 +418,7 @@ impl Rows {
             return None;
         }
         self.positions()
-            .find(|(_, y)| *y + ROW_HEIGHT > -offset)
+            .find(|(_, y)| *y + self.row_height() > -offset)
             .map(|(row, y)| (row.clone(), -offset - y))
     }
 

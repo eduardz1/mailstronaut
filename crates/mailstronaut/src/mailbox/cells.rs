@@ -94,31 +94,33 @@ pub(super) fn row_sender(
         .child(small("received", received))
 }
 
-pub(super) fn row_subject(
-    row: &Row,
-    dismiss: Option<(Dismiss, i64)>,
-    chosen: bool,
-    index: usize,
-    cx: &App,
-) -> impl IntoElement {
+pub(super) fn subject(row: &Row) -> Label {
     let subject = if row.subject.trim().is_empty() {
         "(no subject)".to_owned()
     } else {
         row.subject.clone()
     };
+    Label::new(subject)
+        .min_w_0()
+        .text_size(px(13.))
+        .truncate()
+        .when(row.unread > 0, StyledExt::font_medium)
+}
+
+/// What a row has beside its words, and the button that takes it from the top.
+pub(super) fn marks(
+    row: &Row,
+    dismiss: Option<(Dismiss, i64)>,
+    chosen: bool,
+    index: usize,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let name = format!("Dismiss priority for {}", row.subject);
     div()
+        .flex_none()
         .flex()
         .items_center()
         .gap_2()
-        .h(px(22.))
-        .child(
-            Label::new(subject)
-                .flex_1()
-                .min_w_0()
-                .text_size(px(13.))
-                .truncate()
-                .when(row.unread > 0, StyledExt::font_medium),
-        )
         .when_some(dismiss, |view, (dismiss, id)| {
             // Always there for a screen reader, and out of the way of everybody else.
             let button = div().flex_none().when(!chosen, |button| {
@@ -132,7 +134,7 @@ pub(super) fn row_subject(
                         .ghost()
                         .xsmall()
                         .icon(IconName::Check)
-                        .accessibility_label(format!("Dismiss priority for {}", row.subject))
+                        .accessibility_label(name)
                         .tooltip("Does not need attention")
                         .on_click(move |_, window, cx| {
                             // The row underneath must not also open, since opening a
@@ -167,47 +169,70 @@ pub(super) fn row_subject(
         })
 }
 
-pub(super) fn row_preview(
+pub(super) fn row_subject(
     row: &Row,
-    excerpt: Option<&BodyExcerpt>,
-    due: Option<String>,
+    dismiss: Option<(Dismiss, i64)>,
+    chosen: bool,
+    index: usize,
     cx: &App,
 ) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .h(px(22.))
+        .child(subject(row).flex_1())
+        .child(marks(row, dismiss, chosen, index, cx))
+}
+
+/// Amber text is too faint on a light row; what is behind it carries the colour.
+pub(super) fn due_tag(due: String, cx: &App) -> Tag {
+    Tag::custom(
+        crate::look::attention(cx),
+        cx.theme().foreground,
+        gpui::transparent_black(),
+    )
+    .small()
+    .rounded_full()
+    .flex_none()
+    .text_size(px(11.))
+    .font_medium()
+    .child(due)
+}
+
+/// How the message begins, or where it has the words searched for.
+pub(super) fn snippet(
+    row: &Row,
+    excerpt: Option<&BodyExcerpt>,
+    cx: &App,
+) -> impl IntoElement + use<> {
     let style = HighlightStyle {
         color: Some(cx.theme().blue),
         ..Default::default()
     };
     let matches = excerpt.map_or_else(Vec::new, |excerpt| excerpt.highlights(&row.preview));
     div()
+        .flex_1()
+        .min_w_0()
+        .text_size(px(13.))
+        .text_color(cx.theme().muted_foreground)
+        .truncate()
+        .child(
+            StyledText::new(row.preview.clone())
+                .with_highlights(matches.into_iter().map(|range| (range, style))),
+        )
+}
+
+pub(super) fn row_preview(
+    row: &Row,
+    excerpt: Option<&BodyExcerpt>,
+    due: Option<String>,
+    cx: &App,
+) -> impl IntoElement {
+    div()
         .flex()
         .items_center()
         .gap_2()
-        .when_some(due, |view, due| {
-            // Amber text is too faint on a light row; what is behind it carries the colour.
-            view.child(
-                Tag::custom(
-                    crate::look::attention(cx),
-                    cx.theme().foreground,
-                    gpui::transparent_black(),
-                )
-                .small()
-                .rounded_full()
-                .flex_none()
-                .text_size(px(11.))
-                .font_medium()
-                .child(due),
-            )
-        })
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_size(px(13.))
-                .text_color(cx.theme().muted_foreground)
-                .truncate()
-                .child(
-                    StyledText::new(row.preview.clone())
-                        .with_highlights(matches.into_iter().map(|range| (range, style))),
-                ),
-        )
+        .children(due.map(|due| due_tag(due, cx)))
+        .child(snippet(row, excerpt, cx))
 }

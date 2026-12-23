@@ -318,7 +318,7 @@ impl Workspace {
                 .border_color(cx.theme().border)
                 .with_size(gpui::component::Size::Medium)
                 .content(
-                    div().flex_1().min_w_0().child(
+                    div().flex_none().pr_3().child(
                         Label::new(format!("{} selected", rows.len()))
                             .text_sm()
                             .font_semibold()
@@ -358,6 +358,7 @@ impl Workspace {
                     .selected(starred)
                     .on_click(toggle(FlagChange::Starred)),
                 )
+                .content(div().flex_1())
                 .child(
                     Button::new("choice-leave")
                         .ghost()

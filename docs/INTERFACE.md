@@ -12,8 +12,8 @@ that can be shown. Import everything through `gpui_kit`.
 
 | Part | Components |
 | --- | --- |
-| Window | `Root`, one `TitleBar` with Compose, refresh and the search, `Sidebar` with Settings and the light/dark button at its foot, `h_resizable`, `StatusBar`. Below 1060 px the sidebar becomes a `Sheet`; below 820 px the list and the message take turns. |
-| List of mail | `List` with a `ListDelegate`, sections for "Needs attention", dates, "Matches" and "Related"; `Avatar`, `Tag`, `Label`. |
+| Window | `Root`, one `TitleBar` with Compose, refresh and the search, `Sidebar` with Settings and the light/dark button at its foot, `StatusBar`. `SidebarToggleButton` makes the sidebar a rail of pictures, which it also is below 1200 px; below 820 px it is a `Sheet`. The list and the open message take turns, each as wide as the window. |
+| List of mail | `List` with a `ListDelegate`: a row is one line with columns (`mailbox/wide.rs`), below 820 px three lines (`mailbox/cells.rs`). Sections for "Needs attention", dates, "Matches" and "Related"; `Avatar`, `Tag`, `Label`. |
 | Message | Blitz draws it ([RENDERING.md](RENDERING.md)). `Toolbar`, `Separator`, `DropdownMenu`, `Attachment`, `DescriptionList`; `Textarea` for "View as plain text". |
 | Search filters | `Popover` with a `Form` of `Input` and `DatePicker`. |
 | Writing | `Select` for the sender, `Input` with a list for recipients, `Textarea` with decorations for bold, italic and links. Kit has no rich text field, so `mailstronaut-mail/src/rich.rs` keeps the marks beside the text. |

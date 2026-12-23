@@ -19,7 +19,7 @@ use gpui::{
 };
 use mailstronaut_core::reply::Kind;
 
-use super::{Panes, Workspace};
+use super::Workspace;
 use crate::{conversation::Line, mailbox::Row};
 
 /// A message is no wider than this and stays in the middle, so that on a large screen the eye
@@ -54,7 +54,7 @@ pub(super) fn notice(icon: AssetIcon, colour: Hsla, behind: Hsla) -> Div {
 }
 
 impl Workspace {
-    pub(super) fn reader(&self, panes: Panes, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn reader(&self, cx: &Context<Self>) -> AnyElement {
         let chosen = self.chosen(cx).len();
         if chosen > 1 {
             return Empty::new()
@@ -90,7 +90,13 @@ impl Workspace {
             .size_full()
             .flex()
             .flex_col()
-            .child(self.reader_toolbar(row, panes, cx))
+            .child(
+                div()
+                    .flex_none()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .child(column(self.reader_toolbar(row, cx))),
+            )
             .when(self.unformatted == Some(self.reading_generation), |view| {
                 view.child(
                     Label::new("This message could not be formatted, so this is its plain text.")

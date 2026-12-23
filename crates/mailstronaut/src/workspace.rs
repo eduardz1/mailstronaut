@@ -188,6 +188,8 @@ pub struct Workspace {
     replying: Option<Replying>,
     selected: Option<Row>,
     move_picker: Option<move_picker::Picker>,
+    /// What was chosen; otherwise the width of the window decides.
+    folder_bar: Option<panes::FolderBar>,
     body: String,
     text_reader: Entity<TextareaState>,
     reader_mode: ReaderMode,
@@ -348,6 +350,7 @@ impl Workspace {
             replying: None,
             selected: None,
             move_picker: None,
+            folder_bar: None,
             body: String::new(),
             text_reader,
             reader_mode: if demo {

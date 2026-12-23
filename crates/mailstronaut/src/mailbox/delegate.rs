@@ -16,9 +16,10 @@ use gpui::{
 };
 
 use super::{
-    ROW_HEIGHT, Row, Rows, SECTION_HEIGHT,
+    Row, Rows, SECTION_HEIGHT,
     cells::{HOVERED, row_menu, row_preview, row_sender, row_subject, unread_mark},
     dates::{due_label, mailbox_today, short_date},
+    wide::{self, Beside},
 };
 use crate::faces;
 
@@ -115,6 +116,40 @@ impl ListDelegate for Rows {
         let chosen = self.selected.is_some_and(|selected| selected.eq_row(index));
         let target = row.clone();
         let open = self.on_open.clone().map(|open| (open, row.clone()));
+        let label = row.accessibility_label(&received, priority, due.as_deref());
+        let content = if self.wide {
+            let beside = Beside {
+                faces: self.faces.as_ref(),
+                excerpt: self.body_excerpt.as_ref(),
+                account,
+                received,
+                due,
+                dismiss,
+                chosen,
+                index: index.row,
+            };
+            wide::line(row, beside, cx).into_any_element()
+        } else {
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    faces::avatar(self.faces.as_ref(), row.face(), row.address.as_deref())
+                        .with_size(px(34.)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(row_sender(row, account, received, cx))
+                        .child(row_subject(row, dismiss, chosen, index.row, cx))
+                        .child(row_preview(row, self.body_excerpt.as_ref(), due, cx)),
+                )
+                .into_any_element()
+        };
         Some(
             // A list item is exposed as a named row only with an explicit role. Kit's item
             // supplies the id and the label; without the role, assistive technology sees an
@@ -122,7 +157,7 @@ impl ListDelegate for Rows {
             ListItem::new(index)
                 .role(Role::ListItem)
                 .when(chosen, ListItem::aria_active_descendant)
-                .h(ROW_HEIGHT)
+                .h(self.row_height())
                 .px_0()
                 .py_0()
                 .mx_2()
@@ -130,7 +165,7 @@ impl ListDelegate for Rows {
                 // Keeps chosen rows apart.
                 .border_y_1()
                 .border_color(cx.theme().background)
-                .accessibility_label(row.accessibility_label(&received, priority, due.as_deref()))
+                .accessibility_label(label)
                 .child(
                     div()
                         .id(("message-row-menu", row.id.cast_unsigned()))
@@ -152,18 +187,7 @@ impl ListDelegate for Rows {
                             })
                         })
                         .child(unread_mark(row.unread > 0, cx))
-                        .child(
-                            faces::avatar(self.faces.as_ref(), row.face(), row.address.as_deref())
-                                .with_size(px(34.)),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(row_sender(row, account, received, cx))
-                                .child(row_subject(row, dismiss, chosen, index.row, cx))
-                                .child(row_preview(row, self.body_excerpt.as_ref(), due, cx)),
-                        )
+                        .child(content)
                         .context_menu(move |menu, _, _| match &action {
                             Some(action) => row_menu(menu, &target, action),
                             None => menu,
