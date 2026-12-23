@@ -84,224 +84,17 @@ impl From<store::Error> for Error {
 use crate::store::flags::{Attempt, Counts};
 use mailstronaut_mail::imap::{FlagChange, Metadata};
 
-type Reply<T> = oneshot::Sender<Result<T, Error>>;
+/// One operation on the store, with the means to answer whoever asked for it.
+type Job = Box<dyn FnOnce(&mut Store) + Send>;
 
-enum Command {
-    ReminderAction(
-        Vec<String>,
-        String,
-        i64,
-        Reply<Option<store::reminders::Reminder>>,
-    ),
-    Reminders(Vec<String>, Reply<Vec<store::reminders::Reminder>>),
-    ReminderFor(String, i64, Reply<Option<store::reminders::Reminder>>),
-    NextReminder(Vec<String>, Reply<Option<i64>>),
-    ScheduleReminder(
-        store::reminders::Schedule,
-        Reply<store::reminders::Reminder>,
-    ),
-    EditReminder(String, String, i64, bool, Reply<()>),
-    ClaimReminder(Vec<String>, i64, Reply<Option<store::reminders::Attempt>>),
-    FinishReminder(store::reminders::Attempt, bool, i64, Reply<()>),
-    ReminderWithdrawals(Vec<String>, Reply<Vec<store::reminders::Reminder>>),
-    WithdrewReminder(store::reminders::Reminder, Reply<()>),
-
-    ConversationSnapshot(String, Reply<Option<store::conversations::Snapshot>>),
-    MergedConversations(Vec<String>, Vec<i64>, Reply<Vec<(i64, i64)>>),
-    CommitConversations(
-        store::conversations::Snapshot,
-        crate::threads::Groups,
-        Reply<()>,
-    ),
-    ConversationPage(
-        Vec<String>,
-        store::browse::Scope,
-        String,
-        Option<Cursor>,
-        u32,
-        Reply<Vec<store::conversations::Summary>>,
-    ),
-    Folders(Vec<String>, Reply<Vec<Folder>>),
-    EvictCache(
-        String,
-        String,
-        i64,
-        CancellationToken,
-        Reply<store::retention::Evicted>,
-    ),
-    FilteredPage(
-        store::browse::FilteredPage,
-        Reply<Vec<store::conversations::Summary>>,
-    ),
-    RevisionedPage(
-        store::browse::FilteredPage,
-        std::collections::BTreeMap<i64, String>,
-        Reply<Vec<store::conversations::Summary>>,
-    ),
-    UnreadCounts(Vec<String>, Reply<Vec<(i64, u32)>>),
-    RankedPage(
-        Vec<String>,
-        store::browse::Scope,
-        Vec<i64>,
-        Option<Cursor>,
-        u32,
-        Reply<Vec<store::conversations::Summary>>,
-    ),
-    SearchScope(
-        Vec<String>,
-        store::browse::Scope,
-        Reply<std::collections::BTreeSet<i64>>,
-    ),
-    BodyExcerpts(
-        Vec<i64>,
-        Vec<String>,
-        Reply<std::collections::BTreeMap<i64, String>>,
-    ),
-    SearchPending(u32, Reply<store::search::SearchBatch>),
-    LookForFiles(u32, Reply<bool>),
-    SearchIndexed(i64, Reply<()>),
-    RequeueSearch(Reply<()>),
-    SemanticPending(u32, Reply<store::semantic::Batch>),
-    SemanticIndexed(Vec<i64>, Reply<()>),
-    RequeueSemantic(Reply<()>),
-    SemanticCandidates(
-        Vec<String>,
-        store::browse::Scope,
-        store::browse::SearchFilter,
-        Reply<std::collections::BTreeMap<i64, String>>,
-    ),
-    Correspondents(Vec<String>, Reply<std::collections::HashSet<String>>),
-    People(Vec<String>, i64, Reply<Vec<crate::people::Person>>),
-    AnalysisPending(
-        Vec<String>,
-        u32,
-        i64,
-        u32,
-        Reply<Vec<store::analysis::AnalysisInput>>,
-    ),
-    StoreAnalysis(
-        Vec<store::analysis::AnalysisResult>,
-        CancellationToken,
-        Reply<()>,
-    ),
-    CorrectDeadline(
-        store::analysis::CorrectDeadline,
-        Reply<store::analysis::DeadlineCorrection>,
-    ),
-    DeadlineCorrection(
-        String,
-        i64,
-        Reply<Option<store::analysis::DeadlineCorrection>>,
-    ),
-    PriorityItems(
-        Vec<String>,
-        i64,
-        u32,
-        Reply<Vec<store::analysis::PriorityItem>>,
-    ),
-    DismissPriority(i64, Reply<()>),
-    AnalysisData(i64, Reply<Option<String>>),
-    NewInboxMail(
-        String,
-        Option<i64>,
-        i64,
-        u32,
-        Reply<(i64, Vec<store::analysis::NewMail>)>,
-    ),
-    CacheReduced {
-        account: String,
-        membership: Membership,
-        received_at: i64,
-        gmail: Option<GmailId>,
-        reduced: Vec<u8>,
-        omitted: crate::outline::Omitted,
-        reply: Reply<i64>,
-    },
-    Omitted(String, i64, Reply<Option<crate::outline::Omitted>>),
-    Location(
-        String,
-        i64,
-        Reply<Option<(String, core::num::NonZeroU32, core::num::NonZeroU32)>>,
-    ),
-    RememberFolders(String, Vec<String>, String, Reply<()>),
-    AssignFolderRoles(String, Vec<(String, FolderRole)>, Reply<()>),
-    QueueMove(
-        String,
-        i64,
-        store::moves::Source,
-        String,
-        String,
-        i64,
-        Reply<u32>,
-    ),
-    UndoMove(String, i64, Reply<()>),
-    BeginMove(String, String, Reply<Option<MoveAttempt>>),
-    FinishMove(MoveAttempt, bool, Reply<()>),
-    AbandonMove(MoveAttempt, Reply<()>),
-    MoveWarnings(Vec<String>, Reply<Vec<(String, String)>>),
-    DismissMoveWarning(String, String, Reply<()>),
-    RetryMoves(String, Reply<()>),
-    ArchiveWanted(String, String, Reply<bool>),
-    SettleArchive(String, Option<String>, Reply<()>),
-    PendingSentCopy(String, Reply<Option<outbox::SentCopy>>),
-    FinishSentCopy(String, String, Reply<()>),
-    ConversationMessages(String, i64, Reply<Vec<Summary>>),
-    ConversationMemberPage(String, i64, Option<Cursor>, u32, Reply<Vec<Summary>>),
-    BindContext(String, String, Reply<bool>),
-    UndoFlags(String, i64, Reply<()>),
-    SetFlag(String, i64, FlagChange, bool, String, Reply<()>),
-    BeginFlag(String, String, Reply<Option<Attempt>>),
-    ConfirmFlag(Attempt, Metadata, Reply<()>),
-    FailFlag(Attempt, bool, Reply<()>),
-    RetryFlags(String, String, Reply<()>),
-    FlagCounts(Vec<String>, Reply<Counts>),
-    RecoverDraft(String, String, Reply<Draft>),
-    SaveDraft(Draft, Reply<()>),
-    AddAttachments(
-        Draft,
-        Vec<mailstronaut_mail::compose::AttachmentData>,
-        Reply<Draft>,
-    ),
-    RemoveAttachment(Draft, String, Reply<Draft>),
-    CopyDraft(Draft, String, String, Reply<Draft>),
-    DiscardDraft(String, String, Reply<()>),
-    Draft(String, String, Reply<Draft>),
-    Drafts(Vec<String>, Reply<Vec<DraftSummary>>),
-    QueueDraft(String, String, u64, bool, Reply<outbox::Summary>),
-    Answered(
-        String,
-        String,
-        Reply<Option<mailstronaut_mail::compose::Answer>>,
-    ),
-    BeginSubmission(String, String, Reply<Submission>),
-    FinishSubmission(Submission, mailstronaut_mail::smtp::Outcome, Reply<()>),
-    RetrySubmission(String, String, bool, Reply<()>),
-    CancelSubmission(String, String, Reply<()>),
-    Outbox(Vec<String>, Reply<Vec<outbox::Summary>>),
-    Account(String, Reply<()>),
-    Folder(String, String, bool, Reply<Folder>),
-    Select(String, i64, core::num::NonZeroU32, Reply<()>),
-    BackfillPass(String, i64, Reply<Option<store::backfill::Pass>>),
-    Coverage(Vec<String>, Reply<Vec<store::backfill::FolderCoverage>>),
-    SaveBackfill(String, i64, store::backfill::Pass, Reply<()>),
-    Cache {
-        account: String,
-        membership: Membership,
-        received_at: i64,
-        gmail: Option<GmailId>,
-        original: Vec<u8>,
-        reply: Reply<i64>,
-    },
-    Inbox(Vec<String>, Option<Cursor>, u32, Reply<Vec<Summary>>),
-    Message(String, i64, Reply<Projection>),
-    Observe(String, Membership, Reply<bool>),
-    Reconcile(String, UidSnapshot, Reply<()>),
+enum Message {
+    Run(Job),
     Shutdown(oneshot::Sender<()>),
 }
 
 /// Cloneable request handle; no SQLite connection or filesystem work runs here.
 #[derive(Clone)]
-pub struct Handle(mpsc::Sender<Command>);
+pub struct Handle(mpsc::Sender<Message>);
 impl Handle {
     /// Resolve only a current notification action in enabled accounts.
     /// # Errors
@@ -312,7 +105,7 @@ impl Handle {
         notification: String,
         generation: i64,
     ) -> Result<Option<store::reminders::Reminder>, Error> {
-        self.request(|reply| Command::ReminderAction(accounts, notification, generation, reply))
+        self.ask(move |store| store.reminder_action(&accounts, &notification, generation))
             .await
     }
 
@@ -323,8 +116,7 @@ impl Handle {
         &self,
         accounts: Vec<String>,
     ) -> Result<Vec<store::reminders::Reminder>, Error> {
-        self.request(|reply| Command::Reminders(accounts, reply))
-            .await
+        self.ask(move |store| store.reminders(&accounts)).await
     }
     /// Resolve one exact original's reminder, including cancelled entries.
     /// # Errors
@@ -334,15 +126,14 @@ impl Handle {
         account: String,
         message: i64,
     ) -> Result<Option<store::reminders::Reminder>, Error> {
-        self.request(|reply| Command::ReminderFor(account, message, reply))
+        self.ask(move |store| store.reminder_for(&account, message))
             .await
     }
     /// Read the earliest pending instant independently of the visible page.
     /// # Errors
     /// Returns request/storage failures.
     pub async fn next_reminder(&self, accounts: Vec<String>) -> Result<Option<i64>, Error> {
-        self.request(|reply| Command::NextReminder(accounts, reply))
-            .await
+        self.ask(move |store| store.next_reminder(&accounts)).await
     }
     /// Durably create/reschedule with exact generation comparison.
     /// # Errors
@@ -351,7 +142,7 @@ impl Handle {
         &self,
         request: store::reminders::Schedule,
     ) -> Result<store::reminders::Reminder, Error> {
-        self.request(|reply| Command::ScheduleReminder(request, reply))
+        self.commit(move |store| store.schedule_reminder(&request))
             .await
     }
     /// Cancel or explicitly retry the exact current reminder revision.
@@ -364,7 +155,7 @@ impl Handle {
         generation: i64,
         retry: bool,
     ) -> Result<(), Error> {
-        self.request(|reply| Command::EditReminder(account, id, generation, retry, reply))
+        self.commit(move |store| store.edit_reminder(&account, &id, generation, retry))
             .await
     }
     /// Commit a fenced due notification claim before desktop I/O.
@@ -375,8 +166,15 @@ impl Handle {
         accounts: Vec<String>,
         now: i64,
     ) -> Result<Option<store::reminders::Attempt>, Error> {
-        self.request(|reply| Command::ClaimReminder(accounts, now, reply))
-            .await
+        self.claim(
+            move |store| store.claim_reminder(&accounts, now),
+            |store, attempt| {
+                if let Some(attempt) = attempt {
+                    let _released = store.release_reminder(&attempt);
+                }
+            },
+        )
+        .await
     }
     /// Commit the exact desktop attempt's outcome.
     /// # Errors
@@ -387,7 +185,7 @@ impl Handle {
         accepted: bool,
         now: i64,
     ) -> Result<(), Error> {
-        self.request(|reply| Command::FinishReminder(attempt, accepted, now, reply))
+        self.commit(move |store| store.finish_reminder(&attempt, accepted, now))
             .await
     }
     /// Read bounded crash-safe withdrawal work, including cancelled records.
@@ -397,14 +195,14 @@ impl Handle {
         &self,
         accounts: Vec<String>,
     ) -> Result<Vec<store::reminders::Reminder>, Error> {
-        self.request(|reply| Command::ReminderWithdrawals(accounts, reply))
+        self.ask(move |store| store.reminder_withdrawals(&accounts))
             .await
     }
     /// Commit a completed withdrawal for exactly this generation.
     /// # Errors
     /// Rejects stale callbacks and storage failures.
     pub async fn withdrew_reminder(&self, record: store::reminders::Reminder) -> Result<(), Error> {
-        self.request(|reply| Command::WithdrewReminder(record, reply))
+        self.commit(move |store| store.withdrew_reminder(&record))
             .await
     }
 
@@ -415,7 +213,7 @@ impl Handle {
         &self,
         account: String,
     ) -> Result<Option<store::conversations::Snapshot>, Error> {
-        self.request(|reply| Command::ConversationSnapshot(account, reply))
+        self.ask(move |store| store.conversation_snapshot(&account))
             .await
     }
     /// Commit exact complete helper output only if its account revision still matches.
@@ -426,7 +224,7 @@ impl Handle {
         snapshot: store::conversations::Snapshot,
         groups: crate::threads::Groups,
     ) -> Result<(), Error> {
-        self.request(|reply| Command::CommitConversations(snapshot, groups, reply))
+        self.commit(move |store| store.commit_conversations(&snapshot, &groups))
             .await
     }
     /// Resolve merged groups among at most 100 previous row identities.
@@ -437,7 +235,7 @@ impl Handle {
         accounts: Vec<String>,
         ids: Vec<i64>,
     ) -> Result<Vec<(i64, i64)>, Error> {
-        self.request(|reply| Command::MergedConversations(accounts, ids, reply))
+        self.ask(move |store| store.merged_conversations(&accounts, &ids))
             .await
     }
     /// Read at most 100 account-local conversation rows with unread/star aggregates.
@@ -469,7 +267,7 @@ impl Handle {
         after: Option<Cursor>,
         limit: u32,
     ) -> Result<Vec<store::conversations::Summary>, Error> {
-        self.request(|reply| Command::ConversationPage(accounts, scope, query, after, limit, reply))
+        self.ask(move |store| store.conversation_page(&accounts, &scope, &query, after, limit))
             .await
     }
     /// Read a conversation page of messages an index has matched, in the given order.
@@ -483,8 +281,10 @@ impl Handle {
         after: Option<Cursor>,
         limit: u32,
     ) -> Result<Vec<store::conversations::Summary>, Error> {
-        self.request(|reply| Command::RankedPage(accounts, scope, hits, after, limit, reply))
-            .await
+        self.ask(move |store| {
+            store.ranked_conversation_page(&accounts, &scope, &hits, after, limit)
+        })
+        .await
     }
     /// Read originals matching explicit metadata restrictions and optional index hits.
     /// # Errors
@@ -493,7 +293,7 @@ impl Handle {
         &self,
         request: store::browse::FilteredPage,
     ) -> Result<Vec<store::conversations::Summary>, Error> {
-        self.request(|reply| Command::FilteredPage(request, reply))
+        self.ask(move |store| store.filtered_conversation_page(&request))
             .await
     }
     /// Project semantic results only while their indexed source hashes remain current.
@@ -504,7 +304,7 @@ impl Handle {
         page: store::browse::FilteredPage,
         sources: std::collections::BTreeMap<i64, String>,
     ) -> Result<Vec<store::conversations::Summary>, Error> {
-        self.request(|reply| Command::RevisionedPage(page, sources, reply))
+        self.ask(move |store| store.revisioned_conversation_page(&page, &sources))
             .await
     }
     /// Current canonical IDs in an enabled search scope, before bounded text collection.
@@ -515,7 +315,7 @@ impl Handle {
         accounts: Vec<String>,
         scope: store::browse::Scope,
     ) -> Result<std::collections::BTreeSet<i64>, Error> {
-        self.request(|reply| Command::SearchScope(accounts, scope, reply))
+        self.ask(move |store| store.search_scope(&accounts, &scope))
             .await
     }
     /// Read excerpts for the exact originals this search page opens.
@@ -526,55 +326,52 @@ impl Handle {
         originals: Vec<i64>,
         words: Vec<String>,
     ) -> Result<std::collections::BTreeMap<i64, String>, Error> {
-        self.request(|reply| Command::BodyExcerpts(originals, words, reply))
+        self.ask(move |store| store.body_excerpts(&originals, &words))
             .await
     }
     /// Find out which older mail has files, a few messages at a time. False when all is known.
     /// # Errors
     /// Reports storage failures.
     pub async fn look_for_files(&self, limit: u32) -> Result<bool, Error> {
-        self.request(|reply| Command::LookForFiles(limit, reply))
-            .await
+        self.ask(move |store| store.look_for_files(limit)).await
     }
     /// Read the oldest changes waiting for the search index.
     /// # Errors
     /// Reports storage failures.
     pub async fn search_pending(&self, limit: u32) -> Result<store::search::SearchBatch, Error> {
-        self.request(|reply| Command::SearchPending(limit, reply))
-            .await
+        self.ask(move |store| store.search_pending(limit)).await
     }
     /// Forget changes the search index has committed.
     /// # Errors
     /// Reports storage failures.
     pub async fn search_indexed(&self, through: i64) -> Result<(), Error> {
-        self.request(|reply| Command::SearchIndexed(through, reply))
+        self.commit(move |store| store.search_indexed(through))
             .await
     }
     /// Queue every message again, for a search index that had to be recreated.
     /// # Errors
     /// Reports storage failures.
     pub async fn requeue_search(&self) -> Result<(), Error> {
-        self.request(Command::RequeueSearch).await
+        self.commit(Store::requeue_search).await
     }
     /// Read bounded changes for the independent semantic consumer.
     /// # Errors
     /// Rejects invalid limits and reports storage failures.
     pub async fn semantic_pending(&self, limit: u32) -> Result<store::semantic::Batch, Error> {
-        self.request(|reply| Command::SemanticPending(limit, reply))
-            .await
+        self.ask(move |store| store.semantic_pending(limit)).await
     }
     /// Acknowledge a durably persisted embedding batch without consuming lexical work.
     /// # Errors
     /// Reports storage failures.
     pub async fn semantic_indexed(&self, changes: Vec<i64>) -> Result<(), Error> {
-        self.request(|reply| Command::SemanticIndexed(changes, reply))
+        self.commit(move |store| store.semantic_indexed(&changes))
             .await
     }
     /// Requeue originals after a model/index policy change.
     /// # Errors
     /// Reports storage failures without touching drafts or reminders.
     pub async fn requeue_semantic(&self) -> Result<(), Error> {
-        self.request(Command::RequeueSemantic).await
+        self.commit(Store::requeue_semantic).await
     }
     /// Canonical allowed original revisions, scoped before any vector result limit.
     /// # Errors
@@ -585,7 +382,7 @@ impl Handle {
         scope: store::browse::Scope,
         filter: store::browse::SearchFilter,
     ) -> Result<std::collections::BTreeMap<i64, String>, Error> {
-        self.request(|reply| Command::SemanticCandidates(accounts, scope, filter, reply))
+        self.ask(move |store| store.semantic_candidates(&accounts, &scope, &filter))
             .await
     }
     /// Everyone the reader has written to, in lower case.
@@ -595,8 +392,7 @@ impl Handle {
         &self,
         accounts: Vec<String>,
     ) -> Result<std::collections::HashSet<String>, Error> {
-        self.request(|reply| Command::Correspondents(accounts, reply))
-            .await
+        self.ask(move |store| store.correspondents(&accounts)).await
     }
     /// People to suggest as recipients, the likeliest first.
     /// # Errors
@@ -606,8 +402,7 @@ impl Handle {
         accounts: Vec<String>,
         now: i64,
     ) -> Result<Vec<crate::people::Person>, Error> {
-        self.request(|reply| Command::People(accounts, now, reply))
-            .await
+        self.ask(move |store| store.people(&accounts, now)).await
     }
     /// Unread inbox mail not yet analyzed by this policy.
     /// # Errors
@@ -619,7 +414,7 @@ impl Handle {
         since: i64,
         limit: u32,
     ) -> Result<Vec<store::analysis::AnalysisInput>, Error> {
-        self.request(|reply| Command::AnalysisPending(accounts, policy, since, limit, reply))
+        self.ask(move |store| store.analysis_pending(&accounts, policy, since, limit))
             .await
     }
     /// Store priority results. A dismissal survives any later result.
@@ -640,7 +435,7 @@ impl Handle {
         results: Vec<store::analysis::AnalysisResult>,
         active: CancellationToken,
     ) -> Result<(), Error> {
-        self.request(|reply| Command::StoreAnalysis(results, active, reply))
+        self.commit(move |store| store.store_analysis_if(&results, || !active.is_cancelled()))
             .await
     }
     /// Persist an explicit deadline correction on the store owner.
@@ -650,7 +445,7 @@ impl Handle {
         &self,
         edit: store::analysis::CorrectDeadline,
     ) -> Result<store::analysis::DeadlineCorrection, Error> {
-        self.request(|reply| Command::CorrectDeadline(edit, reply))
+        self.commit(move |store| store.correct_deadline(&edit))
             .await
     }
     /// Read a deadline correction for an original.
@@ -661,7 +456,7 @@ impl Handle {
         account: String,
         message: i64,
     ) -> Result<Option<store::analysis::DeadlineCorrection>, Error> {
-        self.request(|reply| Command::DeadlineCorrection(account, message, reply))
+        self.ask(move |store| store.deadline_correction(&account, message))
             .await
     }
     /// The priority group right now, soonest to expire first.
@@ -673,7 +468,7 @@ impl Handle {
         now: i64,
         limit: u32,
     ) -> Result<Vec<store::analysis::PriorityItem>, Error> {
-        self.request(|reply| Command::PriorityItems(accounts, now, limit, reply))
+        self.ask(move |store| store.priority_items(&accounts, now, limit))
             .await
     }
     /// The account's newest message, and unread inbox mail after a given one.
@@ -686,21 +481,20 @@ impl Handle {
         since: i64,
         limit: u32,
     ) -> Result<(i64, Vec<store::analysis::NewMail>), Error> {
-        self.request(|reply| Command::NewInboxMail(account, after, since, limit, reply))
+        self.ask(move |store| store.new_inbox_mail(&account, after, since, limit))
             .await
     }
     /// The complete stored priority result for a message, if it has one.
     /// # Errors
     /// Reports storage failures.
     pub async fn analysis_data(&self, message: i64) -> Result<Option<String>, Error> {
-        self.request(|reply| Command::AnalysisData(message, reply))
-            .await
+        self.ask(move |store| store.analysis_data(message)).await
     }
     /// Take a message out of the priority group for good, without reading it.
     /// # Errors
     /// Reports storage failures.
     pub async fn dismiss_priority(&self, message: i64) -> Result<(), Error> {
-        self.request(|reply| Command::DismissPriority(message, reply))
+        self.commit(move |store| store.dismiss_priority(message))
             .await
     }
     /// Cache the small copy of a message too large to keep, with what it leaves out.
@@ -718,14 +512,8 @@ impl Handle {
         if reduced.len() > mime::MAX_INPUT_BYTES {
             return Err(Error::InvalidRequest);
         }
-        self.request(|reply| Command::CacheReduced {
-            account,
-            membership,
-            received_at,
-            gmail,
-            reduced,
-            omitted,
-            reply,
+        self.commit(move |store| {
+            store.cache_reduced(&account, membership, received_at, gmail, &reduced, &omitted)
         })
         .await
     }
@@ -737,7 +525,7 @@ impl Handle {
         account: String,
         message: i64,
     ) -> Result<Option<crate::outline::Omitted>, Error> {
-        self.request(|reply| Command::Omitted(account, message, reply))
+        self.ask(move |store| store.omitted(&account, message))
             .await
     }
     /// Where the server has a message now.
@@ -748,15 +536,14 @@ impl Handle {
         account: String,
         message: i64,
     ) -> Result<Option<(String, core::num::NonZeroU32, core::num::NonZeroU32)>, Error> {
-        self.request(|reply| Command::Location(account, message, reply))
+        self.ask(move |store| store.location(&account, message))
             .await
     }
     /// List known folders for enabled accounts without contacting a mail server.
     /// # Errors
     /// Rejects excessive results and storage failures.
     pub async fn folders(&self, accounts: Vec<String>) -> Result<Vec<Folder>, Error> {
-        self.request(|reply| Command::Folders(accounts, reply))
-            .await
+        self.ask(move |store| store.folders(&accounts)).await
     }
     /// Remove expired cached originals without contacting the mail server.
     ///
@@ -769,15 +556,19 @@ impl Handle {
         cutoff: i64,
         cancel: CancellationToken,
     ) -> Result<store::retention::Evicted, Error> {
-        self.request(|reply| Command::EvictCache(account, context, cutoff, cancel, reply))
-            .await
+        self.ask(move |store| {
+            if cancel.is_cancelled() {
+                return Err(store::Error::OperationConflict);
+            }
+            store.evict_cached_before(&account, &context, cutoff)
+        })
+        .await
     }
     /// Unread messages per folder, by folder ID.
     /// # Errors
     /// Rejects excessive account lists and storage failures.
     pub async fn unread_counts(&self, accounts: Vec<String>) -> Result<Vec<(i64, u32)>, Error> {
-        self.request(|reply| Command::UnreadCounts(accounts, reply))
-            .await
+        self.ask(move |store| store.unread_counts(&accounts)).await
     }
     /// Persist a bounded authenticated LIST result while retaining offline folders.
     /// # Errors
@@ -788,7 +579,7 @@ impl Handle {
         names: Vec<String>,
         inbox: String,
     ) -> Result<(), Error> {
-        self.request(|reply| Command::RememberFolders(account, names, inbox, reply))
+        self.commit(move |store| store.remember_folders(&account, &names, &inbox))
             .await
     }
     /// Queue moving a conversation out of a folder (or the inbox), hiding it locally. No
@@ -804,15 +595,14 @@ impl Handle {
         context: String,
         not_before: i64,
     ) -> Result<u32, Error> {
-        self.request(|reply| {
-            Command::QueueMove(
-                account,
+        self.commit(move |store| {
+            store.queue_move_after(
+                &account,
                 message,
                 source,
-                destination,
-                context,
+                &destination,
+                &context,
                 not_before,
-                reply,
             )
         })
         .await
@@ -821,7 +611,7 @@ impl Handle {
     /// # Errors
     /// Rejects moves already attempted and storage failures.
     pub async fn undo_move(&self, account: String, message: i64) -> Result<(), Error> {
-        self.request(|reply| Command::UndoMove(account, message, reply))
+        self.commit(move |store| store.undo_move(&account, message))
             .await
     }
     /// Claim the next queued move.
@@ -832,22 +622,28 @@ impl Handle {
         account: String,
         context: String,
     ) -> Result<Option<MoveAttempt>, Error> {
-        self.request(|reply| Command::BeginMove(account, context, reply))
-            .await
+        self.claim(
+            move |store| store.begin_move(&account, &context),
+            |store, attempt| {
+                if let Some(attempt) = attempt {
+                    let _failed = store.finish_move(&attempt, false);
+                }
+            },
+        )
+        .await
     }
     /// Commit the exact attempt's result.
     /// # Errors
     /// Rejects stale attempts and storage failures.
     pub async fn finish_move(&self, attempt: MoveAttempt, moved: bool) -> Result<(), Error> {
-        self.request(|reply| Command::FinishMove(attempt, moved, reply))
+        self.commit(move |store| store.finish_move(&attempt, moved))
             .await
     }
     /// Give up on a move this server can never do.
     /// # Errors
     /// Rejects stale attempts and storage failures.
     pub async fn abandon_move(&self, attempt: MoveAttempt) -> Result<(), Error> {
-        self.request(|reply| Command::AbandonMove(attempt, reply))
-            .await
+        self.commit(move |store| store.abandon_move(&attempt)).await
     }
     /// Read permanent move refusals and the mailbox contexts that reported them.
     ///
@@ -857,8 +653,7 @@ impl Handle {
         &self,
         accounts: Vec<String>,
     ) -> Result<Vec<(String, String)>, Error> {
-        self.request(|reply| Command::MoveWarnings(accounts, reply))
-            .await
+        self.ask(move |store| store.move_warnings(&accounts)).await
     }
     /// Dismiss a permanent move refusal for this mailbox context.
     ///
@@ -869,21 +664,20 @@ impl Handle {
         account: String,
         context: String,
     ) -> Result<(), Error> {
-        self.request(|reply| Command::DismissMoveWarning(account, context, reply))
+        self.commit(move |store| store.dismiss_move_warning(&account, &context))
             .await
     }
     /// Requeue this account's failed moves.
     /// # Errors
     /// Returns storage failures.
     pub async fn retry_moves(&self, account: String) -> Result<(), Error> {
-        self.request(|reply| Command::RetryMoves(account, reply))
-            .await
+        self.commit(move |store| store.retry_moves(&account)).await
     }
     /// Whether a message waits for an Archive folder, after its Undo window.
     /// # Errors
     /// Returns storage failures.
     pub async fn archive_wanted(&self, account: String, context: String) -> Result<bool, Error> {
-        self.request(|reply| Command::ArchiveWanted(account, context, reply))
+        self.ask(move |store| store.archive_wanted(&account, &context))
             .await
     }
     /// Give waiting messages their Archive folder, or put them back without one.
@@ -894,7 +688,7 @@ impl Handle {
         account: String,
         folder: Option<String>,
     ) -> Result<(), Error> {
-        self.request(|reply| Command::SettleArchive(account, folder, reply))
+        self.commit(move |store| store.settle_archive(&account, folder.as_deref()))
             .await
     }
     /// The next accepted message still owing a copy in the Sent folder.
@@ -904,14 +698,14 @@ impl Handle {
         &self,
         account: String,
     ) -> Result<Option<outbox::SentCopy>, Error> {
-        self.request(|reply| Command::PendingSentCopy(account, reply))
+        self.ask(move |store| store.pending_sent_copy(&account))
             .await
     }
     /// Record a completed Sent copy, without touching SMTP delivery state.
     /// # Errors
     /// Rejects a record that owes no copy and storage failures.
     pub async fn finish_sent_copy(&self, account: String, id: String) -> Result<(), Error> {
-        self.request(|reply| Command::FinishSentCopy(account, id, reply))
+        self.commit(move |store| store.finish_sent_copy(&account, &id))
             .await
     }
     /// Record which folders serve the standard mail roles.
@@ -922,7 +716,7 @@ impl Handle {
         account: String,
         roles: Vec<(String, FolderRole)>,
     ) -> Result<(), Error> {
-        self.request(|reply| Command::AssignFolderRoles(account, roles, reply))
+        self.commit(move |store| store.assign_folder_roles(&account, &roles))
             .await
     }
     /// Read bounded cached conversation members, including Sent/Archive ancestry.
@@ -933,7 +727,7 @@ impl Handle {
         account: String,
         message: i64,
     ) -> Result<Vec<Summary>, Error> {
-        self.request(|reply| Command::ConversationMessages(account, message, reply))
+        self.ask(move |store| store.conversation_messages(&account, message))
             .await
     }
 
@@ -947,7 +741,7 @@ impl Handle {
         after: Option<Cursor>,
         limit: u32,
     ) -> Result<Vec<Summary>, Error> {
-        self.request(|reply| Command::ConversationMemberPage(account, message, after, limit, reply))
+        self.ask(move |store| store.conversation_member_page(&account, message, after, limit))
             .await
     }
 
@@ -959,7 +753,7 @@ impl Handle {
         account: String,
         context: String,
     ) -> Result<bool, Error> {
-        self.request(|reply| Command::BindContext(account, context, reply))
+        self.commit(move |store| store.bind_mailbox_context(&account, &context))
             .await
     }
     /// Persist an offline read/star intention before acknowledging the UI.
@@ -973,14 +767,14 @@ impl Handle {
         desired: bool,
         context: String,
     ) -> Result<(), Error> {
-        self.request(|reply| Command::SetFlag(account, message, flag, desired, context, reply))
+        self.commit(move |store| store.set_flag(&account, message, flag, desired, &context))
             .await
     }
     /// Undo a message's local flag intentions only before any network attempt.
     /// # Errors
     /// Rejects attempted/missing work and storage failures.
     pub async fn undo_flags(&self, account: String, message: i64) -> Result<(), Error> {
-        self.request(|reply| Command::UndoFlags(account, message, reply))
+        self.commit(move |store| store.undo_flags(&account, message))
             .await
     }
     /// Commit and claim one exact UID flag assignment.
@@ -991,36 +785,42 @@ impl Handle {
         account: String,
         context: String,
     ) -> Result<Option<Attempt>, Error> {
-        self.request(|reply| Command::BeginFlag(account, context, reply))
-            .await
+        self.claim(
+            move |store| store.begin_flag(&account, &context),
+            |store, attempt| {
+                if let Some(attempt) = attempt {
+                    let _failed = store.fail_flag(&attempt, false);
+                }
+            },
+        )
+        .await
     }
     /// Persist a fresh server confirmation for the exact attempt token.
     /// # Errors
     /// Rejects stale/mismatched confirmations and storage failures.
     pub async fn confirm_flag(&self, attempt: Attempt, observed: Metadata) -> Result<(), Error> {
-        self.request(|reply| Command::ConfirmFlag(attempt, observed, reply))
+        self.commit(move |store| store.confirm_flag(&attempt, &observed))
             .await
     }
     /// Retain a failed/retired flag without implicitly retrying it.
     /// # Errors
     /// Rejects stale callbacks and storage failures.
     pub async fn fail_flag(&self, attempt: Attempt, conflict: bool) -> Result<(), Error> {
-        self.request(|reply| Command::FailFlag(attempt, conflict, reply))
+        self.commit(move |store| store.fail_flag(&attempt, conflict))
             .await
     }
     /// Explicitly retry failed idempotent flags, never SMTP submissions.
     /// # Errors
     /// Rejects invalid context and storage failures.
     pub async fn retry_flags(&self, account: String, context: String) -> Result<(), Error> {
-        self.request(|reply| Command::RetryFlags(account, context, reply))
+        self.commit(move |store| store.retry_flags(&account, &context))
             .await
     }
     /// Read enabled accounts' pending/failed/retired flag counts.
     /// # Errors
     /// Rejects oversized selections and storage failures.
     pub async fn flag_counts(&self, accounts: Vec<String>) -> Result<Counts, Error> {
-        self.request(|reply| Command::FlagCounts(accounts, reply))
-            .await
+        self.ask(move |store| store.flag_counts(&accounts)).await
     }
 
     /// Recover a definite SMTP rejection as a new editable draft, cancelling its
@@ -1029,7 +829,7 @@ impl Handle {
     /// # Errors
     /// Returns a phase/account/integrity or storage failure.
     pub async fn recover_draft(&self, account: String, id: String) -> Result<Draft, Error> {
-        self.request(|reply| Command::RecoverDraft(account, id, reply))
+        self.commit(move |store| store.recover_draft(&account, &id))
             .await
     }
     /// Persist one editor revision without blocking the UI.
@@ -1057,7 +857,7 @@ impl Handle {
         if size.is_none_or(|size| size > outbox::MAX_DRAFT_BYTES) {
             return Err(Error::InvalidRequest);
         }
-        self.request(|reply| Command::SaveDraft(draft, reply)).await
+        self.commit(move |store| store.save_draft(&draft)).await
     }
     /// Add owned files on the blocking storage owner.
     /// # Errors
@@ -1069,14 +869,14 @@ impl Handle {
     ) -> Result<Draft, Error> {
         mailstronaut_mail::compose::validate_attachments(&files)
             .map_err(|_| Error::InvalidRequest)?;
-        self.request(|reply| Command::AddAttachments(draft, files, reply))
+        self.commit(move |store| store.add_draft_attachments(&draft, files))
             .await
     }
     /// Remove one exact draft-local file.
     /// # Errors
     /// Rejects stale drafts, unknown identifiers and storage failures.
     pub async fn remove_attachment(&self, draft: Draft, id: String) -> Result<Draft, Error> {
-        self.request(|reply| Command::RemoveAttachment(draft, id, reply))
+        self.commit(move |store| store.remove_draft_attachment(&draft, &id))
             .await
     }
     /// Retain file snapshots when the user switches sending accounts.
@@ -1088,7 +888,7 @@ impl Handle {
         account: String,
         from: String,
     ) -> Result<Draft, Error> {
-        self.request(|reply| Command::CopyDraft(draft, account, from, reply))
+        self.commit(move |store| store.copy_draft(&draft, &account, from))
             .await
     }
     /// Close an editable draft without sending it, retaining its tombstone.
@@ -1096,7 +896,7 @@ impl Handle {
     /// # Errors
     /// Rejects missing/closed/foreign drafts and storage failures.
     pub async fn discard_draft(&self, account: String, id: String) -> Result<(), Error> {
-        self.request(|reply| Command::DiscardDraft(account, id, reply))
+        self.commit(move |store| store.discard_draft(&account, &id))
             .await
     }
     /// Load an editable, account-scoped saved draft.
@@ -1104,15 +904,14 @@ impl Handle {
     /// # Errors
     /// Returns a missing, invalid or unavailable-storage error.
     pub async fn draft(&self, account: String, id: String) -> Result<Draft, Error> {
-        self.request(|reply| Command::Draft(account, id, reply))
-            .await
+        self.ask(move |store| store.draft(&account, &id)).await
     }
     /// List at most 100 drafts belonging to enabled accounts.
     ///
     /// # Errors
     /// Returns a request/metadata/storage error.
     pub async fn drafts(&self, accounts: Vec<String>) -> Result<Vec<DraftSummary>, Error> {
-        self.request(|reply| Command::Drafts(accounts, reply)).await
+        self.ask(move |store| store.drafts(&accounts)).await
     }
     /// Freeze exactly the displayed, committed editor revision.
     ///
@@ -1125,7 +924,7 @@ impl Handle {
         revision: u64,
         server_saves_sent: bool,
     ) -> Result<outbox::Summary, Error> {
-        self.request(|reply| Command::QueueDraft(account, id, revision, server_saves_sent, reply))
+        self.commit(move |store| store.queue_draft(&account, &id, revision, server_saves_sent))
             .await
     }
     /// The last answer sent, or on its way, for an event.
@@ -1137,7 +936,7 @@ impl Handle {
         account: String,
         event: String,
     ) -> Result<Option<mailstronaut_mail::compose::Answer>, Error> {
-        self.request(|reply| Command::Answered(account, event, reply))
+        self.ask(move |store| store.answered(&account, &event))
             .await
     }
     /// Persist submission intent before returning the original to the network task.
@@ -1145,8 +944,17 @@ impl Handle {
     /// # Errors
     /// Rejects non-pending/wrong-account/damaged records.
     pub async fn begin_submission(&self, account: String, id: String) -> Result<Submission, Error> {
-        self.request(|reply| Command::BeginSubmission(account, id, reply))
-            .await
+        self.claim(
+            move |store| store.begin_submission(&account, &id),
+            |store, submission| {
+                // The network task never had the claim, so nothing was sent.
+                let _cancelled = store.finish_submission(
+                    &submission,
+                    mailstronaut_mail::smtp::Outcome::CancelledBeforeSubmission,
+                );
+            },
+        )
+        .await
     }
     /// Persist only this claimed attempt's result; never retry Unknown implicitly.
     ///
@@ -1157,7 +965,7 @@ impl Handle {
         submission: Submission,
         outcome: mailstronaut_mail::smtp::Outcome,
     ) -> Result<(), Error> {
-        self.request(|reply| Command::FinishSubmission(submission, outcome, reply))
+        self.commit(move |store| store.finish_submission(&submission, outcome))
             .await
     }
     /// Explicit retry of the same frozen original, with separate Unknown consent.
@@ -1170,7 +978,7 @@ impl Handle {
         id: String,
         confirm_unknown: bool,
     ) -> Result<(), Error> {
-        self.request(|reply| Command::RetrySubmission(account, id, confirm_unknown, reply))
+        self.commit(move |store| store.retry_submission(&account, &id, confirm_unknown))
             .await
     }
     /// Cancel a pending intent and recover its draft before network submission.
@@ -1178,7 +986,7 @@ impl Handle {
     /// # Errors
     /// Rejects in-flight, accepted or unknown records.
     pub async fn cancel_submission(&self, account: String, id: String) -> Result<(), Error> {
-        self.request(|reply| Command::CancelSubmission(account, id, reply))
+        self.commit(move |store| store.cancel_submission(&account, &id))
             .await
     }
     /// List bounded outgoing state for enabled accounts.
@@ -1186,7 +994,7 @@ impl Handle {
     /// # Errors
     /// Returns a request/metadata/storage error.
     pub async fn outbox(&self, accounts: Vec<String>) -> Result<Vec<outbox::Summary>, Error> {
-        self.request(|reply| Command::Outbox(accounts, reply)).await
+        self.ask(move |store| store.outbox(&accounts)).await
     }
     /// Apply server flags without rereading a cached original.
     ///
@@ -1197,7 +1005,7 @@ impl Handle {
         account: String,
         membership: Membership,
     ) -> Result<bool, Error> {
-        self.request(|reply| Command::Observe(account, membership, reply))
+        self.ask(move |store| store.observe_membership(&account, membership))
             .await
     }
     /// Retire memberships absent from a complete, unfiltered UID search.
@@ -1209,13 +1017,58 @@ impl Handle {
         account: String,
         snapshot: UidSnapshot,
     ) -> Result<(), Error> {
-        self.request(|reply| Command::Reconcile(account, snapshot, reply))
+        self.ask(move |store| store.reconcile_span(&account, &snapshot))
             .await
     }
-    async fn request<T>(&self, command: impl FnOnce(Reply<T>) -> Command) -> Result<T, Error> {
+    /// Run an operation unless whoever asked has gone by the time it is its turn. A
+    /// transaction that has begun completes all the same.
+    async fn ask<T: Send + 'static>(
+        &self,
+        operation: impl FnOnce(&mut Store) -> Result<T, store::Error> + Send + 'static,
+    ) -> Result<T, Error> {
+        self.claim(operation, |_, _| {}).await
+    }
+
+    /// Run an operation in any case: a view that closes must not lose a draft or the known
+    /// outcome of a submission.
+    async fn commit<T: Send + 'static>(
+        &self,
+        operation: impl FnOnce(&mut Store) -> Result<T, store::Error> + Send + 'static,
+    ) -> Result<T, Error> {
+        self.request(|reply| {
+            Box::new(move |store| {
+                let _sent = reply.send(operation(store).map_err(Error::from));
+            })
+        })
+        .await
+    }
+
+    /// Like [`Self::ask`], and give back what was claimed if nobody is there to receive it.
+    async fn claim<T: Send + 'static>(
+        &self,
+        operation: impl FnOnce(&mut Store) -> Result<T, store::Error> + Send + 'static,
+        give_back: impl FnOnce(&mut Store, T) + Send + 'static,
+    ) -> Result<T, Error> {
+        self.request(|reply: oneshot::Sender<Result<T, Error>>| {
+            Box::new(move |store| {
+                if reply.is_closed() {
+                    return;
+                }
+                if let Err(Ok(claimed)) = reply.send(operation(store).map_err(Error::from)) {
+                    give_back(store, claimed);
+                }
+            })
+        })
+        .await
+    }
+
+    async fn request<T>(
+        &self,
+        job: impl FnOnce(oneshot::Sender<Result<T, Error>>) -> Job + Send,
+    ) -> Result<T, Error> {
         let (reply, response) = oneshot::channel();
         self.0
-            .send(command(reply))
+            .send(Message::Run(job(reply)))
             .await
             .map_err(|_| Error::Closed)?;
         response.await.map_err(|_| Error::Closed)?
@@ -1226,7 +1079,7 @@ impl Handle {
     /// # Errors
     /// Returns a redacted worker or storage error.
     pub async fn ensure_account(&self, account: String) -> Result<(), Error> {
-        self.request(|reply| Command::Account(account, reply)).await
+        self.ask(move |store| store.ensure_account(&account)).await
     }
     /// Cache a discovered folder, preserving a previously selected generation.
     ///
@@ -1238,7 +1091,7 @@ impl Handle {
         name: String,
         inbox: bool,
     ) -> Result<Folder, Error> {
-        self.request(|reply| Command::Folder(account, name, inbox, reply))
+        self.ask(move |store| store.ensure_folder(&account, &name, inbox))
             .await
     }
     /// Apply SELECT's UID namespace before body/flag work is accepted.
@@ -1251,7 +1104,7 @@ impl Handle {
         folder: i64,
         validity: core::num::NonZeroU32,
     ) -> Result<(), Error> {
-        self.request(|reply| Command::Select(account, folder, validity, reply))
+        self.ask(move |store| store.select_folder(&account, folder, validity))
             .await
     }
     /// The durable history pass of one folder, if one was started.
@@ -1263,7 +1116,7 @@ impl Handle {
         account: String,
         folder: i64,
     ) -> Result<Option<store::backfill::Pass>, Error> {
-        self.request(|reply| Command::BackfillPass(account, folder, reply))
+        self.ask(move |store| store.backfill_pass(&account, folder))
             .await
     }
     /// How much of each folder's history is cached, for the accounts asked about.
@@ -1274,8 +1127,7 @@ impl Handle {
         &self,
         accounts: Vec<String>,
     ) -> Result<Vec<store::backfill::FolderCoverage>, Error> {
-        self.request(|reply| Command::Coverage(accounts, reply))
-            .await
+        self.ask(move |store| store.coverage(&accounts)).await
     }
 
     /// Store a history pass once the window it describes has committed.
@@ -1288,7 +1140,7 @@ impl Handle {
         folder: i64,
         pass: store::backfill::Pass,
     ) -> Result<(), Error> {
-        self.request(|reply| Command::SaveBackfill(account, folder, pass, reply))
+        self.ask(move |store| store.save_backfill(&account, folder, &pass))
             .await
     }
     /// Enqueue one bounded original. Backpressure suspends the caller without
@@ -1307,13 +1159,8 @@ impl Handle {
         if original.len() > mime::MAX_INPUT_BYTES {
             return Err(Error::InvalidRequest);
         }
-        self.request(|reply| Command::Cache {
-            account,
-            membership,
-            received_at,
-            gmail,
-            original,
-            reply,
+        self.ask(move |store| {
+            store.cache_message(&account, membership, received_at, gmail, &original)
         })
         .await
     }
@@ -1327,7 +1174,7 @@ impl Handle {
         after: Option<Cursor>,
         limit: u32,
     ) -> Result<Vec<Summary>, Error> {
-        self.request(|reply| Command::Inbox(accounts, after, limit, reply))
+        self.ask(move |store| store.inbox(&accounts, after, limit))
             .await
     }
     /// Read a verified original for exactly this account/message identity.
@@ -1335,8 +1182,7 @@ impl Handle {
     /// # Errors
     /// Returns a redacted integrity, storage or worker error.
     pub async fn message(&self, account: String, id: i64) -> Result<Projection, Error> {
-        self.request(|reply| Command::Message(account, id, reply))
-            .await
+        self.ask(move |store| store.message(&account, id)).await
     }
 }
 
@@ -1395,7 +1241,7 @@ impl Worker {
     /// Returns Closed if the owner panicked or had already exited.
     pub async fn shutdown(self) -> Result<(), Error> {
         let (reply, response) = oneshot::channel();
-        let sent = self.handle.0.send(Command::Shutdown(reply)).await.is_ok();
+        let sent = self.handle.0.send(Message::Shutdown(reply)).await.is_ok();
         let acknowledged = sent && response.await.is_ok();
         tokio::task::spawn_blocking(move || self.thread.join())
             .await
@@ -1447,385 +1293,11 @@ fn open_profile(root: &Path) -> Result<(fs::File, Store), Error> {
     Ok((lock, store))
 }
 
-fn respond<T>(reply: Reply<T>, operation: impl FnOnce() -> Result<T, store::Error>) {
-    // A discarded read/cache request need not perform expensive parsing or I/O.
-    // Once a transaction starts it completes atomically even if its caller goes.
-    if !reply.is_closed() {
-        let _sent = reply.send(operation().map_err(Error::from));
-    }
-}
-fn commit<T>(reply: Reply<T>, operation: impl FnOnce() -> Result<T, store::Error>) {
-    // Once a durable edit/result is queued, closing its UI waiter must not lose
-    // the draft or a known SMTP acknowledgment. The channel remains bounded.
-    let _sent = reply.send(operation().map_err(Error::from));
-}
-fn claim(store: &mut Store, account: &str, id: &str, reply: Reply<Submission>) {
-    if reply.is_closed() {
-        return;
-    }
-    let result = store.begin_submission(account, id).map_err(Error::from);
-    if let Err(Ok(submission)) = reply.send(result) {
-        // The network task never obtained the claim, so no DATA could be sent.
-        let _cancelled = store.finish_submission(
-            &submission,
-            mailstronaut_mail::smtp::Outcome::CancelledBeforeSubmission,
-        );
-    }
-}
-fn claim_flag(store: &mut Store, account: &str, context: &str, reply: Reply<Option<Attempt>>) {
-    if reply.is_closed() {
-        return;
-    }
-    let result = store.begin_flag(account, context).map_err(Error::from);
-    if let Err(Ok(Some(attempt))) = reply.send(result) {
-        // No network caller obtained this claim. Clear its in-flight fence;
-        // explicit retry remains safe and no account stays permanently busy.
-        let _failed = store.fail_flag(&attempt, false);
-    }
-}
-#[expect(
-    clippy::too_many_lines,
-    reason = "Keep the single serialized command dispatch visible; individual operations live in store modules."
-)]
-fn run(store: &mut Store, mut receiver: mpsc::Receiver<Command>) {
-    while let Some(command) = receiver.blocking_recv() {
-        match command {
-            Command::ReminderAction(accounts, notification, generation, reply) => {
-                respond(reply, || {
-                    store.reminder_action(&accounts, &notification, generation)
-                });
-            }
-            Command::Reminders(accounts, reply) => respond(reply, || store.reminders(&accounts)),
-            Command::ReminderFor(account, message, reply) => {
-                respond(reply, || store.reminder_for(&account, message));
-            }
-            Command::NextReminder(accounts, reply) => {
-                respond(reply, || store.next_reminder(&accounts));
-            }
-            Command::ScheduleReminder(request, reply) => {
-                commit(reply, || store.schedule_reminder(&request));
-            }
-            Command::EditReminder(account, id, generation, retry, reply) => commit(reply, || {
-                store.edit_reminder(&account, &id, generation, retry)
-            }),
-            Command::ClaimReminder(accounts, now, reply) => {
-                if !reply.is_closed() {
-                    let result = store.claim_reminder(&accounts, now).map_err(Error::from);
-                    if let Err(Ok(Some(attempt))) = reply.send(result) {
-                        let _released = store.release_reminder(&attempt);
-                    }
-                }
-            }
-            Command::FinishReminder(attempt, accepted, now, reply) => {
-                commit(reply, || store.finish_reminder(&attempt, accepted, now));
-            }
-            Command::ReminderWithdrawals(accounts, reply) => {
-                respond(reply, || store.reminder_withdrawals(&accounts));
-            }
-            Command::WithdrewReminder(record, reply) => {
-                commit(reply, || store.withdrew_reminder(&record));
-            }
-            Command::ConversationSnapshot(account, reply) => {
-                respond(reply, || store.conversation_snapshot(&account));
-            }
-            Command::CommitConversations(snapshot, groups, reply) => {
-                commit(reply, || store.commit_conversations(&snapshot, &groups));
-            }
-            Command::MergedConversations(accounts, ids, reply) => {
-                respond(reply, || store.merged_conversations(&accounts, &ids));
-            }
-            Command::ConversationPage(accounts, scope, query, after, limit, reply) => {
-                respond(reply, || {
-                    store.conversation_page(&accounts, &scope, &query, after, limit)
-                });
-            }
-            Command::Folders(accounts, reply) => respond(reply, || store.folders(&accounts)),
-            Command::EvictCache(account, context, cutoff, cancel, reply) => {
-                respond(reply, || {
-                    if cancel.is_cancelled() {
-                        return Err(store::Error::OperationConflict);
-                    }
-                    store.evict_cached_before(&account, &context, cutoff)
-                });
-            }
-            Command::FilteredPage(request, reply) => {
-                respond(reply, || store.filtered_conversation_page(&request));
-            }
-            Command::RevisionedPage(page, sources, reply) => {
-                respond(reply, || {
-                    store.revisioned_conversation_page(&page, &sources)
-                });
-            }
-            Command::UnreadCounts(accounts, reply) => {
-                respond(reply, || store.unread_counts(&accounts));
-            }
-            Command::RankedPage(accounts, scope, hits, after, limit, reply) => {
-                respond(reply, || {
-                    store.ranked_conversation_page(&accounts, &scope, &hits, after, limit)
-                });
-            }
-            Command::SearchScope(accounts, scope, reply) => {
-                respond(reply, || store.search_scope(&accounts, &scope));
-            }
-            Command::BodyExcerpts(originals, words, reply) => {
-                respond(reply, || store.body_excerpts(&originals, &words));
-            }
-            Command::LookForFiles(limit, reply) => {
-                respond(reply, || store.look_for_files(limit));
-            }
-            Command::SearchPending(limit, reply) => {
-                respond(reply, || store.search_pending(limit));
-            }
-            Command::SearchIndexed(through, reply) => {
-                commit(reply, || store.search_indexed(through));
-            }
-            Command::RequeueSearch(reply) => commit(reply, || store.requeue_search()),
-            Command::SemanticPending(limit, reply) => {
-                respond(reply, || store.semantic_pending(limit));
-            }
-            Command::SemanticIndexed(changes, reply) => {
-                commit(reply, || store.semantic_indexed(&changes));
-            }
-            Command::RequeueSemantic(reply) => commit(reply, || store.requeue_semantic()),
-            Command::SemanticCandidates(accounts, scope, filter, reply) => respond(reply, || {
-                store.semantic_candidates(&accounts, &scope, &filter)
-            }),
-            Command::Correspondents(accounts, reply) => {
-                respond(reply, || store.correspondents(&accounts));
-            }
-            Command::People(accounts, now, reply) => {
-                respond(reply, || store.people(&accounts, now));
-            }
-            Command::AnalysisPending(accounts, policy, since, limit, reply) => {
-                respond(reply, || {
-                    store.analysis_pending(&accounts, policy, since, limit)
-                });
-            }
-            Command::StoreAnalysis(results, active, reply) => {
-                commit(reply, || {
-                    store.store_analysis_if(&results, || !active.is_cancelled())
-                });
-            }
-            Command::CorrectDeadline(edit, reply) => {
-                commit(reply, || store.correct_deadline(&edit));
-            }
-            Command::DeadlineCorrection(account, message, reply) => {
-                respond(reply, || store.deadline_correction(&account, message));
-            }
-            Command::PriorityItems(accounts, now, limit, reply) => {
-                respond(reply, || store.priority_items(&accounts, now, limit));
-            }
-            Command::DismissPriority(message, reply) => {
-                commit(reply, || store.dismiss_priority(message));
-            }
-            Command::AnalysisData(message, reply) => {
-                respond(reply, || store.analysis_data(message));
-            }
-            Command::NewInboxMail(account, after, since, limit, reply) => {
-                respond(reply, || {
-                    store.new_inbox_mail(&account, after, since, limit)
-                });
-            }
-            Command::CacheReduced {
-                account,
-                membership,
-                received_at,
-                gmail,
-                reduced,
-                omitted,
-                reply,
-            } => {
-                commit(reply, || {
-                    store.cache_reduced(
-                        &account,
-                        membership,
-                        received_at,
-                        gmail,
-                        &reduced,
-                        &omitted,
-                    )
-                });
-            }
-            Command::Omitted(account, message, reply) => {
-                respond(reply, || store.omitted(&account, message));
-            }
-            Command::Location(account, message, reply) => {
-                respond(reply, || store.location(&account, message));
-            }
-            Command::RememberFolders(account, names, inbox, reply) => {
-                commit(reply, || store.remember_folders(&account, &names, &inbox));
-            }
-            Command::QueueMove(
-                account,
-                message,
-                source,
-                destination,
-                context,
-                not_before,
-                reply,
-            ) => {
-                commit(reply, || {
-                    store.queue_move_after(
-                        &account,
-                        message,
-                        source,
-                        &destination,
-                        &context,
-                        not_before,
-                    )
-                });
-            }
-            Command::UndoMove(account, message, reply) => {
-                commit(reply, || store.undo_move(&account, message));
-            }
-            Command::BeginMove(account, context, reply) => {
-                if !reply.is_closed() {
-                    let result = store.begin_move(&account, &context).map_err(Error::from);
-                    if let Err(Ok(Some(attempt))) = reply.send(result) {
-                        let _failed = store.finish_move(&attempt, false);
-                    }
-                }
-            }
-            Command::FinishMove(attempt, moved, reply) => {
-                commit(reply, || store.finish_move(&attempt, moved));
-            }
-            Command::AbandonMove(attempt, reply) => {
-                commit(reply, || store.abandon_move(&attempt));
-            }
-            Command::MoveWarnings(accounts, reply) => {
-                respond(reply, || store.move_warnings(&accounts));
-            }
-            Command::DismissMoveWarning(account, context, reply) => {
-                commit(reply, || store.dismiss_move_warning(&account, &context));
-            }
-            Command::RetryMoves(account, reply) => {
-                commit(reply, || store.retry_moves(&account));
-            }
-            Command::ArchiveWanted(account, context, reply) => {
-                respond(reply, || store.archive_wanted(&account, &context));
-            }
-            Command::SettleArchive(account, folder, reply) => {
-                commit(reply, || store.settle_archive(&account, folder.as_deref()));
-            }
-            Command::PendingSentCopy(account, reply) => {
-                respond(reply, || store.pending_sent_copy(&account));
-            }
-            Command::FinishSentCopy(account, id, reply) => {
-                commit(reply, || store.finish_sent_copy(&account, &id));
-            }
-            Command::AssignFolderRoles(account, roles, reply) => {
-                commit(reply, || store.assign_folder_roles(&account, &roles));
-            }
-            Command::ConversationMessages(account, message, reply) => {
-                respond(reply, || store.conversation_messages(&account, message));
-            }
-            Command::ConversationMemberPage(account, message, after, limit, reply) => {
-                _ = reply.send(
-                    store
-                        .conversation_member_page(&account, message, after, limit)
-                        .map_err(Into::into),
-                );
-            }
-            Command::BindContext(account, context, reply) => {
-                commit(reply, || store.bind_mailbox_context(&account, &context));
-            }
-            Command::UndoFlags(account, message, reply) => {
-                commit(reply, || store.undo_flags(&account, message));
-            }
-            Command::SetFlag(account, message, flag, desired, context, reply) => {
-                commit(reply, || {
-                    store.set_flag(&account, message, flag, desired, &context)
-                });
-            }
-            Command::BeginFlag(account, context, reply) => {
-                claim_flag(store, &account, &context, reply);
-            }
-            Command::ConfirmFlag(attempt, observed, reply) => {
-                commit(reply, || store.confirm_flag(&attempt, &observed));
-            }
-            Command::FailFlag(attempt, conflict, reply) => {
-                commit(reply, || store.fail_flag(&attempt, conflict));
-            }
-            Command::RetryFlags(account, context, reply) => {
-                commit(reply, || store.retry_flags(&account, &context));
-            }
-            Command::FlagCounts(accounts, reply) => respond(reply, || store.flag_counts(&accounts)),
-            Command::RecoverDraft(account, id, reply) => {
-                commit(reply, || store.recover_draft(&account, &id));
-            }
-            Command::SaveDraft(draft, reply) => commit(reply, || store.save_draft(&draft)),
-            Command::AddAttachments(draft, files, reply) => {
-                commit(reply, || store.add_draft_attachments(&draft, files));
-            }
-            Command::RemoveAttachment(draft, id, reply) => {
-                commit(reply, || store.remove_draft_attachment(&draft, &id));
-            }
-            Command::CopyDraft(draft, account, from, reply) => {
-                commit(reply, || store.copy_draft(&draft, &account, from));
-            }
-            Command::DiscardDraft(account, id, reply) => {
-                commit(reply, || store.discard_draft(&account, &id));
-            }
-            Command::Draft(account, id, reply) => respond(reply, || store.draft(&account, &id)),
-            Command::Drafts(accounts, reply) => respond(reply, || store.drafts(&accounts)),
-            Command::Answered(account, event, reply) => {
-                respond(reply, || store.answered(&account, &event));
-            }
-            Command::QueueDraft(account, id, revision, server_saves_sent, reply) => {
-                commit(reply, || {
-                    store.queue_draft(&account, &id, revision, server_saves_sent)
-                });
-            }
-            Command::BeginSubmission(account, id, reply) => {
-                claim(store, &account, &id, reply);
-            }
-            Command::FinishSubmission(submission, outcome, reply) => {
-                commit(reply, || store.finish_submission(&submission, outcome));
-            }
-            Command::RetrySubmission(account, id, confirm, reply) => {
-                commit(reply, || store.retry_submission(&account, &id, confirm));
-            }
-            Command::CancelSubmission(account, id, reply) => {
-                commit(reply, || store.cancel_submission(&account, &id));
-            }
-            Command::Outbox(accounts, reply) => respond(reply, || store.outbox(&accounts)),
-            Command::Observe(account, membership, reply) => {
-                respond(reply, || store.observe_membership(&account, membership));
-            }
-            Command::Reconcile(account, snapshot, reply) => {
-                respond(reply, || store.reconcile_span(&account, &snapshot));
-            }
-            Command::Account(account, reply) => respond(reply, || store.ensure_account(&account)),
-            Command::Folder(account, name, inbox, reply) => {
-                respond(reply, || store.ensure_folder(&account, &name, inbox));
-            }
-            Command::Select(account, folder, validity, reply) => {
-                respond(reply, || store.select_folder(&account, folder, validity));
-            }
-            Command::BackfillPass(account, folder, reply) => {
-                respond(reply, || store.backfill_pass(&account, folder));
-            }
-            Command::Coverage(accounts, reply) => {
-                respond(reply, || store.coverage(&accounts));
-            }
-            Command::SaveBackfill(account, folder, pass, reply) => {
-                respond(reply, || store.save_backfill(&account, folder, &pass));
-            }
-            Command::Cache {
-                account,
-                membership,
-                received_at,
-                gmail,
-                original,
-                reply,
-            } => respond(reply, || {
-                store.cache_message(&account, membership, received_at, gmail, &original)
-            }),
-            Command::Inbox(accounts, cursor, limit, reply) => {
-                respond(reply, || store.inbox(&accounts, cursor, limit));
-            }
-            Command::Message(account, id, reply) => respond(reply, || store.message(&account, id)),
-            Command::Shutdown(reply) => {
+fn run(store: &mut Store, mut receiver: mpsc::Receiver<Message>) {
+    while let Some(message) = receiver.blocking_recv() {
+        match message {
+            Message::Run(job) => job(store),
+            Message::Shutdown(reply) => {
                 let _sent = reply.send(());
                 break;
             }
@@ -1836,6 +1308,16 @@ fn run(store: &mut Store, mut receiver: mpsc::Receiver<Command>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Hand a request over, and leave without waiting for its answer.
+    async fn abandon<T>(request: impl Future<Output = Result<T, Error>>) {
+        let mut request = Box::pin(request);
+        let first = std::future::poll_fn(|cx| std::task::Poll::Ready(request.as_mut().poll(cx)));
+        assert!(
+            first.await.is_pending(),
+            "the request was accepted, not answered"
+        );
+    }
 
     #[tokio::test]
     async fn a_full_store_queue_defers_admission_without_committing_cancelled_requests() {
@@ -1876,13 +1358,7 @@ mod tests {
         let mut draft = Draft::new("a".into(), "sender@example.test".into());
         draft.content.to = "to@example.test".into();
         draft.content.body = "Durable synthetic edit.".into();
-        let (reply, waiter) = oneshot::channel();
-        drop(waiter);
-        handle
-            .0
-            .send(Command::SaveDraft(draft.clone(), reply))
-            .await
-            .expect("accepted save command");
+        abandon(handle.save_draft(draft.clone())).await;
         assert_eq!(
             handle
                 .draft("a".into(), draft.id.clone())
@@ -1900,17 +1376,8 @@ mod tests {
             .begin_submission("a".into(), queued.id.clone())
             .await
             .expect("claim");
-        let (reply, waiter) = oneshot::channel();
-        drop(waiter);
-        handle
-            .0
-            .send(Command::FinishSubmission(
-                submission,
-                mailstronaut_mail::smtp::Outcome::Accepted,
-                reply,
-            ))
-            .await
-            .expect("accepted delivery result");
+        abandon(handle.finish_submission(submission, mailstronaut_mail::smtp::Outcome::Accepted))
+            .await;
         assert_eq!(
             handle.outbox(vec!["a".into()]).await.expect("FIFO barrier")[0].phase,
             outbox::Phase::Accepted,
