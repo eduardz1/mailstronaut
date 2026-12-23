@@ -40,9 +40,10 @@ build leaves its result in `target/flatpak-build.status` (0 is good) and `target
 ## Checking
 
 ```sh
-nix develop .#gui-test --command bash flatpak/check.sh
+bash flatpak/check.sh                      # what matters most in a sandbox
+bash flatpak/check.sh mailbox/recovery     # any other check written in Python
 ```
 
-This uses the installed Flatpak without a network, in a private session with made-up mail: its commands, the
-window, the keyring, files and portals. The portals of a real desktop have to be tried by hand
-([PLAN.md](../docs/PLAN.md)).
+This runs [checks in a window](../docs/DELIVERY.md#checks-in-a-window) with the installed Flatpak in the
+place of the application. `package/portals` uses the portals and dialogs of a real desktop; for the others a
+stand-in answers.

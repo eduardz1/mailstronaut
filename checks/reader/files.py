@@ -21,7 +21,8 @@ def transfers():
 
 
 def previews():
-    return list(pathlib.Path(os.environ["XDG_RUNTIME_DIR"]).glob("mailstronaut-attachment-*"))
+    runtime = pathlib.Path(os.environ["XDG_RUNTIME_DIR"])
+    return [path for place in (".", "flatpak/app/*") for path in runtime.glob(f"{place}/mailstronaut-attachment-*")]
 
 
 with App() as app:
@@ -70,7 +71,6 @@ with App() as app:
     portal.process.send_signal(signal.SIGCONT)
     time.sleep(3)
     assert target.read_text() == "mine"
-    portal.close()
     say("nothing is saved for an account that was taken away")
 assert not previews()
 say("copies for other applications are removed at the end")

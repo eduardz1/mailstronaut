@@ -70,4 +70,5 @@ and knows nothing of the options in it, so a new option needs no change there. P
 [flatpak/README.md](../flatpak/README.md) has the steps. It is built without a network from the sources that
 Nix uses. The sandbox gets Wayland, the graphics card and the network, for mail. It gets no X11, no home
 folder and no other programs: files, links, passwords, notifications and starting at login go through the
-portals. If something needs more, show why first.
+portals. If something needs more, show why first:
+`org.a11y.Bus` is there because screen readers could not read the window without it.

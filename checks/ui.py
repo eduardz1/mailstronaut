@@ -143,17 +143,26 @@ def copied():
 
 
 class Portal:
-    """What a desktop offers to programs: here, a file chooser which answers what it is told, and a
-    browser which only notes the address."""
+    """What a desktop offers to programs: here, a file chooser which answers what it is told, a
+    browser which only notes the address, and a key for the passwords of a sandbox."""
+
+    state = None
 
     def __init__(self):
+        # There can be only one, and a sandbox needs it from the start.
+        self.__dict__ = Portal.state or self.start()
+
+    def start(self):
         self.folder = pathlib.Path(os.environ["MAILSTRONAUT_SECRET_TEST_ROOT"]) / "portal"
         self.folder.mkdir()
+        (self.folder / "portal-secret").write_text("SYNTHETIC-PORTAL-SECRET-NOT-REAL-" + "0123456789" * 4)
         environment = {**os.environ, "MAILSTRONAUT_PORTAL_ROOT": str(self.folder)}
         command = [os.environ["APP_TESTS"], "portal_fixture::serve_portals", "--ignored", "--exact"]
         self.process = subprocess.Popen(command, env=environment, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        atexit.register(self.close)
+        atexit.register(self.process.kill)
         wait("the file chooser", (self.folder / "portal-ready").exists)
+        Portal.state = self.__dict__
+        return self.__dict__
 
     def requests(self):
         asked = self.folder / "chooser-requests.jsonl"
@@ -164,12 +173,9 @@ class Portal:
         before = len(self.requests())
         (self.folder / "chooser-answer").write_text(answer.as_uri() if isinstance(answer, pathlib.Path) else answer)
         click()
-        # Less than a notice about a failure stays, for the picture of it.
-        wait("the desktop to be asked", lambda: len(self.requests()) > before, 4)
+        # A large file is fetched before its question comes.
+        wait("the desktop to be asked", lambda: len(self.requests()) > before, 20)
         return self.requests()[-1]
-
-    def close(self):
-        self.process.kill()
 
 
 class Bus:
@@ -234,6 +240,8 @@ class App:
     def __init__(self, under=()):
         """`under` is a command that watches the application, such as strace."""
         App.count += 1
+        if os.environ["APP"].endswith("in-sandbox.sh") and "MAILSTRONAUT_SANDBOX_RUNTIME" not in os.environ:
+            Portal()
         self.log = folder / f"app-{App.count}.log"
         # A keyboard which stays, or the first key of a new window would come without its layout.
         self.keyboard = subprocess.Popen(["wtype", "-k", "Escape", "-s", "600000"])

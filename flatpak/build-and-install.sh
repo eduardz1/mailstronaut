@@ -24,7 +24,7 @@ if { bash flatpak/prepare.sh &&
       --state-dir=target/flatpak/state --repo=target/flatpak/repo \
       target/flatpak/build flatpak/io.github.eduardz1.Mailstronaut.json &&
     # Preflight verified the installed runtime. Deploy only the app from the local repo.
-    bash flatpak/isolated.sh flatpak install --user --or-update --no-deps --no-related \
+    bash flatpak/isolated.sh flatpak install --user --reinstall --no-deps --no-related \
       --noninteractive --app "$root/target/flatpak/repo" io.github.eduardz1.Mailstronaut
   } >> target/flatpak-build.log 2>&1 || result=$?
 else
