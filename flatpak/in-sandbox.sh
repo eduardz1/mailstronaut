@@ -19,9 +19,10 @@ if [[ -e $root/portal/portal-secret && ! -e $keyring ]]; then
 fi
 # The path of a socket can only be 108 bytes long, and Flatpak makes some in deep folders. A real
 # runtime folder has one name inside and outside; this one has to be shown to the sandbox.
-short=${MAILSTRONAUT_SANDBOX_RUNTIME:-$(mktemp -d /tmp/mailstronaut.XXXXXX)}
-[[ -n ${MAILSTRONAUT_SANDBOX_RUNTIME:-} ]] || trap 'rm -rf -- "$short"' EXIT
-ln -sfn "$short" "$XDG_RUNTIME_DIR/flatpak"
+if [[ ! -L $XDG_RUNTIME_DIR/flatpak ]]; then
+  ln -s "${MAILSTRONAUT_SANDBOX_RUNTIME:-$(mktemp -d /tmp/mailstronaut.XXXXXX)}" "$XDG_RUNTIME_DIR/flatpak"
+fi
+short=$(readlink "$XDG_RUNTIME_DIR/flatpak")
 export FLATPAK_USER_DIR=$here/target/flatpak-sdk/installation FLATPAK_SYSTEM_DIR=$here/target/flatpak-sdk/system
 XDG_RUNTIME_DIR=$short flatpak run --command=mailstronaut --filesystem="$root" \
   --filesystem="$short" --filesystem="$here/crates/mailstronaut-mail/tests/certs:ro" io.github.eduardz1.Mailstronaut "$@"
