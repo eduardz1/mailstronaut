@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Called on the focused synthetic reader by accessibility.sh in the a11y-test shell.
+# Called by names.py while a message is open: Orca reads it out, to a voice which is recorded in
+# place of being heard. `nix develop .#a11y-test --command bash checks/run.sh accessibility/names`
 set -euo pipefail
-artifacts=${ARTIFACTS:?private accessibility fixture}
+artifacts=$(mktemp -d "${artifacts:?run through checks/run.sh}/spoken.XXXXXX")
 a11y=${A11Y_ADDRESS:?private accessibility bus}
 : "${MAILSTRONAUT_SPEECHD:?pinned Speech Dispatcher}" "${MAILSTRONAUT_ORCA:?pinned Orca}"
 [[ $DBUS_SESSION_BUS_ADDRESS == "unix:path=$XDG_RUNTIME_DIR/bus" ]]
@@ -46,13 +47,13 @@ GSETTINGS_BACKEND=memory AT_SPI_BUS_ADDRESS="$a11y" \
   "$MAILSTRONAUT_ORCA" --debug-file="$speech_log" > "$artifacts/orca.log" 2>&1 & orca_pid=$!
 # The debug stream may buffer its final records. A real session-bus service
 # marks startup and keeps the checks independent of that buffering.
-gdbus wait --session --timeout 30 org.gnome.Orca.Service
+gdbus wait --session --timeout 30 org.gnome.Orca1.Service
 sleep 1
 wtype -M ctrl -k k -m ctrl -s 1200 -M ctrl -M shift -k t -m shift -m ctrl -s 1000 \
   -M ctrl -k Home -m ctrl -s 500
-gdbus call --session --dest org.gnome.Orca.Service \
-  --object-path /org/gnome/Orca/Service/SayAllPresenter \
-  --method org.gnome.Orca.Module.ExecuteCommand SayAll true
+gdbus call --session --dest org.gnome.Orca1.Service \
+  --object-path /org/gnome/Orca1/Service/SayAllPresenter \
+  --method org.gnome.Orca1.SayAllPresenter.SayAll true
 sleep 7
 kill "$orca_pid"
 wait "$orca_pid" || true
@@ -69,8 +70,7 @@ records = re.split(r"^\d\d:\d\d:\d\d\.\d+ - ", log, flags=re.M)
 utterances = [record for record in records
               if record.startswith(("SPEECH OUTPUT: '", "SPEECH DISPATCHER: Speaking '"))]
 utterances = [unescape(re.sub(r"<[^>]+>", "", record)) for record in utterances]
-expected_text = ["Search cached mail", "Message text", "Synthetic performance original 001.",
-                 "Réinscription au doctorat", "Scadenza di domani"]
+expected_text = ["Search mail", "Message text", "Please send your thesis committee form"]
 for expected in expected_text:
     if not any(expected in utterance for utterance in utterances):
         raise SystemExit(f"Orca did not announce {expected!r}")

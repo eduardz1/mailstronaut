@@ -34,10 +34,7 @@ impl Portal {
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] connection: &Connection,
     ) -> fdo::Result<OwnedObjectPath> {
-        let local = std::fs::read_to_string(self.0.join("http-port"))
-            .ok()
-            .map(|port| format!("http://127.0.0.1:{}/activate", port.trim()));
-        if uri != TARGET && local.as_deref() != Some(uri) {
+        if uri != TARGET {
             return Err(fdo::Error::AccessDenied(
                 "Only the private synthetic link is accepted.".into(),
             ));
@@ -213,19 +210,4 @@ async fn handoff_is_explicit_bounded_cancellable_and_redacted() {
         "Browser portal is unavailable or refused the request."
     );
     assert!(!unavailable.contains("SYNTHETIC-SECRET"));
-}
-
-#[tokio::test]
-#[ignore = "private native GUI fixture; never a host desktop portal"]
-async fn serve_native_portal() {
-    let root = root();
-    let _portal = server(root.clone()).await;
-    std::fs::write(root.join("portal-ready"), b"ready").expect("fixture ready");
-    tokio::time::timeout(Duration::from_secs(150), async {
-        while !root.join("portal-stop").exists() {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .expect("fixture owner stops the service");
 }
