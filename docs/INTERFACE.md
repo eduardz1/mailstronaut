@@ -2,8 +2,8 @@
 
 The product is a minimal, dependable daily email client. Prefer a small amount of
 application code connecting maintained components to the existing mail engine.
-[PLAN.md](PLAN.md) owns implementation status; this document describes the design
-and review approach, not completed UI acceptance.
+[PLAN.md](PLAN.md) has what is still open; this document describes the design
+and how to review it.
 
 ## Start with GPUI Kit
 
@@ -15,19 +15,18 @@ code is expected; replacing an existing component requires a concrete limitation
 
 The component mapping was audited with GPUI Kit 0.8.1. The project now pins
 1.1.0. Since 0.10.0 it exposes multiline text through the standard Textarea's accessibility
-interface. [Native reader evidence](evidence/P01-accessibility.md#multiline-text-with-gpui-kit-0100).
+interface.
 
 Use the published `gpui_kit` facade/reexports already selected by the workspace;
 do not introduce a second framework or component version.
 
 The requirement-by-requirement mapping below incorporates the requested read-only
-catalog audit. It selects components, not new features. PLAN rows link here for
-API details and retain their own behavioral acceptance. Backend-only requirements
+catalog audit. It selects components, not new features. Backend-only requirements
 such as UID reconciliation, model inference or Nix activation have no widget
 substitute. Prefer the styled Component layer; [Base](https://gpui-kit.com/base/)
 is appropriate only for a missing primitive, not for recreating a design system.
 
-### P01: reader and shell
+### Reader and shell
 
 | Subproblem | Component/API | Boundary |
 | --- | --- | --- |
@@ -37,7 +36,7 @@ is appropriate only for a missing primitive, not for recreating a design system.
 | Reader actions/scrollbars | [`Toolbar`/`ToolbarGroup`](https://gpui-kit.com/component/toolbar/), [`ScrollableElement`, `vertical_scrollbar`, GPUI `ScrollHandle`](https://gpui-kit.com/component/scrollable/) | These do not implement viewport rasterization, HTML hit testing, selection, generations or accessibility. |
 | Explicit external links | `Button` + `DropdownMenu`/`PopupMenuItem::new().on_click`, invoking validated ASHPD portal action | Canonical web-link picker and current-viewport Blitz hits; never use default URL navigation. Caller-owned button focus, Ctrl+Shift+L and guarded deferred focus restoration support native keyboard use. See pin caveats below. |
 
-### P02: settings and P05: onboarding
+### Settings and adding accounts
 
 Settings now opens Export to Nix (Ctrl+Shift+E) using Kit's Dialog, persistent
 read-only Textarea, Clipboard, Save Button and in-app Notification. Serialization
@@ -46,14 +45,11 @@ view. Copy/selection/readonly and unavailable-portal behavior have native Waylan
 coverage; successful save-portal acceptance remains open.
 Basic editable preferences now reuse Kit fields, TimeField and a searchable
 Combobox with persistent Save/Discard controls outside the filtered pages.
-See [native Nix evidence](evidence/P02-native-nix.md) and the bounded
-[preferences workflow](evidence/P02-preferences.md).
 Native first-run and account declarations now use the Form/Field, Select,
 NumberInput and Collapsible mapping below. Saving app-owned Nix declarations opens
 the new account's existing encrypted controls. Advanced fields preserve separate
 logins/password references, aliases, CA paths and folder overrides; no secret is
-a serialized setting. [Scoped onboarding evidence](evidence/P05-onboarding.md)
-records the native synthetic tests and the remaining live-provider/portal gates.
+a serialized setting.
 
 | Subproblem | Component/API | Boundary |
 | --- | --- | --- |
@@ -70,7 +66,7 @@ passwords and refresh tokens live in the keyring. Keep persistent input entities
 outside dialog/sheet render closures: builders can run again, so rendering must
 not recreate/focus fields or trigger network work.
 
-### P03: store and P04: synchronization
+### Store and synchronization
 
 | Subproblem | Component/API | Boundary |
 | --- | --- | --- |
@@ -79,15 +75,14 @@ not recreate/focus fields or trigger network work.
 | Account errors, offline and partial coverage | `Alert`, [`StatusBar::left/right`](https://gpui-kit.com/component/status-bar/) | Keep useful cached mail visible and errors recoverable. |
 | Older paging | `ListDelegate::has_more/load_more` or explicit Load older `Button` | Backend cursor/UID scope remains authoritative; no whole-mailbox loading. |
 
-### P06: mailbox, threads and search
+### Mailbox, threads and search
 
 The current mailbox uses Kit's virtualized List. Ctrl+L focuses it; arrows select
 passively, and Enter or a click opens the matching original. With Ctrl or Shift, clicks and
 arrows only change what is selected, and a bar below the list acts on all of it. Same-query refreshes
 retain the selected group and reader. After a local Seen commit, rows reload the
-canonical thread unread counts without clearing unread siblings. See the bounded
-[native acceptance](evidence/P06-gpui-mailbox.md); the remaining table entries are
-requirements, not a claim that all those controls exist today.
+canonical thread unread counts without clearing unread siblings.
+The table has what was chosen for each part, not a claim that every control exists.
 
 | Subproblem | Component/API | Boundary |
 | --- | --- | --- |
@@ -96,13 +91,13 @@ requirements, not a claim that all those controls exist today.
 | Virtualized equal-height rows, sections and paging | [`List`, `ListState`, `ListDelegate`, `ListItem`](https://gpui-kit.com/component/list/); `ListState::searchable(false)` | One external search field. Stable canonical identities and paged snapshots remain app state. For necessary variable-height rows use existing `v_virtual_list`/`VirtualListScrollHandle`, not custom virtualization. |
 | Selection versus explicit opening | `ListState::multiple` with `ListDelegate::item_key`; `ListEvent::Confirm` for Enter, `on_click` of the row for a plain click | Selection is passive. A multiple list does not confirm a click, so the row reports it itself. Kit clears the selection on Escape; the workspace binds Escape for the list to reduce it to the open message first. Route confirmation once to the existing content-load/identity/generation gate before Seen; do not invoke opening from both delegate and event handlers. |
 | Sender/subject/date/preview and account/unread/thread indicators | [`Label`](https://gpui-kit.com/component/label/), `Icon`, [`Badge::count/dot`](https://gpui-kit.com/component/badge/), `ListItem::accessibility_label` | Compose text hierarchy in standard rows; accessible labels are explicit. `Avatar` shows initials, never pictures from a service. List sections are dates, and "Matches"/"Related" in a search. |
-| One query field, clear and optional filters | `InputGroup`/`Input`/`InputGroupButton`, [`Popover`](https://gpui-kit.com/component/popover/), `Select`/[`Combobox`](https://gpui-kit.com/component/combobox/), sender `Input`, `DatePickerState::range` | Implemented sender/date `Popover` uses standard `Input`, range `DatePicker`, presets and Apply/Clear `Button`s. Sidebar owns account/folder scope. The maintained local search engine owns ranking/filter semantics, not component substring search. [Evidence](evidence/P06-search-filters.md). |
+| One query field, clear and optional filters | `InputGroup`/`Input`/`InputGroupButton`, [`Popover`](https://gpui-kit.com/component/popover/), `Select`/[`Combobox`](https://gpui-kit.com/component/combobox/), sender `Input`, `DatePickerState::range` | Implemented sender/date `Popover` uses standard `Input`, range `DatePicker`, presets and Apply/Clear `Button`s. Sidebar owns account/folder scope. The maintained local search engine owns ranking/filter semantics, not component substring search. |
 | Related mail | A third `List` section with its own header | Below every word match, never mixed with them and never a mode. Quotes and field constraints stay literal. No fabricated highlights. |
 | Match snippets | `Label::highlights` for simple literal matching, GPUI `StyledText::with_highlights` for backend UTF-8 ranges | Do not invent literal matches for semantic hits. A code-syntax highlighter is unnecessary. |
 | Thread originals and headers | `Button` lines above and below the one open message in one `ScrollHandle` page; `v_resizable` for the reply panel; `DescriptionList` | Retain original-specific opening and state; avoid chat bubbles and automatic tail following. |
 | Loading/no results/coverage/errors | List `render_empty`, `loading`, `render_loading`; `Empty`, [`Skeleton`](https://gpui-kit.com/component/skeleton/), `Alert`, `StatusBar` | Missing semantic model, partial index and offline cache are distinct. Stop hidden loading animations. |
 
-### P07: composition and actions
+### Composition and actions
 
 | Subproblem | Component/API | Boundary |
 | --- | --- | --- |
@@ -116,7 +111,7 @@ requirements, not a claim that all those controls exist today.
 | Draft/save/outbox/error/Undo | `StatusBar`, persistent `Alert`, [`Notification::action` in explicit InApp mode](https://gpui-kit.com/component/notification/) | A toast does not own durable state. Unknown delivery is not a generic retry case. |
 | Discard/purge/ambiguous recovery | `AlertDialog`, or `Dialog` for a contextual choice | Bind decisions to exact durable state; no extra confirmation for routine reversible operations. |
 
-### P08: reminders and background
+### Reminders and background
 
 | Subproblem | Component/API | Boundary |
 | --- | --- | --- |
@@ -127,7 +122,7 @@ requirements, not a claim that all those controls exist today.
 | Single-instance foreground activation | Existing `zbus` connection/name ownership and `org.freedesktop.Application.Activate`; GPUI `Window::activate_window` | No selection/open action or new UI component. Coalesce requests; refuse source conflicts. GPUI's pinned public API cannot consume a forwarded caller token; real compositor policy and headless reopening need separate acceptance. |
 | Releasing/reopening native windows | `WindowingModes::WAYLAND | HEADLESS`, `QuitMode::Explicit`, `WindowingRequest::Headless`, `App::request_windowing` | Close every window before changing mode. The native feasibility probe releases the actual mailbox view and HTML worker; production sync/reminder ownership still needs extraction. |
 
-### P09: priority, deadlines and models
+### Priority, deadlines and models
 
 | Subproblem | Component/API | Boundary |
 | --- | --- | --- |
@@ -135,9 +130,9 @@ requirements, not a claim that all those controls exist today.
 | Deadline box/evidence/correction | [`GroupBox`](https://gpui-kit.com/component/group-box/), `Label`/`Icon`; clicked `Popover` or reader `DescriptionList`; `Dialog`/`Form`/`DatePicker`, Dismiss `Button` | Box below extracted preview, evidence available without hover, persisted correction/dismissal. The widget never infers a date or revives priority. |
 | Local model status | One `SettingField::switch` for the priority group and one line of text about coverage | The model comes with the package. No paths, revisions, imports, marketplace or confidence dashboard. |
 
-### P10/P11: integration and usability acceptance
+### Integration and usability
 
-Reuse P02 Settings/source/export and P05 file-import components for native and
+Reuse the Settings/source/export and file-import components for native and
 Flatpak configurations. Nix/HM reconciliation, package closure, sandbox permissions
 and background delivery are backend requirements, not separate UI frameworks.
 
@@ -257,5 +252,5 @@ licensed application assets. All seven were downloaded and inspected on
 | [Gmail](https://techcrunch.com/wp-content/uploads/2022/07/Gmail_GM3.max-1000x1000-1.png) | Can a dense mailbox still be scanned quickly with prominent search? |
 
 Keep GPUI Kit's design language. Do not reproduce these clients' colors, layouts,
-category systems or incidental functionality. Record actionable shortcomings in
-the relevant PLAN milestone and keep acceptance unchecked until corrected.
+category systems or incidental functionality. Record shortcomings that matter in
+PLAN.md.

@@ -1,8 +1,6 @@
 # Development, CI and distribution
 
-The active stack is GPUI Kit + Blitz. Existing mail/storage/configuration code is
-retained; old toolkit/browser runtime evidence does not establish acceptance of
-this package. The current checklist is [PLAN.md](PLAN.md).
+What is still open for the release is in [PLAN.md](PLAN.md).
 
 ## Nix development and package
 
@@ -106,7 +104,7 @@ Mutable activation reapplies declared values while retaining undeclared UI edits
 Settings exports a secret-free native Nix snapshot for review/import. The module
 interface and installed CLI have disposable stub-plumbing checks; full Home Manager
 generation activation, editable fields and successful save-portal acceptance remain
-open. See CONFIGURATION.md and evidence/P02-native-nix.md for ownership,
+open. See CONFIGURATION.md for ownership,
 precedence, collision handling and export/reimport acceptance. Test first/repeated
 activation and ownership changes in disposable profiles. Never put passwords/tokens
 in Nix configuration or activate a user's Home Manager profile as a build test.
@@ -131,20 +129,16 @@ separator. Nix 2.34.9 otherwise interprets `--version` as a flake path. The inst
 smoke checks both the version and the native Nix configuration helper without a
 display.
 
-Record local development, release/package, hosted CI, private credential fixture,
-Wayland GUI, accessibility, live-account and Flatpak evidence separately. Retain
+Retain
 behavior tests for canonical storage, MIME, threading, TLS, authentication,
 delivery uncertainty and explicit seen semantics as frontend code changes.
 
 ## Flatpak
 
-Flatpak remains required but is not currently accepted for the replacement stack.
-Select a supported Freedesktop runtime/Rust SDK branch, pin the exact SDK and use
-locked generated offline Cargo sources, including the exact Snix source. Build
-our application entirely in Rust; native upstream build tools remain build tools.
-Do not turn an obsolete browser SDK probe into a distributed manifest.
+[flatpak/README.md](../flatpak/README.md) has how to build it. It pins the exact SDK and
+builds offline from the sources that Nix uses, including the exact Snix source.
 
-Start with `--socket=wayland`, `--device=dri`, `--share=ipc` and `--share=network`
+The sandbox gets `--socket=wayland`, `--device=dri`, `--share=ipc` and `--share=network`
 (the last is needed for mail protocols, never automatic HTML resources). Do not
 add X11/fallback-X11, home/host filesystem access, unrestricted session/system bus,
 or expose the user's Nix installation. Use app-private data and portals for
@@ -153,8 +147,7 @@ background/autostart. Verify actual portal permissions/lifecycle and account TLS
 inside the sandbox, plus native Wayland with no XWayland. If an upstream component
 requires an extra permission, demonstrate and document the narrow need first.
 
-P10 must produce a real manifest, metainfo/icons/desktop entry and installed
-bundle, then exercise offline/online mail, font/HTML rendering, configuration,
+Before publishing, try the installed bundle with offline/online mail, font/HTML rendering, configuration,
 OAuth browser callback, keyring, attachments, notifications and clean shutdown.
 A package build does not prove these runtime workflows. No live credentials,
 private mail or model downloads belong in CI artifacts.

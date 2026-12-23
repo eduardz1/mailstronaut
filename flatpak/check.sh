@@ -6,9 +6,9 @@ cd "$(git rev-parse --show-toplevel)"
 mkdir -p target/p10-flatpak
 export FLATPAK_SYSTEM_DIR="$PWD/target/p01-flatpak/system"
 export MAILSTRONAUT_FLATPAK_USER_DIR="$PWD/target/p01-flatpak/installation"
-bash experiments/p01-flatpak/isolated.sh flatpak run --command=mailstronaut \
+bash flatpak/isolated.sh flatpak run --command=mailstronaut \
   --unshare=network io.github.eduardz1.Mailstronaut --version
-bash experiments/p01-flatpak/isolated.sh flatpak run --command=mailstronaut \
+bash flatpak/isolated.sh flatpak run --command=mailstronaut \
   --unshare=network --filesystem="$PWD/examples:ro" io.github.eduardz1.Mailstronaut \
   config check --path "$PWD/examples/config.nix"
 # The GUI shell has different native build inputs. Accept the regular shell's

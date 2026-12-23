@@ -1,3 +1,0 @@
-openat(AT_FDCWD, "/home/eduard/.t3/projects/mailstronaut/target/p01.ig5MSp/blocked.png", O_RDONLY|O_CLOEXEC) = 3
-socket(AF_INET, SOCK_STREAM|SOCK_CLOEXEC, IPPROTO_TCP) = 3
-connect(3, {sa_family=AF_INET, sin_port=htons(42893), sin_addr=inet_addr("127.0.0.1")}, 16) = 0

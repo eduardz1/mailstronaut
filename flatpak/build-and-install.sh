@@ -21,14 +21,14 @@ mkdir -p target/p10-flatpak
 printf 'running\n' > target/p10-flatpak-build.status
 result=0
 if { bash flatpak/prepare.sh &&
-  bash experiments/p01-flatpak/isolated.sh bash experiments/p01-flatpak/preflight.sh;
+  bash flatpak/isolated.sh bash flatpak/preflight.sh;
 } > target/p10-flatpak-build.log 2>&1; then
   {
-    bash experiments/p01-flatpak/isolated.sh flatpak-builder --force-clean --disable-download "${builder_options[@]}" \
+    bash flatpak/isolated.sh flatpak-builder --force-clean --disable-download "${builder_options[@]}" \
       --state-dir=target/p10-flatpak/state --repo=target/p10-flatpak/repo \
       target/p10-flatpak/build flatpak/io.github.eduardz1.Mailstronaut.json &&
     # Preflight verified the installed runtime. Deploy only the app from the local repo.
-    bash experiments/p01-flatpak/isolated.sh flatpak install --user --or-update --no-deps --no-related \
+    bash flatpak/isolated.sh flatpak install --user --or-update --no-deps --no-related \
       --noninteractive --app "$root/target/p10-flatpak/repo" io.github.eduardz1.Mailstronaut
   } >> target/p10-flatpak-build.log 2>&1 || result=$?
 else

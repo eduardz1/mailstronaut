@@ -1,6 +1,0 @@
-mailstronaut> Fetching https://static.crates.io/crates/zvariant_derive/5.15.1/download -> tarballs/zvariant_derive-5.15.1.tar.gz
-mailstronaut> Fetching https://static.crates.io/crates/zvariant_utils/4.2.0/download -> tarballs/zvariant_utils-4.2.0.tar.gz
-mailstronaut> buildPhase completed in 40 seconds
-error: build of '/nix/store/nyg6ghn792isqdrfhkm23a1cqsxhb3dn-mailstronaut-0.1.0-vendor-staging.drv^*' failed: hash mismatch in fixed-output derivation '/nix/store/nyg6ghn792isqdrfhkm23a1cqsxhb3dn-mailstronaut-0.1.0-vendor-staging.drv':
-         specified: sha256-E1C3ZafnEyzoTYbBPMm66P35kb240lhZ6TcaRmOvqck=
-            got:    sha256-a+I+yc5+kU3p/igFhcyVpj/aW5/h7qSoZmyB4HjTcKc=
