@@ -1,14 +1,15 @@
-# Flatpak from the current Nix inputs
+# Flatpak
 
-Use the optional pinned tools without adding Flatpak tools to the default shell:
+The Flatpak is built from the sources that the Nix package uses, without a network. It is not published yet.
+Only x86-64 was tried. All commands run in the shell with the tools:
 
 ```sh
 nix develop .#flatpak
 ```
 
-The SDK goes into an installation of its own below `target/flatpak-sdk`, which
-`flatpak/isolated.sh` selects, so your own Flatpak installation is not touched.
-Install the four parts once, from inside the shell above:
+## Once: the runtime
+
+It goes into `target/flatpak-sdk`, so your own Flatpak installation is not touched.
 
 ```sh
 bash flatpak/isolated.sh flatpak remote-add --user \
@@ -22,69 +23,28 @@ bash flatpak/isolated.sh flatpak install --user --noninteractive \
 bash flatpak/isolated.sh bash flatpak/preflight.sh
 ```
 
-The last command checks that they are the commits in `flatpak/sdk-lock.json`. If
-Flathub has newer ones, get the pinned commit with
-`flatpak update --user --commit=COMMIT REF` through `isolated.sh`. Building the
-application never downloads an SDK. Only x86_64 has been tried.
+The last command compares them with the commits in `sdk-lock.json`. If Flathub has newer ones, get the right
+one with `flatpak update --user --commit=COMMIT REF` through `isolated.sh`.
 
-Generate the manifest's two archives directly from the Nix package inputs:
+## Building
 
 ```sh
-bash flatpak/prepare.sh
-```
-
-This realizes only the standard vendored sources, not a package compilation. The
-workspace, package source and vendor lockfiles must agree. The source excludes
-the nightly development Cargo settings. The vendor configuration's placeholder
-is resolved for the SDK's path, and app/vendor remain siblings. Archives use
-normalized metadata and multithreaded XZ compression with fixed block boundaries;
-temporary copies are removed on success and failure. Only the two compressed archives are
-retained in `target/flatpak/`. The target can reside on the larger CI disk.
-
-When a maintainer changes application source or Cargo.lock, review those changes
-and explicitly refresh the archive hashes, then commit the manifest:
-
-```sh
-bash flatpak/prepare.sh --update-pins
-```
-
-Normal preparation rejects stale pins without changing the manifest or replacing
-the previously published archives. The archives exclude `flatpak/`, so updating
-their manifest pins does not change their own input. Repeating preparation with
-the same pinned inputs must produce the same archive hashes.
-XZ's [`--no-adjust` and threaded mode](https://tukaani.org/xz/man/xz.1.html)
-allow worker counts to vary without switching to a different stream encoding.
-
-Build and install into the isolated project installation:
-
-```sh
+bash flatpak/prepare.sh --update-pins    # after a change of the source; then commit the manifest
 bash flatpak/build-and-install.sh
 ```
 
-This acquires the shared package-gate lock, prepares/verifies the archives, checks
-the installed SDK pins and builds with downloads disabled. It deploys the app
-from the local repository using the preinstalled runtime. On a host where the
-builder cannot mount `rofiles-fuse`, set
-`MAILSTRONAUT_FLATPAK_DISABLE_ROFILES_FUSE=1` to use the builder's copy-based cache.
-Its fresh numeric
-receipt is `target/flatpak-build.status`; read the complete
-`target/flatpak-build.log` as well. `0` proves build/install, not GUI or real
-desktop portal acceptance. Use the private native smoke/portal/attachment
-walkthroughs separately:
+`prepare.sh` packs the application and its libraries into two archives in `target/flatpak/`, which are the
+same bytes each time. Without `--update-pins` it stops when they are not the ones named in the manifest. The
+build leaves its result in `target/flatpak-build.status` (0 is good) and `target/flatpak-build.log`.
+
+If the computer cannot mount `rofiles-fuse`, set `MAILSTRONAUT_FLATPAK_DISABLE_ROFILES_FUSE=1`.
+
+## Checking
 
 ```sh
 nix develop .#gui-test --command bash flatpak/check.sh
 ```
 
-This tests the installed app's CLI/configuration, private Wayland window and
-synthetic portal/keyring/attachment flows with network unshared. It uses private
-profiles and the existing fixtures, with no real mail. Set
-`MAILSTRONAUT_PORTAL_FIXTURE`, `MAILSTRONAUT_SEED_FIXTURE` and
-`MAILSTRONAUT_CREDENTIAL_FIXTURE` to reuse compatible
-prebuilt workspace fixture binaries. It does not establish the
-desktop's own portals or document grants.
-
-The manifest is native Wayland, with no X11 socket or broad home access. These
-local archives are reproducible build inputs, not a published release repository.
-Shipping/signing the resulting app and model/portal acceptance remain separate
-tasks ([PLAN.md](../docs/PLAN.md)).
+This uses the installed Flatpak without a network, in a private session with made-up mail: its commands, the
+window, the keyring, files and portals. The portals of a real desktop have to be tried by hand
+([PLAN.md](../docs/PLAN.md)).
