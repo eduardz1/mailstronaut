@@ -6,7 +6,8 @@ use mailstronaut_core::{
     store::browse::{PageRequest, Scope},
 };
 
-use super::{Workspace, say};
+use super::Workspace;
+use crate::notices::say;
 
 /// Something explicitly opened from outside the window, waiting until it can be shown.
 #[derive(Clone)]

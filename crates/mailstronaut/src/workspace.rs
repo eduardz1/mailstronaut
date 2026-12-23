@@ -10,15 +10,14 @@ use std::{
 
 use gpui::assets::IconName as AssetIcon;
 use gpui::component::{
-    Disableable as _, Theme, ThemeMode, WindowExt as _,
+    Disableable as _, Theme, ThemeMode,
     attachment::AttachmentActions,
     button::{Button, ButtonVariants as _},
     input::{InputEvent, InputState, TextareaState},
     list::{ListEvent, ListState},
-    notification::{Notification, NotificationDelivery},
 };
 use gpui::{
-    Anchor, App, AppContext as _, Context, Entity, FocusHandle, ParentElement as _, ScrollHandle,
+    Anchor, AppContext as _, Context, Entity, FocusHandle, ParentElement as _, ScrollHandle,
     Subscription, Task, Window,
 };
 use mailstronaut_config::source;
@@ -256,21 +255,6 @@ impl Drop for Workspace {
 }
 
 const SEARCH_PAUSE: Duration = Duration::from_millis(200);
-
-/// A passing message about what the reader did, one at a time.
-struct ReaderNotice;
-
-/// Say something that passes in the corner. On the page it would push the message away from
-/// the pointer.
-pub fn say(notice: impl Into<gpui::SharedString>, window: &mut Window, cx: &mut App) {
-    window.push_notification(
-        Notification::new()
-            .id::<ReaderNotice>()
-            .message(notice)
-            .delivery(NotificationDelivery::InApp),
-        cx,
-    );
-}
 
 impl Workspace {
     #[expect(clippy::too_many_lines, reason = "Most of it is the list of fields.")]
@@ -558,10 +542,7 @@ impl Workspace {
     ) {
         match event {
             crate::composer::Event::Closed(message) => {
-                window.push_notification(
-                    Notification::success(message.clone()).delivery(NotificationDelivery::InApp),
-                    cx,
-                );
+                crate::notices::confirm(message.clone(), window, cx);
                 self.replying = None;
                 if self.view == View::Compose {
                     self.navigate(self.scope.clone(), window, cx);

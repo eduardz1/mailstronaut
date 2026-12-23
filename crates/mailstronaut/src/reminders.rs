@@ -142,7 +142,7 @@ impl Reminders {
         let due_at = match at {
             Ok(at) => at,
             Err(error) => {
-                crate::workspace::say(error.to_string(), window, cx);
+                crate::notices::say(error.to_string(), window, cx);
                 return false;
             }
         };

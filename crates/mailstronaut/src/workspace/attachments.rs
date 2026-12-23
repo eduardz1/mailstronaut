@@ -4,6 +4,7 @@
 use core::future::Future;
 
 use super::*;
+use crate::notices::{progress, quiet, say};
 
 /// Where files go when the user has not chosen a folder.
 fn downloads() -> std::path::PathBuf {
@@ -12,17 +13,6 @@ fn downloads() -> std::path::PathBuf {
             .unwrap_or_else(|| dirs.home_dir())
             .into()
     })
-}
-
-fn progress(message: &'static str, window: &mut Window, cx: &mut Context<Workspace>) {
-    window.push_notification(
-        Notification::new()
-            .id::<ReaderNotice>()
-            .message(message)
-            .autohide(false)
-            .delivery(NotificationDelivery::InApp),
-        cx,
-    );
 }
 
 impl Workspace {
@@ -178,7 +168,7 @@ impl Workspace {
             let result = job.await;
             _ = this.update_in(cx, |this, window, cx| {
                 if this.preview_cancel.is_none() || !cancel.is_cancelled() {
-                    window.remove_notification::<ReaderNotice>(cx);
+                    quiet(window, cx);
                 }
                 if cancel.is_cancelled()
                     || this.reading_generation != epoch

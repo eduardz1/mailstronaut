@@ -17,7 +17,8 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 
-use super::{ReaderMode, Workspace, say};
+use super::{ReaderMode, Workspace};
+use crate::notices::say;
 use crate::{html_worker::Content, languages::name, translation::Translation};
 
 /// What is known about the language of the open message.

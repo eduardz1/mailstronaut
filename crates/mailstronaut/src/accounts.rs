@@ -9,8 +9,9 @@ use gpui::component::{
     setting::{SettingGroup, SettingItem, SettingPage},
 };
 use gpui::{
-    App, AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render,
-    Styled as _, Window, div, prelude::FluentBuilder as _,
+    App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _,
 };
 use mailstronaut_config::{Account, Auth, Config};
 use mailstronaut_core::{
@@ -414,6 +415,15 @@ impl Render for AccountPane {
                         })),
                 )
             })
-            .child(div().text_sm().child(self.status.clone()))
+            .when(!self.status.is_empty(), |view| {
+                view.child(
+                    div()
+                        .id("account-status")
+                        .role(Role::Status)
+                        .aria_label(self.status.clone())
+                        .text_sm()
+                        .child(self.status.clone()),
+                )
+            })
     }
 }
