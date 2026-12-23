@@ -50,8 +50,15 @@ with App() as app:
 
 `bash checks/run.sh daily/session` keeps such a session open, to try something by hand.
 
-These checks do not run on GitHub, and they cannot show what a real desktop, a real provider or a screen
-reader does. Say which was tried.
+Two need more than the others. `search/meaning` needs the language model and a release build; its first lines
+say how. A real screen reader, Orca, reads a message aloud in its own shell:
+
+```sh
+nix develop .#a11y-test --command bash checks/run.sh accessibility/names
+```
+
+These checks do not run on GitHub, and they cannot show what a real desktop or a real provider
+does. Say which was tried.
 
 ## Home Manager
 
