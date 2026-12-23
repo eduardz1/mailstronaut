@@ -57,7 +57,7 @@ def unread():
     return {subject for (subject,) in rows}
 
 
-def deliver(box, sender, subject, text, age=0, mid=None, answers=None, html=None, files=()):
+def deliver(box, sender, subject, text, age=0, mid=None, answers=None, html=None, files=(), pictures=()):
     """A new message on the server, `age` hours old."""
     message = email.message.EmailMessage(policy=email.policy.SMTP)
     when = time.time() - age * 3600
@@ -70,6 +70,8 @@ def deliver(box, sender, subject, text, age=0, mid=None, answers=None, html=None
     message.set_content(text)
     if html:
         message.add_alternative(html, subtype="html")
+        for name, picture in pictures:
+            message.get_payload()[-1].add_related(picture, "image", "png", cid=f"<{name}>", disposition="inline")
     for name, content in files:
         message.add_attachment(content, maintype="application", subtype="octet-stream", filename=name)
     path = mail / box / "tmp" / f"{int(when)}.{deliver.count}.check"
@@ -115,12 +117,33 @@ def settings(source=None):
     return json.loads(run(os.environ["APP"], "--internal-evaluate-config", input=text))["Success"]
 
 
+def screen():
+    """Width, height and the pixels of the whole screen, three bytes each."""
+    _, size, _, pixels = subprocess.run(["grim", "-t", "ppm", "-"], check=True, capture_output=True, timeout=15).stdout.split(b"\n", 3)
+    return *map(int, size.split()), pixels
+
+
+def colour(*rgb):
+    """Where the screen shows exactly this colour: left, top, width and height, or None."""
+    width, height, pixels = screen()
+    # One byte for each point: whether all three of its parts are as asked.
+    same = (int.from_bytes(pixels[part::3].translate(bytes(value == wanted for value in range(256)))) for part, wanted in enumerate(rgb))
+    points = (next(same) & next(same) & next(same)).to_bytes(width * height)
+    rows = {row: line for row in range(height) if bytes([1] * 6) in (line := points[row * width : (row + 1) * width])}
+    if not rows:
+        return None
+    left = min(line.find(bytes([1] * 6)) for line in rows.values())
+    right = max(line.rfind(bytes([1] * 6)) + 6 for line in rows.values())
+    return left, min(rows), right - left, max(rows) + 1 - min(rows)
+
+
 def copied():
     return run("wl-paste", "--no-newline", timeout=5)
 
 
 class Portal:
-    """What a desktop offers to programs: here, a file chooser which answers what it is told."""
+    """What a desktop offers to programs: here, a file chooser which answers what it is told, and a
+    browser which only notes the address."""
 
     def __init__(self):
         self.folder = pathlib.Path(os.environ["MAILSTRONAUT_SECRET_TEST_ROOT"]) / "portal"
@@ -139,7 +162,8 @@ class Portal:
         before = len(self.requests())
         (self.folder / "chooser-answer").write_text(answer.as_uri() if isinstance(answer, pathlib.Path) else answer)
         click()
-        wait("the file chooser to be asked", lambda: len(self.requests()) > before)
+        # Less than a notice about a failure stays, for the picture of it.
+        wait("the desktop to be asked", lambda: len(self.requests()) > before, 4)
         return self.requests()[-1]
 
     def close(self):
@@ -205,7 +229,8 @@ class App:
     # Set by a check which ends the application in another way.
     ended = False
 
-    def __init__(self):
+    def __init__(self, under=()):
+        """`under` is a command that watches the application, such as strace."""
         App.count += 1
         self.log = folder / f"app-{App.count}.log"
         # A keyboard which stays, or the first key of a new window would come without its layout.
@@ -214,7 +239,7 @@ class App:
         reader = ("org.a11y.Bus", "/org/a11y/bus"), "org.freedesktop.DBus.Properties", "Set", "ssv"
         enable = lambda on: session.ask([(*reader, ("org.a11y.Status", "IsEnabled", ("b", on)))])
         enable(False)
-        self.process = subprocess.Popen([os.environ["APP"], "--config", str(config)], stdout=self.log.open("w"), stderr=subprocess.STDOUT)
+        self.process = subprocess.Popen([*under, os.environ["APP"], "--config", str(config)], stdout=self.log.open("w"), stderr=subprocess.STDOUT)
         wait("a window", lambda: self.alive() and "io.github.eduardz1.Mailstronaut" in run("swaymsg", "-t", "get_tree"))
         time.sleep(0.5)
         enable(True)

@@ -14,6 +14,7 @@ impl Chooser {
     fn answer(
         &self,
         method: &str,
+        uri: Option<&str>,
         options: &HashMap<String, OwnedVariant>,
         header: &Header<'_>,
         connection: &Connection,
@@ -29,7 +30,7 @@ impl Chooser {
                 .open(self.0.join("chooser-requests.jsonl"))
                 .map_err(|_| fdo::Error::Failed("fixture receipt".into()))?,
             "{}",
-            serde_json::json!({"method":method,"suggested":suggested})
+            serde_json::json!({"method":method,"suggested":suggested,"uri":uri})
         )
         .map_err(|_| fdo::Error::Failed("fixture receipt".into()))?;
         let token = options
@@ -103,7 +104,7 @@ impl Chooser {
         #[zbus(connection)] connection: &Connection,
     ) -> fdo::Result<OwnedObjectPath> {
         _ = (parent, title);
-        self.answer("OpenFile", &options, &header, connection)
+        self.answer("OpenFile", None, &options, &header, connection)
     }
 
     #[zbus(name = "SaveFile")]
@@ -120,11 +121,11 @@ impl Chooser {
         #[zbus(connection)] connection: &Connection,
     ) -> fdo::Result<OwnedObjectPath> {
         _ = (parent, title);
-        self.answer("SaveFile", &options, &header, connection)
+        self.answer("SaveFile", None, &options, &header, connection)
     }
 }
 
-/// Examines the actual descriptor from OpenURI.OpenFile on the synthetic session bus.
+/// What opens files and links. A file has to arrive as a descriptor that can only be read.
 struct FileOpener(Chooser);
 
 #[zbus::interface(name = "org.freedesktop.portal.OpenURI")]
@@ -136,6 +137,25 @@ impl FileOpener {
     )]
     fn version(&self) -> u32 {
         5
+    }
+
+    /// A web link. Nothing is opened: the harness reads which one it was.
+    #[zbus(name = "OpenURI")]
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "The D-Bus header and options are decoded by value."
+    )]
+    fn open_uri(
+        &self,
+        parent: &str,
+        uri: &str,
+        options: HashMap<String, OwnedVariant>,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] connection: &Connection,
+    ) -> fdo::Result<OwnedObjectPath> {
+        _ = parent;
+        self.0
+            .answer("OpenURI", Some(uri), &options, &header, connection)
     }
 
     #[zbus(name = "OpenFile")]
@@ -172,7 +192,7 @@ impl FileOpener {
         std::fs::write(self.0.0.join("opened-bytes"), bytes)
             .map_err(|_| fdo::Error::Failed("Record synthetic bytes".into()))?;
         self.0
-            .answer("OpenAttachment", &options, &header, connection)
+            .answer("OpenAttachment", None, &options, &header, connection)
     }
 }
 

@@ -32,8 +32,6 @@ with App() as app:
     text = app.find("Message text").text
     assert "Please send your thesis committee form" in text and "cannot be written" not in text
     say("the text of a message is read out, and cannot be changed")
-    if os.environ.get("MAILSTRONAUT_ORCA"):
-        subprocess.run(["bash", str(pathlib.Path(__file__).with_name("screen-reader.sh"))], check=True, timeout=90)
 
     # Every kind of message and every menu, looking for two parts with one identity.
     app.open("Invitation: Observing plan", "Let us go through the targets")
@@ -119,3 +117,11 @@ with App() as app:
     app.find("Doctoral Office", ROW)
     app.picture("narrow")
     say("the list can be made wider")
+
+    # Last, because a screen reader that stops turns names off for the whole desktop.
+    if os.environ.get("MAILSTRONAUT_ORCA"):
+        app.open("Thesis committee form due soon", "Please send your thesis committee form")
+        key("ctrl", "shift", "t")
+        app.focus("Message text")
+        subprocess.run(["bash", str(pathlib.Path(__file__).with_name("screen-reader.sh"))], check=True, timeout=90)
+        say("a screen reader reads the message aloud")

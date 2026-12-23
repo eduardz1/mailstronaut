@@ -33,7 +33,7 @@ with App() as app:
     app.open("Medium report", "The medium one")
     target = portal.folder / "medium.pdf"
     asked = portal.choose(target, lambda: app.click("Save rapport été.pdf", BUTTON))
-    assert asked == {"method": "SaveFile", "suggested": "rapport été.pdf"}, asked
+    assert (asked["method"], asked["suggested"]) == ("SaveFile", "rapport été.pdf"), asked
     wait("the file", lambda: target.exists() and target.read_bytes() == medium)
     portal.choose(target, lambda: app.click("Open rapport été.pdf", BUTTON))
     wait("the other application", lambda: opened.exists() and opened.read_bytes() == medium)

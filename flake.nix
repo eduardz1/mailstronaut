@@ -333,13 +333,6 @@
           pkgs = pkgsFor system;
         in
         {
-          # Isolated passive-rendering observers; never application runtime inputs.
-          renderer-probe = self.devShells.${system}.default.overrideAttrs (old: {
-            nativeBuildInputs = old.nativeBuildInputs ++ [
-              pkgs.bubblewrap
-              pkgs.strace
-            ];
-          });
           # Optional packaging tools; SDKs stay in the isolated project installation.
           flatpak = self.devShells.${system}.default.overrideAttrs (old: {
             nativeBuildInputs = old.nativeBuildInputs ++ [
