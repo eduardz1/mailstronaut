@@ -29,6 +29,7 @@ mailstronaut-render.workspace = true
 mailstronaut-mail.workspace = true
 mailstronaut-priority.workspace = true
 mailstronaut-search.workspace = true
+mailstronaut-spelling.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 uuid.workspace = true

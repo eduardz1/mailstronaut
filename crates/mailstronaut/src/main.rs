@@ -14,6 +14,7 @@ mod conversation;
 mod html_reader;
 mod html_worker;
 mod instance;
+mod languages;
 #[cfg(test)]
 mod lifecycle_tests;
 mod link_portal;

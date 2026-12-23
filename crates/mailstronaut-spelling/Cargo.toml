@@ -1,0 +1,22 @@
+[package]
+name = "mailstronaut-spelling"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Spelling in several languages at once, with the installed Hunspell dictionaries"
+keywords.workspace = true
+categories.workspace = true
+readme.workspace = true
+
+[dependencies]
+encoding_rs.workspace = true
+spellbook.workspace = true
+strsim.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
