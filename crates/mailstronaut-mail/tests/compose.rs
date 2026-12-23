@@ -230,3 +230,46 @@ fn attachments_carry_their_real_type_and_exact_bytes() {
     }
     assert!(String::from_utf8_lossy(frozen.original()).contains("text/plain; charset=utf-8"));
 }
+
+#[test]
+fn a_long_address_is_not_lost_among_others() {
+    // Before the @, more than the 64 characters of the standard, as replies to GitHub have.
+    let long = format!("reply+{}@reply.example.test", "A1B2C3D4".repeat(10));
+    let content = Content {
+        from: "Robin <robin@example.test>".into(),
+        to: format!("Ada <ada@example.test>, {long}, eve@example.test"),
+        bcc: format!("hidden-{long}"),
+        subject: "Long".into(),
+        body: "Hello".into(),
+        ..Content::default()
+    };
+    let sent = content.freeze().expect("mail");
+    let recipients: Vec<_> = sent
+        .envelope()
+        .to()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    let hidden = format!("hidden-{long}");
+    assert_eq!(
+        recipients,
+        ["ada@example.test", &long, "eve@example.test", &hidden]
+    );
+    let raw = String::from_utf8(sent.original().to_vec()).expect("text");
+    let raw = raw.replace("\r\n ", " ");
+    assert!(
+        raw.contains(&format!(
+            "To: Ada <ada@example.test>, {long}, eve@example.test"
+        )),
+        "{raw}"
+    );
+    assert!(!raw.contains("hidden-") && !raw.contains("Bcc"));
+    let again = Frozen::restore(
+        sent.message_id().into(),
+        "robin@example.test",
+        recipients,
+        sent.original().to_vec(),
+    )
+    .expect("the stored mail");
+    assert_eq!(again.envelope(), sent.envelope());
+}

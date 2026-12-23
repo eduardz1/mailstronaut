@@ -4,7 +4,10 @@ use core::{error::Error as StdError, fmt};
 use std::collections::BTreeSet;
 
 use mailstronaut_config::Account;
-use mailstronaut_mail::compose::{self, Address, AttachmentData, Content};
+use mailstronaut_mail::{
+    address::{self, Address},
+    compose::{self, AttachmentData, Content},
+};
 
 use crate::{
     mime::{Mailbox, Projection},
@@ -66,17 +69,16 @@ pub fn prepare(
     }
     let own = std::iter::once(&account.address)
         .chain(&account.aliases)
-        .map(|address| address.parse::<Address>().map_err(|_| Error::Addresses))
+        .map(|address| address::parse(address).ok_or(Error::Addresses))
         .collect::<Result<Vec<_>, _>>()?;
     let all_own = own_accounts
         .iter()
         .chain(std::iter::once(account))
         .flat_map(|account| std::iter::once(&account.address).chain(&account.aliases))
         .map(|identity| {
-            identity
-                .parse::<Address>()
+            address::parse(identity)
                 .map(|identity| identity_key(&identity))
-                .map_err(|_| Error::Addresses)
+                .ok_or(Error::Addresses)
         })
         .collect::<Result<BTreeSet<_>, _>>()?;
     let is_self = |address: &Address| all_own.contains(&identity_key(address));
@@ -95,7 +97,7 @@ pub fn prepare(
         .iter()
         .chain(&message.headers.cc)
         .chain(&message.headers.bcc)
-        .filter_map(|mailbox| mailbox.address.as_deref()?.parse::<Address>().ok())
+        .filter_map(|mailbox| address::parse(mailbox.address.as_deref()?))
         .find(receiving_identity);
     // Use the configured spelling, not a case variant from an untrusted header:
     // the identity selector and frozen-envelope guard use that identity.
@@ -186,8 +188,8 @@ fn identity_key(address: &Address) -> (String, String) {
 }
 /// Whether two addresses, as people type them, are one mailbox.
 pub(crate) fn same_address(left: &str, right: &str) -> bool {
-    match (left.parse(), right.trim().parse()) {
-        (Ok(left), Ok(right)) => same_identity(&left, &right),
+    match (address::parse(left), address::parse(right.trim())) {
+        (Some(left), Some(right)) => same_identity(&left, &right),
         _ => false,
     }
 }
@@ -275,7 +277,7 @@ fn parse(mailboxes: &[Mailbox]) -> Result<Recipients, Error> {
         .iter()
         .map(|mailbox| {
             let address = mailbox.address.as_deref().ok_or(Error::Addresses)?;
-            let parsed = address.parse::<Address>().map_err(|_| Error::Addresses)?;
+            let parsed = address::parse(address).ok_or(Error::Addresses)?;
             let display = compose::sender(address, mailbox.name.as_deref().unwrap_or_default())
                 .map_err(|_| Error::Addresses)?;
             Ok((parsed, display))

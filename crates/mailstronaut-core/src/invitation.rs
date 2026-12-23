@@ -15,7 +15,10 @@ use calcard::{
 };
 use chrono::{DateTime, Datelike as _, NaiveDate, NaiveDateTime, TimeDelta, Utc};
 use mailstronaut_config::Account;
-use mailstronaut_mail::compose::{self, Answer, Choice, Content};
+use mailstronaut_mail::{
+    address,
+    compose::{self, Answer, Choice, Content},
+};
 
 use crate::{
     mime::Projection,
@@ -105,11 +108,12 @@ pub struct Person {
 
 impl Person {
     fn of(entry: &ICalendarEntry) -> Option<Self> {
-        let address = entry.calendar_address()?.trim().to_owned();
-        address.parse::<compose::Address>().ok()?;
+        let (address, misplaced) = calendar_user(entry)?;
+        let address = address::parse(address)?.to_string();
         let name = entry
             .parameter(&ICalendarParameterName::Cn)
             .and_then(ICalendarParameterValue::as_text)
+            .or(misplaced)
             .map(clean)
             .filter(|name| !name.is_empty() && *name != address);
         let choice = match entry.parameter(&ICalendarParameterName::Partstat) {
@@ -147,6 +151,18 @@ impl core::fmt::Debug for Person {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("Person(<private>)")
     }
+}
+
+/// The address of a guest or organiser. Some calendars write `ORGANIZER:CN=Ada:MAILTO:…`, with the
+/// name where the address should begin; it comes second.
+fn calendar_user(entry: &ICalendarEntry) -> Option<(&str, Option<&str>)> {
+    let value = entry.calendar_address()?.trim();
+    let scheme = "mailto:";
+    let Some(at) = value.to_ascii_lowercase().rfind(scheme) else {
+        return Some((value, None));
+    };
+    let name = value[..at].trim_end_matches(':').strip_prefix("CN=");
+    Some((value[at + scheme.len()..].trim(), name))
 }
 
 /// One event as a message describes it.
@@ -370,9 +386,7 @@ impl Invitation {
         let mut attendee = source
             .properties(&P::Attendee)
             .find(|entry| {
-                entry
-                    .calendar_address()
-                    .is_some_and(|known| reply::same_address(known, address))
+                calendar_user(entry).is_some_and(|(known, _)| reply::same_address(known, address))
             })
             .cloned()
             .unwrap_or_else(|| {

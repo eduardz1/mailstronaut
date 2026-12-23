@@ -7,15 +7,15 @@ use lettre::{
     address::Envelope,
     message::{
         Attachment, Body, Mailbox, Mailboxes, MultiPart, SinglePart,
-        header::{ContentTransferEncoding, ContentType},
+        header::{Cc, ContentTransferEncoding, ContentType, To},
     },
 };
 use serde::{Deserialize, Serialize};
 
-use crate::rich::{self, Styles};
-
-/// Standard validated address type reused for reply recipient preparation.
-pub use lettre::Address;
+use crate::{
+    address,
+    rich::{self, Styles},
+};
 
 /// Maximum decoded editor body in the initial composer.
 pub const MAX_BODY_BYTES: usize = 256 * 1024;
@@ -177,7 +177,7 @@ pub fn sender(address: &str, name: &str) -> Result<String, Error> {
     }
     Ok(Mailbox::new(
         (!name.is_empty()).then(|| name.into()),
-        address.parse().map_err(|_| Error::Invalid)?,
+        address::parse(address).ok_or(Error::Invalid)?,
     )
     .to_string())
 }
@@ -187,8 +187,7 @@ pub fn sender(address: &str, name: &str) -> Result<String, Error> {
 /// # Errors
 /// Rejects anything but one mailbox.
 pub fn address(sender: &str) -> Result<String, Error> {
-    let mailbox: Mailbox = sender.parse().map_err(|_| Error::Invalid)?;
-    Ok(mailbox.email.to_string())
+    Ok(mailbox(sender)?.email.to_string())
 }
 
 impl Content {
@@ -217,7 +216,7 @@ impl Content {
         if self.body.len() + self.quote.len() > MAX_BODY_BYTES || self.references.len() > 256 {
             return Err(Error::TooLarge);
         }
-        self.from.parse::<Mailbox>().map_err(|_| Error::Invalid)?;
+        mailbox(&self.from)?;
         let count = recipients(&self.to)?.len()
             + recipients(&self.cc)?.len()
             + recipients(&self.bcc)?.len();
@@ -237,7 +236,6 @@ impl Content {
     }
 
     /// Freeze a typed, UTF-8 plain message once, with a UUID-based Message-ID.
-    /// The library creates the SMTP envelope before stripping Bcc headers.
     ///
     /// # Errors
     /// Rejects invalid content or a message exceeding the original byte budget.
@@ -251,22 +249,30 @@ impl Content {
     pub fn freeze_with_attachments(&self, files: &[AttachmentData]) -> Result<Frozen, Error> {
         self.validate()?;
         validate_attachments(files)?;
-        let from: Mailbox = self.from.parse().map_err(|_| Error::Invalid)?;
+        let from = mailbox(&self.from)?;
         // Mail filters distrust an identifier whose domain has nothing to do with the sender's.
         let domain = Some(from.email.domain()).filter(|domain| domain.is_ascii());
         let id = format!("{}@{}", uuid::Uuid::new_v4(), domain.unwrap_or("localhost"));
+        let (to, cc, bcc) = (
+            recipients(&self.to)?,
+            recipients(&self.cc)?,
+            recipients(&self.bcc)?,
+        );
+        let everybody = to.iter().chain(&cc).chain(&bcc);
+        let everybody = everybody.map(|mailbox| mailbox.email.clone()).collect();
+        // Blind recipients are only here, never in the headers.
+        let envelope = Envelope::new(Some(from.email.clone()), everybody);
         let mut builder = Message::builder()
+            .envelope(envelope.map_err(|_| Error::Invalid)?)
             .from(from)
             .subject(&self.subject)
             .message_id(Some(format!("<{id}>")));
-        for recipient in recipients(&self.to)? {
-            builder = builder.to(recipient);
+        // All at once: to add one more, the library would read the header again, and drop a long address.
+        if !to.is_empty() {
+            builder = builder.mailbox(To::from(Mailboxes::from(to)));
         }
-        for recipient in recipients(&self.cc)? {
-            builder = builder.cc(recipient);
-        }
-        for recipient in recipients(&self.bcc)? {
-            builder = builder.bcc(recipient);
+        if !cc.is_empty() {
+            builder = builder.mailbox(Cc::from(Mailboxes::from(cc)));
         }
         if let Some(parent) = &self.in_reply_to {
             builder = builder.in_reply_to(format!("<{parent}>"));
@@ -338,9 +344,7 @@ impl Frozen {
     /// Compare an enabled sender identity using the library's address type.
     #[must_use]
     pub fn sender_is(&self, address: &str) -> bool {
-        address
-            .parse::<lettre::Address>()
-            .is_ok_and(|address| self.envelope.from() == Some(&address))
+        address::parse(address).is_some_and(|address| self.envelope.from() == Some(&address))
     }
     /// Original ID, without angle brackets, retained across retries/reconciliation.
     #[must_use]
@@ -378,10 +382,10 @@ impl Frozen {
         {
             return Err(Error::Invalid);
         }
-        let sender = sender.parse().map_err(|_| Error::Invalid)?;
+        let sender = address::parse(sender).ok_or(Error::Invalid)?;
         let recipients = recipients
             .into_iter()
-            .map(|value| value.parse().map_err(|_| Error::Invalid))
+            .map(|value| address::parse(&value).ok_or(Error::Invalid))
             .collect::<Result<Vec<_>, _>>()?;
         let envelope = Envelope::new(Some(sender), recipients).map_err(|_| Error::Invalid)?;
         Ok(Self {
@@ -418,10 +422,14 @@ fn recipients(value: &str) -> Result<Vec<Mailbox>, Error> {
     if value.trim().is_empty() {
         return Ok(Vec::new());
     }
-    value
-        .parse::<Mailboxes>()
-        .map(Into::into)
-        .map_err(|_| Error::Invalid)
+    address::list(value).ok_or(Error::Invalid)
+}
+fn mailbox(value: &str) -> Result<Mailbox, Error> {
+    let mut mailboxes = address::list(value).ok_or(Error::Invalid)?.into_iter();
+    match (mailboxes.next(), mailboxes.next()) {
+        (Some(mailbox), None) => Ok(mailbox),
+        _ => Err(Error::Invalid),
+    }
 }
 /// Whether an ancestry token fits the header policy, without angle brackets.
 #[must_use]

@@ -6,6 +6,7 @@ pub mod logos;
 
 mod tls;
 
+pub mod address;
 pub mod auth;
 pub mod compose;
 pub mod download;
