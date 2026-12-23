@@ -2,11 +2,13 @@
 
 pub mod credentials;
 pub mod imap;
+pub mod logos;
 
 mod tls;
 
 pub mod auth;
 pub mod compose;
+pub mod download;
 pub mod faces;
 pub mod oauth;
 pub mod page;

@@ -317,17 +317,12 @@ impl Workspace {
                 .meaning
                 .as_ref()
                 .map(crate::mail_semantic::Meaning::state);
-            let translation = crate::translation::Translation::installed(self.runtime.handle());
             page.group(Preferences::appearance(preferences, cx))
                 .group(Preferences::sync(preferences, cx))
                 .group(Preferences::notifications(preferences, cx))
                 .group(Preferences::priority(preferences, cx, meaning))
                 .group(Preferences::spelling(preferences, cx))
-                .group(Preferences::translation(
-                    preferences,
-                    translation.as_deref(),
-                    cx,
-                ))
+                .group(Preferences::translation(preferences, cx))
                 .group(Preferences::pictures(preferences, cx))
                 .group(Preferences::assistants(preferences, cx))
                 .group(Preferences::times(preferences, cx))

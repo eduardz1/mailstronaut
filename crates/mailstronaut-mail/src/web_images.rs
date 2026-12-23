@@ -101,7 +101,7 @@ pub(crate) async fn body(mut response: Response, limit: usize) -> Option<Vec<u8>
 }
 
 /// The HTTPS address of a named host on the default port, without credentials.
-fn public(address: &str) -> Option<Url> {
+pub(crate) fn public(address: &str) -> Option<Url> {
     let mut url = Url::parse(address.trim()).ok()?;
     if url.scheme() == "http" {
         url.set_scheme("https").ok()?;

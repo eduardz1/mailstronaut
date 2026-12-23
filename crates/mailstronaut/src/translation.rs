@@ -1,8 +1,10 @@
 //! The translation models on this computer, in memory only while they are used.
 
+pub mod install;
+
 use std::{
-    path::PathBuf,
-    sync::{Arc, Mutex, OnceLock, PoisonError, Weak, atomic::AtomicBool},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak, atomic::AtomicBool},
     time::{Duration, Instant},
 };
 
@@ -25,7 +27,9 @@ struct Loaded {
 }
 
 pub struct Translation {
-    installed: Vec<Installed>,
+    /// Where models are looked for. The first folder is the user's own.
+    folders: Vec<PathBuf>,
+    installed: Mutex<Vec<Installed>>,
     loaded: Mutex<Vec<Loaded>>,
     /// Told whenever a model was loaded, so that it is also released.
     started: Arc<Notify>,
@@ -43,38 +47,60 @@ impl Idle for Translation {
 }
 
 impl Translation {
-    /// Every installed model, or `None` without any.
-    pub fn installed(runtime: &Handle) -> Option<Arc<Self>> {
-        static INSTALLED: OnceLock<Option<Arc<Translation>>> = OnceLock::new();
-        INSTALLED
+    /// The models of this computer, which every window shares.
+    pub fn shared(runtime: &Handle) -> Arc<Self> {
+        static SHARED: OnceLock<Arc<Translation>> = OnceLock::new();
+        SHARED
             .get_or_init(|| {
-                let directories: Vec<PathBuf> = mailstronaut_spelling::data_directories()
+                let folders: Vec<PathBuf> = mailstronaut_spelling::data_directories()
                     .into_iter()
                     .map(|directory| directory.join("mailstronaut/translation"))
                     .collect();
-                let installed = translate::installed(&directories);
-                if installed.is_empty() {
-                    return None;
-                }
-                Some(Arc::new_cyclic(|translation: &Weak<Self>| Self {
-                    installed,
+                install::tidy(&folders);
+                Arc::new_cyclic(|translation: &Weak<Self>| Self {
+                    installed: Mutex::new(translate::installed(&folders)),
+                    folders,
                     loaded: Mutex::default(),
                     started: idle::watch(translation.clone(), runtime),
-                }))
+                })
             })
             .clone()
     }
 
-    /// The installed directions, such as French to English.
-    pub fn directions(&self) -> impl Iterator<Item = (&str, &str)> {
+    fn known(&self) -> MutexGuard<'_, Vec<Installed>> {
         self.installed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Look again which models are installed.
+    fn look(&self) {
+        let installed = translate::installed(&self.folders);
+        *self.known() = installed;
+    }
+
+    /// Where the user's own models are kept.
+    fn root(&self) -> Option<&Path> {
+        self.folders.first().map(PathBuf::as_path)
+    }
+
+    /// Whether a direction such as `fr-en` is among the user's own.
+    fn own(&self, direction: &str) -> bool {
+        self.root()
+            .is_some_and(|root| root.join(direction).join("model.json").is_file())
+    }
+
+    /// The installed directions, such as French to English.
+    pub fn directions(&self) -> Vec<(String, String)> {
+        self.known()
             .iter()
-            .map(|model| (model.from.as_str(), model.to.as_str()))
+            .map(|model| (model.from.clone(), model.to.clone()))
+            .collect()
     }
 
     /// The languages that text in `from` can be read in.
     pub fn targets(&self, from: &str) -> Vec<String> {
-        translate::targets(&self.installed, from)
+        translate::targets(&self.known(), from)
     }
 
     fn model(&self, wanted: &Installed) -> Result<Arc<Translator>, Error> {
@@ -103,7 +129,7 @@ impl Translation {
         cancelled: &AtomicBool,
         mut progress: impl FnMut(Vec<Vec<String>>),
     ) -> Result<(), Error> {
-        let route = translate::route(&self.installed, from, to).ok_or(Error::Installation)?;
+        let route = translate::route(&self.known(), from, to).ok_or(Error::Installation)?;
         while !passages.is_empty() {
             let mut size = 0;
             let count = passages

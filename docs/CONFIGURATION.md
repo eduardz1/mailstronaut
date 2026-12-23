@@ -255,8 +255,10 @@ one off in Settings to insist on the other. Words added with a right click are k
 
 ## Translation
 
-Mail is translated on this computer, by small models that each know one direction. None comes with
-the application, and it never downloads one: choose those you need. With Home Manager:
+Mail is translated on this computer, by small models. None comes with the application. Settings has a
+list of languages with a button to install each, which downloads its two models, to and from English,
+from [Hugging Face](https://huggingface.co/Helsinki-NLP). With Home Manager they can be declared
+instead, one direction at a time:
 
 ```nix
 programs.mailstronaut.translations = [ "fr-en" "en-fr" "en-it" ];
@@ -264,11 +266,11 @@ programs.mailstronaut.translations = [ "fr-en" "en-fr" "en-it" ];
 
 Two directions join through English, so the list above also translates French to Italian. A model
 takes 300 to 600 MB on disk, and about 1 GB of memory until it has been idle for three minutes.
-Available are English to and from French, Italian, Spanish, German, Portuguese and Dutch. To add
-another of the [OPUS-MT models](https://huggingface.co/Helsinki-NLP), pin it with
-`nix/add-translation.sh sv-en opus-mt-sv-en`. Without Home Manager, install
-`legacyPackages.<system>.translations.fr-en` of the flake, or put the files of a model in
-`mailstronaut/translation/fr-en` of an XDG data directory.
+
+Both ways install the same files, listed with their hashes in `assets/translations.json`. To add
+another of the OPUS-MT models to it: `nix/add-translation.sh sv-en opus-mt-sv-en`. Models installed
+from Settings are in `mailstronaut/translation` of the XDG data home, and only those can be removed
+there.
 
 A message in another language then has a line above it with a button to translate it (Alt+T), and
 the composer has one that translates what you wrote, or what you selected. Nothing is translated
@@ -278,12 +280,17 @@ unasked.
 
 People stand in the list with their initials. With `pictures.enabled = true`, or the switch in Settings,
 the picture they chose for their address stands there instead, if they have one at
-[Libravatar](https://www.libravatar.org) or Gravatar.
+[Libravatar](https://www.libravatar.org) or Gravatar. Otherwise the logo of their company does, if it
+publishes one in the way of [BIMI](https://bimigroup.org) and has mail refused that others send in
+its name.
 
 Libravatar is asked, and asks Gravatar itself, so only one party sees your network address. It is sent
 the SHA-256 of each address in the lists you look at. That hides an address it does not know, but not
 one it does: it can tell which of its members write to you. Answers are kept next to the mail for a
 month, so it does not learn when mail arrives. Turning the switch off deletes them.
+
+A logo is asked for once a month too, wherever the company says it is. That server sees your network
+address, but not which mail you have. The domain name server that you use sees the name of the company.
 
 A picture proves nothing about who sent a message, no more than the name beside it.
 

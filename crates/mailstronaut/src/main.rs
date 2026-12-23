@@ -162,7 +162,7 @@ fn run(
     let installed = runtime.handle().clone();
     runtime.spawn_blocking(move || {
         _ = mailstronaut_spelling::installed();
-        _ = translation::Translation::installed(&installed);
+        _ = translation::Translation::shared(&installed);
     });
     let root = data_folder();
     let faces = faces::Faces::new(

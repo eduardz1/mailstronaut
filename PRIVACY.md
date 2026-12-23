@@ -20,7 +20,9 @@ credentials or any usage data.
 - The web servers holding a message's remote images, only when you ask for that
   message's images to be loaded.
 - [Libravatar](https://www.libravatar.org), only if you turn on pictures of people. It is sent a hash of
-  the addresses in the lists you look at, from which it can tell those it knows.
+  the addresses in the lists you look at, from which it can tell those it knows. With the same switch,
+  the servers where companies that write to you keep their logo; they are sent nothing.
+- [Hugging Face](https://huggingface.co), only when you install a language for translation in Settings.
 
 There is no telemetry, advertising, crash reporting or analytics. Links open in
 your web browser, which has its own policy.

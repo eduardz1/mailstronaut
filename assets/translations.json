@@ -1,5 +1,6 @@
 {
   "de-en": {
+    "bytes": 299999667,
     "files": {
       "config.json": "sha256-iTaO926olYECXN9gXKrHW4oirywakOxXyKUAHxBTfus=",
       "pytorch_model.bin": "sha256-50PDBw9h9HfLYv6V7yyb4ud/PkiMtrgDD/ihnoKVyH0=",
@@ -11,6 +12,7 @@
     "revision": "1a922f3b32a8e809e17a47d4b32142d8105924e5"
   },
   "en-de": {
+    "bytes": 299971265,
     "files": {
       "config.json": "sha256-QceJDm9sH3LFxiZWnP5zmoNiCAlA7bsXR/JRc/VBZTs=",
       "pytorch_model.bin": "sha256-2gaDRLGwwg5tSo939I4GZGuQ1nkCkAaxhXnmiXcga90=",
@@ -22,6 +24,7 @@
     "revision": "6183067f769a302e3861815543b9f312c71b0ca4"
   },
   "en-es": {
+    "bytes": 467732963,
     "files": {
       "config.json": "sha256-QM8qeHdJJ82DdFFKc8lqP8IoV0j64bzf4Zfh3BzFRpI=",
       "model.safetensors": "sha256-HMDUVK7XE8zQe0y3gB8I9ywfiFx5xv120rDZnqDTzSs=",
@@ -33,6 +36,7 @@
     "revision": "8f4d4924189681076e9c642b2fd85278d793fd4d"
   },
   "en-fr": {
+    "bytes": 463564624,
     "files": {
       "config.json": "sha256-rDXeJ8FkVjekbTsvQQUjZe9Sp8I+FpcZYpOB9rH7Alw=",
       "model.safetensors": "sha256-XIi096Y5NLi+cjcrhmYeYWInwgvkt1YS7u59ypZJQhc=",
@@ -44,6 +48,7 @@
     "revision": "6e062862ced6f5622a589ab2aadc2a1d4978db78"
   },
   "en-it": {
+    "bytes": 466452956,
     "files": {
       "config.json": "sha256-WGHkBDm83jc6Fp8tFMSV0PlmJ21xiDdeBAJnFovezrI=",
       "model.safetensors": "sha256-XI4rTHwWH7MMtgmBjRhxAWl9BuXGJlcArfqREmR4ttE=",
@@ -55,6 +60,7 @@
     "revision": "592d2cfb0797867f1dd223e49141de051faa65c7"
   },
   "en-nl": {
+    "bytes": 318697547,
     "files": {
       "config.json": "sha256-1k/qq0PJHvZ/fHQ7pTn1IM5VSrzKhZ9noAsTRuAbtIw=",
       "pytorch_model.bin": "sha256-iy/5cCf5s1kEmE3KhQirYz3//E5Yx/vtt+sjbSqTejY=",
@@ -66,6 +72,7 @@
     "revision": "8aad73b34ff36c090e7fc8a2eb7e2e7cca235d31"
   },
   "en-pt": {
+    "bytes": 467219661,
     "files": {
       "config.json": "sha256-ynaxgY8GYAfpT7JRnAdSMgzuNqXUlHv370R3yEX+rMU=",
       "model.safetensors": "sha256-8XcuyX9stblCu2pVVaBCcpYKIopSP37UfiQBQjaqFxY=",
@@ -78,6 +85,7 @@
     "target": ">>por<<"
   },
   "es-en": {
+    "bytes": 579272928,
     "files": {
       "config.json": "sha256-ILz4BRki/IlqHa7WRaLToHkMxvvGmh7mgzx1jqiixnk=",
       "pytorch_model.bin": "sha256-y9HnCp617JWq8UBzGekaz74OGw1feFWz5PPP0kIrp+M=",
@@ -89,6 +97,7 @@
     "revision": "bf61da0ad53492bb780ec0b2c52981b9c95332e9"
   },
   "fr-en": {
+    "bytes": 463582171,
     "files": {
       "config.json": "sha256-rDXeJ8FkVjekbTsvQQUjZe9Sp8I+FpcZYpOB9rH7Alw=",
       "model.safetensors": "sha256-Hp1zwa8ZZgqtLgcz4S+NBnRetUx39IuuSDHjd8yvbW4=",
@@ -100,6 +109,7 @@
     "revision": "5fa3b3c9fa3bcd65fbf31206c3ec7419c9d9cd7d"
   },
   "it-en": {
+    "bytes": 577988698,
     "files": {
       "config.json": "sha256-9YQk4aFRXvjt4IWiBKmHdmXHzUtmgsNzT4o9bVA75Z8=",
       "pytorch_model.bin": "sha256-COKb6z/xI0FLOqpRYoCYbjKNud5eO3rIxklVzFDlHqI=",
@@ -111,6 +121,7 @@
     "revision": "5009c4525f89c23e195873e918ba6827777d1a27"
   },
   "nl-en": {
+    "bytes": 318721888,
     "files": {
       "config.json": "sha256-0Og91bdeFoDq2U5BZrOGv5ATIEVfBJQSDL9ikET+8bo=",
       "pytorch_model.bin": "sha256-cCQxiFML4wXq7kShIPx2ih9/UqutL3u0+HtwvU/ipsE=",
@@ -122,6 +133,7 @@
     "revision": "48af999f2c59b10c05ca6e008dcedc07677a9b15"
   },
   "pt-en": {
+    "bytes": 314348766,
     "files": {
       "config.json": "sha256-sRtUIgwopklmtRhk3Uv5aIqTXDtqGLurc4ENOR1qw58=",
       "pytorch_model.bin": "sha256-nXe7vUOiFJWeAn/8hxP74x+GCdFIJ/umRfE2HKIKbzo=",

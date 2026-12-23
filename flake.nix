@@ -83,7 +83,7 @@
           };
           # fetchCargoVendor hashes its staging output. Keep its source limited
           # to Cargo.lock so application edits do not change dependency inputs.
-          cargoHash = "sha256-zwdwlXDOH7chbPPQGigNUPD+rWyPEHXWrxZHgUaTLYY=";
+          cargoHash = "sha256-iTVZXN++uQZ56tAwUz3W8dL1pJZwwFmI3c2eZnSRqjg=";
           cargoDeps =
             (pkgs.rustPlatform.fetchCargoVendor {
               inherit pname version;
@@ -362,6 +362,8 @@
             __EGL_VENDOR_LIBRARY_FILENAMES = "${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json";
             MAILSTRONAUT_TEST_VULKAN_ICD = "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.${pkgs.stdenv.hostPlatform.parsed.cpu.name}.json";
             MAILSTRONAUT_ATSPI_LIBEXEC = "${pkgs.at-spi2-core}/libexec";
+            # Checks written in Python read the accessibility tree over D-Bus.
+            PYTHONPATH = "${pkgs.python3Packages.jeepney}/${pkgs.python3.sitePackages}";
             FONTCONFIG_FILE = "${pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; }}";
             nativeBuildInputs = old.nativeBuildInputs ++ [
               pkgs.sway-unwrapped

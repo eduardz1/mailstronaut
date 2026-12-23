@@ -637,6 +637,7 @@ impl ListDelegate for Rows {
                         .size_full()
                         .min_w_0()
                         .flex()
+                        .items_center()
                         .gap_2()
                         .pl_2()
                         .pr_4()

@@ -1,5 +1,6 @@
 //! The General page of Settings. Nothing changes until it is saved.
 
+mod languages;
 mod sections;
 pub mod values;
 mod writing;
@@ -45,6 +46,7 @@ pub struct Preferences {
     morning: Entity<TimeFieldState>,
     evening: Entity<TimeFieldState>,
     zone: Entity<ComboboxState<SearchableVec<SharedString>>>,
+    languages: Entity<languages::Languages>,
     /// The dictionaries on this computer.
     dictionaries: Vec<String>,
     _field_events: Vec<Subscription>,
@@ -110,8 +112,12 @@ impl Preferences {
                 }
             },
         ));
+        let languages = cx.new(|_| languages::Languages::new(runtime.handle().clone()));
+        // Its progress is shown on this page.
+        events.push(cx.observe(&languages, |_, _, cx| cx.emit(Event::Changed)));
         Self {
             runtime,
+            languages,
             lifetime,
             work: None,
             snapshot: Snapshot {
