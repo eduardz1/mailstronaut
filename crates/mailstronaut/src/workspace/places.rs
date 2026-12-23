@@ -258,9 +258,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        div()
+        let commands = div()
             .w_full()
-            .py_1()
             .flex()
             .items_center()
             .gap_1()
@@ -286,6 +285,19 @@ impl Workspace {
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.toggle_appearance(window, cx);
                     })),
-            )
+            );
+        div()
+            .w_full()
+            .py_1()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .children(self.updated().map(|updated| {
+                Label::new(updated)
+                    .px_2()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+            }))
+            .child(commands)
     }
 }

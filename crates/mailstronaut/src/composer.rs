@@ -494,7 +494,30 @@ impl Render for Composer {
         let narrow = Panes::of(window) == Panes::One;
         let main = self.draft.as_ref().map_or_else(
             || self.placeholder(cx).into_any_element(),
-            |draft| self.editor(draft, cx).into_any_element(),
+            |draft| {
+                let editor = self.editor(draft, cx);
+                if self.inline || narrow {
+                    return editor.into_any_element();
+                }
+                // Like the messages one reads, it lies on a sheet of its own.
+                div()
+                    .size_full()
+                    .p_5()
+                    .bg(cx.theme().sidebar)
+                    .child(
+                        div()
+                            .size_full()
+                            .max_w(px(860.))
+                            .mx_auto()
+                            .overflow_hidden()
+                            .rounded(cx.theme().radius_lg)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .bg(cx.theme().background)
+                            .child(editor),
+                    )
+                    .into_any_element()
+            },
         );
         div()
             .size_full()

@@ -12,12 +12,12 @@ that can be shown. Import everything through `gpui_kit`.
 
 | Part | Components |
 | --- | --- |
-| Window | `Root`, one `TitleBar` with Compose, refresh and the search, `Sidebar` with Settings and the light/dark button at its foot, `h_resizable`, `StatusBar`. Below 1060 px the sidebar becomes a `Sheet`; below 820 px the list and the message take turns. |
+| Window | `Root`, `h_resizable` and `Sidebar` with Settings and the light/dark button at its foot. Each pane has a `TitleBar` of its own with what belongs to it: Compose and refresh over the folders, the search over the list, the commands of the message over the message. Only the last one has the buttons of the window. `StatusBar` appears while there is something to say. Below 1120 px the sidebar becomes a `Sheet`; below 900 px the list and the message take turns. |
 | List of mail | `List` with a `ListDelegate`, sections for "Needs attention", dates, "Matches" and "Related"; `Avatar`, `Tag`, `Label`. |
-| Message | Blitz draws it ([RENDERING.md](RENDERING.md)). `Toolbar`, `Separator`, `DropdownMenu`, `Attachment`, `DescriptionList`; `Textarea` for "View as plain text". |
+| Message | Blitz draws it ([RENDERING.md](RENDERING.md)). Each lies on an outlined `GroupBox`. `Toolbar`, `Separator`, `DropdownMenu`, `Attachment`, `DescriptionList`; `Textarea` for "View as plain text". |
 | Search filters | `Popover` with a `Form` of `Input` and `DatePicker`. |
 | Writing | `Select` for the sender, `Input` with a list for recipients, `Textarea` with decorations for bold, italic and links. Kit has no rich text field, so `mailstronaut-mail/src/rich.rs` keeps the marks beside the text. |
-| Settings | `Settings` with its pages, fields and outlined groups; `Form`, `Combobox`, `TimeField`, `NumberInput`, `Switch`. Save and Discard stay outside the pages, so that a search cannot hide them. |
+| Settings | `Settings` with its pages, fields and outlined groups; `Form`, `Combobox`, `TimeField`, `NumberInput`, `Switch`. They take the place of the folders. Save and Discard stay outside the pages, so that a search cannot hide them. |
 | Reminders | `DropdownMenu` for the ready times, `DatePicker` with a time for others. Chrono decides what the time means, not the component. |
 | What went wrong | `Alert` while it lasts, `Notification` for what is over, `Empty` for nothing to show, `AlertDialog` before something that cannot be undone. |
 

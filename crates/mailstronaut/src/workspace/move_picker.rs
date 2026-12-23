@@ -146,13 +146,18 @@ impl Workspace {
         });
     }
 
-    pub(super) fn move_picker_control(&self) -> AnyElement {
-        let button = || {
-            Button::new("move-to")
-                .ghost()
+    /// With its name written out where there is room.
+    pub(super) fn move_picker_control(&self, written: bool) -> AnyElement {
+        let button = move || {
+            let button = Button::new("move-to")
                 .icon(AssetIcon::FolderInput)
                 .accessibility_label("Move to folder")
-                .tooltip("Move to folder")
+                .tooltip("Move to folder");
+            if written {
+                button.outline().label("Move")
+            } else {
+                button.ghost()
+            }
         };
         let Some(picker) = &self.move_picker else {
             return button().disabled(true).into_any_element();

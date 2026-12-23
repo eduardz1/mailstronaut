@@ -14,11 +14,10 @@ use gpui::component::{
     status_bar::StatusBar,
 };
 use gpui::{
-    Context, IntoElement, ParentElement as _, Styled as _, Task, Window, div,
-    prelude::FluentBuilder as _, px,
+    Context, ParentElement as _, Styled as _, Task, Window, div, prelude::FluentBuilder as _, px,
 };
 
-use super::{View, Workspace};
+use super::{Panes, View, Workspace};
 use crate::mail_sync::{Failure, Fetch, Update};
 
 const FIRST_MAIL_INTERVAL: Duration = Duration::from_secs(1);
@@ -186,37 +185,50 @@ impl Workspace {
             .map_or_else(|| account.to_owned(), |item| self.account_label(item))
     }
 
-    pub(super) fn status_line(&self, cx: &Context<Self>) -> impl IntoElement {
+    /// When mail was last looked for, as a person says it.
+    pub(super) fn updated(&self) -> Option<String> {
+        (!self.sync.updated.is_empty()).then(|| format!("Updated {}", self.sync.updated))
+    }
+
+    /// Below everything, only while there is something to say. The folders say when mail was
+    /// last looked for, where they are beside the mail.
+    pub(super) fn status_line(&self, panes: Panes, cx: &Context<Self>) -> Option<StatusBar> {
+        // The composer says what became of the draft in a line of its own.
+        if self.view == View::Compose {
+            return None;
+        }
         let queued = self
             .words
             .as_ref()
             .map_or(0, crate::mail_search::MailSearch::queued);
-        let status = if !self.status.is_empty() {
-            self.status.clone()
-        } else if self.sync.updated.is_empty() {
-            String::new()
+        let reading = queued > 0 && self.view == View::Mail && !self.query.trim().is_empty();
+        let history = self.history_line(cx);
+        let status = if self.status.is_empty() && panes != Panes::Three {
+            self.updated().unwrap_or_default()
         } else {
-            format!("Updated {}", self.sync.updated)
+            self.status.clone()
         };
-        StatusBar::new()
-            .px_4()
-            .text_xs()
-            .left(Label::new(status))
-            .when(
-                queued > 0 && self.view == View::Mail && !self.query.trim().is_empty(),
-                |bar| {
+        if status.is_empty() && !reading && history.is_none() && self.sync.partial.is_empty() {
+            return None;
+        }
+        Some(
+            StatusBar::new()
+                .px_4()
+                .text_xs()
+                .left(Label::new(status))
+                .when(reading, |bar| {
                     bar.left(Label::new(format!(
                         "Search is still reading {queued} messages"
                     )))
-                },
-            )
-            .children(self.sync.partial.iter().take(1).map(|account| {
-                Label::new(format!(
-                    "{}: some folders could not be updated. Trying again soon.",
-                    self.account_name(account)
-                ))
-            }))
-            .children(self.history_line(cx))
+                })
+                .children(self.sync.partial.iter().take(1).map(|account| {
+                    Label::new(format!(
+                        "{}: some folders could not be updated. Trying again soon.",
+                        self.account_name(account)
+                    ))
+                }))
+                .children(history),
+        )
     }
 
     /// One line, however many accounts are downloading, so that nothing moves around.

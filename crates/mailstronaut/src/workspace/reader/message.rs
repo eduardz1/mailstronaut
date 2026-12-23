@@ -61,9 +61,6 @@ impl Workspace {
             .w_full()
             .h(px(48.))
             .px_6()
-            .rounded(px(0.))
-            .border_t_1()
-            .border_color(cx.theme().border)
             .accessibility_label(format!(
                 "{} · {} · {}",
                 member.sender,
@@ -149,8 +146,7 @@ impl Workspace {
             .flatten();
         div()
             .w_full()
-            .border_t_1()
-            .border_color(cx.theme().border)
+            .pb_2()
             .child(self.reader_header(row, cx))
             .when_some(self.opened_message.as_ref(), |view, message| {
                 view.children(self.attention(cx))

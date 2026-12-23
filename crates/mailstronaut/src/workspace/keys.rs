@@ -96,6 +96,8 @@ impl Workspace {
             if this.view != View::Mail {
                 this.show_inbox(window, cx);
             }
+            // The search stands on top of the list.
+            this.uncover_list(window, cx);
             this.search.update(cx, |input, cx| input.focus(window, cx));
         }))
         .on_action(cx.listener(|this, _: &RefreshCache, window, cx| this.sync_now(window, cx)))

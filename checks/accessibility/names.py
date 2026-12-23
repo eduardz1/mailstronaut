@@ -102,7 +102,7 @@ with App() as app:
     say("settings are named and in order")
 
     # The panes are as wide as one makes them.
-    app.click("Inbox")
+    app.click("Back to mail")
     app.rows()
     left, top, width, height = app.find("Doctoral Office", ROW).box
     pointer("set", left + width + 8, top + 40)
@@ -129,6 +129,13 @@ with App() as app:
     key("Escape")
     app.gone("Correct deadline")
     say("Escape leaves a menu first, and then the message")
+
+    app.open("Thesis committee form due soon", "Please send your thesis committee form")
+    key("ctrl", "k")
+    app.focus("Search mail")
+    say("the search is found from an open message")
+    run("swaymsg", "output", "HEADLESS-1", "mode", "1440x900")
+    app.find("Compose")
 
     # Last, because a screen reader that stops turns names off for the whole desktop.
     if os.environ.get("MAILSTRONAUT_ORCA"):

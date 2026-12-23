@@ -14,9 +14,9 @@ use mailstronaut_core::store::{browse::Scope, folders::Folder};
 use super::{View, Workspace};
 
 /// Folders, list and message side by side need at least this.
-const THREE: Pixels = px(1060.);
+const THREE: Pixels = px(1120.);
 /// The list and a message with its whole toolbar side by side need at least this.
-const TWO: Pixels = px(820.);
+const TWO: Pixels = px(900.);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Panes {
@@ -43,7 +43,7 @@ impl Panes {
 
 impl Workspace {
     /// The name of what is shown, on the button that leads elsewhere.
-    fn place(&self) -> String {
+    pub(super) fn place(&self) -> String {
         match (&self.view, &self.scope) {
             (View::Compose, _) => "Drafts & outbox".into(),
             (View::Reminders, _) => "Reminders".into(),

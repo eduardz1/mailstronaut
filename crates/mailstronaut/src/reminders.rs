@@ -286,6 +286,8 @@ impl Reminders {
             .id(("reminder", index))
             .w_full()
             .max_w(px(760.))
+            .mx_auto()
+            .bg(cx.theme().background)
             .flex()
             .flex_wrap()
             .items_center()
@@ -401,17 +403,11 @@ impl Render for Reminders {
             .id("reminder-list")
             .size_full()
             .overflow_y_scroll()
-            .p_6()
+            .bg(cx.theme().sidebar)
+            .p_5()
             .flex()
             .flex_col()
             .gap_3()
-            .child(
-                div()
-                    .pb_1()
-                    .text_size(px(22.))
-                    .font_semibold()
-                    .child("Reminders"),
-            )
             .when_some(session.error.clone(), |view, error| {
                 view.child(Alert::error("reminder-error", error).on_close(cx.listener(
                     |this, _, _, cx| {

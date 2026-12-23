@@ -131,7 +131,7 @@ def sign_in(app):
     request = portal.choose(pathlib.Path("/"), lambda: app.click("Sign in with browser", BUTTON))
     provider.agree(request["uri"])
     app.find("Signed in")
-    app.click("Inbox", 91)
+    app.click("Back to mail")
 
 
 def arrives(app, subject, seconds=20):
