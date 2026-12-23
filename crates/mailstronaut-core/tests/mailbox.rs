@@ -8,6 +8,7 @@ use mailstronaut_core::store::{
     CacheCleared, Error, Store,
     backfill::Pass,
     mailbox::{Flags, Folder, FolderRole, GmailId, Membership, UidSnapshot},
+    moves::Source,
     reminders::Schedule,
 };
 
@@ -576,7 +577,7 @@ fn clearing_the_cache_keeps_what_the_user_owns_and_restarts_every_history_pass()
         })
         .expect("reminder");
     store
-        .queue_move("a", moving, None, "Archive", CACHE_CONTEXT)
+        .queue_move("a", moving, Source::Inbox, "Archive", CACHE_CONTEXT)
         .expect("queued move");
     store
         .save_backfill(
@@ -681,7 +682,7 @@ fn explicit_age_eviction_keeps_local_state_and_queues_index_removals() {
     let unrelated = cache(&other, 1, 100, "unrelated", false);
     let pending = cache(&inbox, 5, 100, "pending", false);
     store
-        .queue_move("a", pending, None, "Archive", CACHE_CONTEXT)
+        .queue_move("a", pending, Source::Inbox, "Archive", CACHE_CONTEXT)
         .expect("queued move");
     store
         .schedule_reminder(&Schedule {

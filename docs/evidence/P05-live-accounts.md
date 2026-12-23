@@ -14,8 +14,8 @@ afterwards. Screenshots of these runs contain private mail and were not kept.
 | Read mark reaches the server | ok | ok | ok | ok |
 | Star reaches the server | ok | not tried | ok | not tried |
 | Archive | not tried | ok, folder created | ok, folder created | ok, to All Mail |
-| Send and receive files | not tried | ok | ok | not tried |
-| Forward with files | not tried | received | sent | not tried |
+| Send and receive files | ok | ok | ok | not tried |
+| Forward with files | received | received and sent | sent | not tried |
 | Move or delete | ok | ok | ok | ok |
 | Undo before it is sent | not tried | not tried | ok | not tried |
 
@@ -77,3 +77,17 @@ after updating click positions that an earlier header redesign had moved.
 ![Recipient suggestions](artifacts/P07-recipient-suggestions.png)
 
 ![Google registration](artifacts/P05-google-registration.png)
+
+## Attachments on iCloud — 23 December 2026
+
+The same three files went from iCloud to INRIA and were forwarded back, again with an empty profile
+holding only these two accounts and one day of mail. Every copy had the bytes and the type of the
+original, and each account kept one copy in Sent. The four test messages were moved to Trash through
+the app and both servers confirmed it.
+
+This run found and fixed:
+
+- In the list of a whole account, Archive, Trash and Move did nothing for mail that is only in Sent
+  or another folder, because they looked for a copy in the inbox.
+- While the files of a forwarded message were being copied, the composer said that no draft was
+  open.

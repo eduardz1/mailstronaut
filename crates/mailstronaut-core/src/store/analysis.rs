@@ -477,6 +477,7 @@ mod tests {
 
     use super::super::browse::Scope;
     use super::super::mailbox::{Flags, Membership};
+    use super::super::moves::Source;
     use super::*;
 
     const CONTEXT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -784,7 +785,7 @@ mod tests {
             .expect("role");
         fixture
             .store
-            .queue_move("a", id, None, "Archive", CONTEXT)
+            .queue_move("a", id, Source::Inbox, "Archive", CONTEXT)
             .expect("move");
         assert_eq!(group(&fixture, 1_000), Vec::<i64>::new());
     }

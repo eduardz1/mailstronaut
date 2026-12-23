@@ -14,7 +14,7 @@ use gpui::{
     Window, div, px,
 };
 use mailstronaut_core::{
-    store::{self, browse::Scope, mailbox::FolderRole},
+    store::{self, browse::Scope, mailbox::FolderRole, moves::Source},
     worker::{Error, Handle},
 };
 use mailstronaut_mail::imap::FlagChange;
@@ -335,8 +335,9 @@ impl Workspace {
             return;
         }
         let source = match &self.scope {
-            Scope::Folder { folder, .. } => Some(*folder),
-            _ => None,
+            Scope::Folder { folder, .. } => Source::Folder(*folder),
+            Scope::Inbox => Source::Inbox,
+            Scope::Account(_) | Scope::Kept => Source::Anywhere,
         };
         let revision = self.declaration.revision();
         let generation = self.reading_generation;
