@@ -33,19 +33,20 @@ With real accounts:
 - [x] Attachments sent, received and forwarded with Gmail, iCloud, INRIA and UPPA.
 - [x] An invitation from Google Calendar, whose organiser sees the answer.
 - [ ] The same with an invitation from Outlook.
-- [ ] What happens when consent at Google was withdrawn or has expired.
+- [x] What happens when consent at Google was withdrawn or has expired. Tried with a server of our own that
+  forgets the consent, not with Google.
 
-On a real desktop. All of this passes in a private test session only, with the dialogs of GTK for files:
+On a real desktop. What is open here passes in a private test session only, with the dialogs of GTK for files:
 
 - [ ] Saving, opening and attaching files, "Open in calendar" and exporting the settings, through the
   portals of the desktop; also when the user cancels.
-- [ ] A keyring that is still locked after login.
+- [x] A keyring that is still locked after login. Tried with the keyring and the dialog of GNOME.
 - [ ] Reminders: the buttons of the notification, notifications that are switched off, waking from
   sleep, starting at login.
-- [ ] A clicked notification or `mailto:` link brings the window to the front. GPUI can only ask for
-  attention so far, so the desktop may not do it.
-- [ ] Reopening the window. In the test session GPUI crashes if the keyboard has no keymap
-  (`gpui_platform_linux`, `wayland/client.rs`).
+- [ ] A clicked notification or `mailto:` link brings the window to the front. It may take the focus
+  when it was closed. When it is open, GPUI can only ask for attention, so the desktop may not do it.
+- [x] Reopening the window, also while a keyboard has no layout yet. The packages carry a
+  [correction of GPUI](../third-party/README.md) for that.
 
 Flatpak:
 
@@ -53,8 +54,8 @@ Flatpak:
   ([flatpak/README.md](../flatpak/README.md)).
 - [x] In the sandbox: adding an account, the keyring, files, running in the background, the local model, and a
   configuration that is read-only.
-- [ ] In the sandbox: notifications, signing in to Google in the browser, and a desktop that refuses to let it
-  run in the background.
+- [x] In the sandbox: notifications, signing in with the browser, and a desktop that refuses to let it run in the
+  background. A stand-in answered for the desktop, the browser and Google.
 
 For the release:
 
