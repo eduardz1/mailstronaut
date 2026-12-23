@@ -24,6 +24,20 @@ async fn activate(
         .deserialize()
 }
 
+/// A question reaches the running application, and its refusal comes back as it was put.
+async fn questions(primary: &Primary) {
+    let search = || super::ask(r#"{"search":{}}"#.into());
+    search().await.expect_err("nobody answers yet");
+    let runtime = std::sync::Arc::new(tokio::runtime::Runtime::new().expect("runtime"));
+    let indexes = crate::indexes::Indexes::new(runtime.clone(), None);
+    let (desk, _drafts) = Desk::new(runtime.clone(), indexes);
+    primary.serve(desk).await.expect("served");
+    let refused = search().await.expect_err("no mail is open");
+    assert!(refused.contains("has not opened the mail"), "{refused}");
+    // The connection keeps the desk, and a runtime may not end inside another one.
+    core::mem::forget(runtime);
+}
+
 struct Unresponsive;
 
 #[zbus::interface(name = "org.freedesktop.Application")]
@@ -36,6 +50,7 @@ impl Unresponsive {
 
 /// Another application's mail link reaches the running window, and nothing else does.
 async fn mail_links(primary: &Primary, client: &Connection) {
+    questions(primary).await;
     let (links, events) = (primary.links(), primary.activations());
     let open = async |uri: &str| {
         client

@@ -35,3 +35,17 @@ The models are OPUS-MT, one per direction, at pinned revisions and hashes in `ni
 
 A message takes one to three seconds, and the first one a second more. Formal closing phrases come out
 literally, through English even oddly: "l'espressione dei nostri illustri saluti".
+
+## Assistants (23 December 2026)
+
+- `cargo test -p mailstronaut assistant` checks, over a private store, that nothing is told unless it is
+  allowed, search by words, sender, day and account without Junk, that reading leaves mail unread, that an
+  answer is a draft with recipient, quotation and signature and nothing is queued, and that a change to a
+  draft is left to the editor. The private session bus test carries a question and a refusal.
+- In a private native Wayland session with synthetic mail, a client of the protocol talked to
+  `mailstronaut mcp`: refused until it was allowed in Settings, then it searched, read a conversation of
+  five messages and wrote an answer, which opened in the composer. A second call rewrote it there, and
+  Ctrl+Z brought the first version back. Send put it in the outbox. That session has no outgoing server,
+  so delivery was not part of this. With the window closed and the application in the background it still
+  answered, and the draft opened the window.
+  ![An answer written by an assistant](artifacts/p12-languages/assistant.png)

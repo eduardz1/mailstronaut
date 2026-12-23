@@ -57,6 +57,7 @@ struct Values {
     evening: String,
     priority: bool,
     spelling: bool,
+    assistants: bool,
     /// Names of the dictionaries in use, or every one.
     dictionaries: Option<Vec<String>>,
     /// The language to read mail in, or none for that of the desktop.
@@ -83,6 +84,7 @@ impl Values {
             evening: config.reminders.evening.clone(),
             priority: config.priority.enabled,
             spelling: config.spelling.enabled,
+            assistants: config.assistants.enabled,
             dictionaries: config.spelling.dictionaries.clone(),
             into: config.translation.into.clone().unwrap_or_default(),
         }
@@ -160,6 +162,12 @@ impl Values {
         }
         if self.priority != baseline.priority {
             native::merge(&mut patch, json!({"priority": {"enabled": self.priority}}));
+        }
+        if self.assistants != baseline.assistants {
+            native::merge(
+                &mut patch,
+                json!({"assistants": {"enabled": self.assistants}}),
+            );
         }
         if self.spelling != baseline.spelling {
             native::merge(&mut patch, json!({"spelling": {"enabled": self.spelling}}));
@@ -700,6 +708,21 @@ impl Preferences {
                 })
                 .keywords(KEYWORDS),
             )
+    }
+
+    pub fn assistants(view: &Entity<Self>, cx: &App) -> SettingGroup {
+        let disabled = !view.read(cx).editable() || view.read(cx).busy();
+        let (enabled, set_enabled) =
+            Self::bind(view, |v| v.assistants, |v, value| v.assistants = value);
+        SettingGroup::new().title("Assistants").item(
+            SettingItem::new(
+                "Let assistants on this computer read mail",
+                SettingField::switch(enabled, set_enabled),
+            )
+            .description("Programs such as Claude Code can search and read your mail and leave drafts, through \"mailstronaut mcp\". They cannot send, move or delete anything. An assistant that runs online sends what it reads to its provider.")
+            .keywords(["assistant", "MCP", "Claude", "LLM", "AI"])
+            .disabled(disabled),
+        )
     }
 
     pub fn spelling(view: &Entity<Self>, cx: &App) -> SettingGroup {

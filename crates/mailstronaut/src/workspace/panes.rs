@@ -48,7 +48,7 @@ impl Workspace {
             (View::Compose, _) => "Drafts & outbox".into(),
             (View::Reminders, _) => "Reminders".into(),
             (View::Accounts, _) => "Settings".into(),
-            (View::Inbox, Scope::Inbox) => "Inbox".into(),
+            (View::Inbox, Scope::Inbox | Scope::Kept) => "Inbox".into(),
             (View::Inbox, Scope::Account(id)) => self
                 .declaration
                 .active()

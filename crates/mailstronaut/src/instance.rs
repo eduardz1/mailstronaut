@@ -9,12 +9,17 @@ use async_channel::{Receiver, Sender, TrySendError};
 use mailstronaut_core::mailto::Mailto;
 use zbus::{Connection, OwnedVariant, Variant, fdo};
 
+use crate::assistant::Desk;
+
 const NAME: &str = include_str!("../../../assets/app-id");
 const PATH: &str = "/io/github/eduardz1/Mailstronaut";
 const INTERFACE: &str = "org.freedesktop.Application";
 const PROFILE_KEY: &str = "io.github.eduardz1.Mailstronaut.profile";
 const BACKGROUND_KEY: &str = "io.github.eduardz1.Mailstronaut.background";
+const ASSISTANT: &str = "io.github.eduardz1.Mailstronaut.Assistant";
 const TIMEOUT: Duration = Duration::from_secs(10);
+/// A first search loads the language model.
+const ANSWER: Duration = Duration::from_secs(60);
 
 /// Mail links waiting for the window. More than this at once is not a person clicking.
 const MOST_LINKS: usize = 8;
@@ -42,6 +47,15 @@ impl Primary {
     pub fn disconnected(&self) -> impl std::future::Future<Output = ()> + 'static {
         let connection = self.connection.clone();
         async move { connection.closed().await }
+    }
+
+    /// Answer the assistants on this computer, as far as the configuration allows.
+    pub async fn serve(&self, desk: Desk) -> zbus::Result<()> {
+        self.connection
+            .object_server()
+            .at(PATH, Assistant(desk))
+            .await
+            .map(drop)
     }
 
     /// Refuse new requests and release ownership after the UI has stopped.
@@ -116,6 +130,41 @@ impl Application {
             fdo::Error::LimitsExceeded("Mailstronaut is busy with other links.".into())
         })?;
         self.raise()
+    }
+}
+
+struct Assistant(Desk);
+
+#[zbus::interface(name = "io.github.eduardz1.Mailstronaut.Assistant")]
+impl Assistant {
+    async fn ask(&self, request: String) -> fdo::Result<String> {
+        self.0.ask(request).await.map_err(fdo::Error::Failed)
+    }
+}
+
+/// Ask the running application a question for an assistant.
+pub async fn ask(request: String) -> Result<String, String> {
+    let connection = zbus::connection::Builder::session()
+        .method_timeout(ANSWER)
+        .build()
+        .await
+        .map_err(|_| "The session bus is unavailable.")?;
+    let answer = connection
+        .call_method(Some(NAME), PATH, Some(ASSISTANT), "Ask", &(request,))
+        .await;
+    match answer {
+        Ok(answer) => answer
+            .body()
+            .deserialize()
+            .map_err(|_| "Mailstronaut gave no usable answer.".into()),
+        Err(zbus::Error::FDO(error)) => Err(match *error {
+            fdo::Error::Failed(reason) => reason,
+            fdo::Error::ServiceUnknown(_) => {
+                "Mailstronaut is not running. Ask the user to open it.".into()
+            }
+            _ => "Mailstronaut did not answer. Try again.".into(),
+        }),
+        Err(_) => Err("Mailstronaut did not answer. Try again.".into()),
     }
 }
 

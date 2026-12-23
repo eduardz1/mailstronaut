@@ -37,7 +37,7 @@ use mailstronaut_core::{
     reminders::When,
     reply::Kind,
     store::analysis::PriorityItem,
-    store::browse::{FilteredPage, Scope, SearchFilter},
+    store::browse::{Scope, SearchFilter},
     store::mailbox::{Cursor, Folder, FolderRole},
     worker::{Handle, Worker},
 };
@@ -165,6 +165,8 @@ pub enum PendingOpen {
     Reminder(mailstronaut_core::store::reminders::Reminder),
     /// Another application, such as a browser, opened a mail link.
     Compose(Mailto),
+    /// An assistant left a draft.
+    Draft(crate::assistant::Prepared),
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -259,6 +261,8 @@ pub struct Workspace {
     /// Fuzzy search once the store is open; literal search answers until then.
     fuzzy: Option<crate::mail_search::MailSearch>,
     meaning: Option<crate::mail_semantic::Meaning>,
+    indexes: crate::indexes::Indexes,
+    desk: crate::assistant::Desk,
     search_pause: Task<()>,
     /// Only while `priority.enabled` is set in the configuration.
     priority: Option<crate::mail_priority::PriorityEngine>,
@@ -287,14 +291,7 @@ impl Drop for Workspace {
 }
 
 const SEARCH_PAUSE: Duration = Duration::from_millis(200);
-fn related_intent(query: &str) -> bool {
-    !query.trim().is_empty()
-        && !query.contains('"')
-        && !query.split_whitespace().any(|word| {
-            let word = word.to_ascii_lowercase();
-            word.starts_with("from:") || word.starts_with("subject:")
-        })
-}
+
 /// An error as a person would write it: these come from several libraries' worth of habits.
 fn sentence(error: &str) -> String {
     let mut letters = error.trim().trim_end_matches('.').chars();
@@ -409,108 +406,6 @@ async fn priority_rows(
     })
 }
 
-/// A page of conversations: through the search index when there is a query and it can
-/// answer, and otherwise through the store's own literal search.
-async fn conversation_rows(
-    store: &Handle,
-    fuzzy: Option<&crate::mail_search::MailSearch>,
-    accounts: Vec<String>,
-    scope: Scope,
-    query: String,
-    after: Option<Cursor>,
-    filter: SearchFilter,
-) -> Result<(Vec<mailstronaut_core::store::conversations::Summary>, bool), String> {
-    let hits = match fuzzy {
-        Some(search) if !query.trim().is_empty() => {
-            // The number of hits is bounded, so other accounts must not use them up.
-            let searched = match &scope {
-                Scope::Inbox => accounts.clone(),
-                Scope::Account(account) | Scope::Folder { account, .. } => vec![account.clone()],
-            };
-            search
-                .filtered_hits(
-                    query.clone(),
-                    searched,
-                    mailstronaut_search::Filter {
-                        received_from: filter.received_from,
-                        received_before: filter.received_before,
-                        sender: filter.sender.clone(),
-                        originals: Some(Arc::new(
-                            store
-                                .search_scope(accounts.clone(), scope.clone())
-                                .await
-                                .map_err(|error| error.to_string())?,
-                        )),
-                    },
-                )
-                .await
-        }
-        _ => None,
-    };
-    let ranked = hits.is_some();
-    let excerpt = BodyExcerpt::for_words(&query);
-    let mut rows = if !filter.is_empty() {
-        store
-            .filtered_conversation_page(FilteredPage {
-                accounts,
-                scope,
-                query,
-                hits,
-                filter,
-                after,
-                limit: 100,
-            })
-            .await
-    } else if let Some(hits) = hits {
-        store
-            .ranked_conversation_page(accounts, scope, hits, after, 100)
-            .await
-    } else {
-        store
-            .conversation_page(accounts, scope, query, after, 100)
-            .await
-    }
-    .map_err(|error| error.to_string())?;
-    if let Some(excerpt) = excerpt {
-        crate::mail_search::attach_body_excerpts(store, &mut rows, excerpt.words()).await;
-    }
-    Ok((rows, ranked))
-}
-
-/// Conversations about what the query says, in whatever words or language, best first.
-async fn related_rows(
-    store: &Handle,
-    meaning: &crate::mail_semantic::Meaning,
-    accounts: Vec<String>,
-    scope: Scope,
-    query: String,
-    filter: SearchFilter,
-) -> Option<Vec<Row>> {
-    let found = meaning
-        .hits(
-            query.clone(),
-            store.clone(),
-            accounts.clone(),
-            scope.clone(),
-            filter.clone(),
-        )
-        .await?;
-    let page = FilteredPage {
-        accounts,
-        scope,
-        query,
-        hits: Some(found.ids),
-        filter,
-        after: None,
-        limit: STORE_PAGE,
-    };
-    let rows = store
-        .revisioned_conversation_page(page, found.sources)
-        .await
-        .ok()?;
-    Some(rows.into_iter().map(Row::from).collect())
-}
-
 /// Resolve only groups that vanished from the loaded prefix. Any displayed row can
 /// become the selection or scroll anchor while the background refresh is running.
 async fn merged_row_aliases(
@@ -565,7 +460,7 @@ async fn conversation_prefix(
         let (batch, ranked) = tokio::select! {
             biased;
             () = cancel.cancelled() => return Err("Local query cancelled.".into()),
-            result = conversation_rows(handle, fuzzy, accounts.clone(), scope.clone(), query.clone(), after, filter.clone()) => result?,
+            result = crate::indexes::conversation_rows(handle, fuzzy, accounts.clone(), scope.clone(), query.clone(), after, filter.clone()) => result?,
         };
         if batch.iter().any(|row| {
             rows.iter().any(
@@ -863,6 +758,8 @@ impl Workspace {
             preview_cancel: None,
             web_images: WebImages::Left,
             previews: services.previews,
+            indexes: services.indexes,
+            desk: services.desk,
             search,
             filters,
             filter: SearchFilter::default(),
@@ -1014,7 +911,7 @@ impl Workspace {
                                     .map(|account| account.id.clone())
                                     .collect();
                                 if match &this.scope {
-                                    Scope::Inbox => false,
+                                    Scope::Inbox | Scope::Kept => false,
                                     Scope::Account(account) | Scope::Folder { account, .. } => {
                                         !this.accounts.contains(account)
                                     }
@@ -1343,20 +1240,10 @@ impl Workspace {
         if self.meaning.is_some() {
             return;
         }
-        let (Some(store), Some(directories), Some(model)) = (
-            self.handle(),
-            directories::BaseDirs::new(),
-            self.local_model(),
-        ) else {
+        let Some(engine) = self.handle().and_then(|store| self.indexes.meaning(&store)) else {
             return;
         };
-        let (engine, mut changed) = crate::mail_semantic::Meaning::start(
-            self.runtime.handle(),
-            directories.data_local_dir().join("mailstronaut/meaning"),
-            model,
-            store,
-            self.lifetime.child_token(),
-        );
+        let mut changed = engine.changes();
         self.meaning = Some(engine);
         cx.spawn_in(window, async move |this, cx| {
             // Only Settings shows this, and a number that races upwards helps nobody.
@@ -1383,20 +1270,9 @@ impl Workspace {
         if self.fuzzy.is_some() {
             return;
         }
-        let (Some(store), Some(directories)) = (self.handle(), directories::BaseDirs::new()) else {
+        let Some(index) = self.handle().and_then(|store| self.indexes.words(&store)) else {
             return;
         };
-        // A sibling of the mail store, which is the only source of what is in it.
-        let directory = directories
-            .data_local_dir()
-            .join("mailstronaut")
-            .join("search");
-        let index = crate::mail_search::MailSearch::start(
-            &self.runtime,
-            directory,
-            store,
-            self.lifetime.child_token(),
-        );
         let mut progress = index.progress();
         self.fuzzy = Some(index);
         cx.spawn_in(window, async move |this, cx| {
@@ -1661,7 +1537,9 @@ impl Workspace {
     fn find_related(&self, window: &Window, cx: &mut Context<Self>) {
         let (Some(handle), Some(meaning)) = (
             self.handle(),
-            self.meaning.clone().filter(|_| related_intent(&self.query)),
+            self.meaning
+                .clone()
+                .filter(|_| crate::indexes::related_intent(&self.query)),
         ) else {
             self.list.update(cx, |list, _| {
                 list.delegate_mut().related.clear();
@@ -1680,7 +1558,7 @@ impl Workspace {
         let job = self
             .runtime
             .spawn(cancel.run_until_cancelled_owned(async move {
-                related_rows(&handle, &meaning, accounts, scope, query, filter).await
+                crate::indexes::related(&handle, &meaning, accounts, scope, query, filter).await
             }));
         cx.spawn_in(window, async move |this, cx| {
             let rows = job.await.ok().flatten().flatten().unwrap_or_default();
@@ -1688,7 +1566,8 @@ impl Workspace {
                 if generation == this.query_generation {
                     this.list.update(cx, |list, cx| {
                         list.delegate_mut().relating = false;
-                        list.delegate_mut().relate(rows);
+                        list.delegate_mut()
+                            .relate(rows.into_iter().map(Row::from).collect());
                         cx.notify();
                     });
                     this.status = this.page_status(this.browse.loaded, cx);
@@ -2022,6 +1901,7 @@ impl Workspace {
         self.start_priority(config, window, cx);
         self.sync = sync_view::Status::default();
         let handle = self.handle();
+        self.desk.configure(config, handle.clone());
         self.sync_session.update(cx, |session, cx| {
             session.set_window_active(window.is_window_active());
             session.configure(config, handle, cx);
@@ -2030,12 +1910,7 @@ impl Workspace {
     }
 
     fn wake_cache_indexes(&self) {
-        if let Some(search) = &self.fuzzy {
-            search.wake();
-        }
-        if let Some(meaning) = &self.meaning {
-            meaning.wake();
-        }
+        self.indexes.wake();
         if let Some(priority) = &self.priority {
             priority.wake();
         }
@@ -2233,6 +2108,7 @@ impl Workspace {
         window.activate_window();
         match target {
             PendingOpen::Compose(link) => self.compose_link(link, None, window, cx),
+            PendingOpen::Draft(draft) => self.show_prepared(draft, window, cx),
             PendingOpen::Mail(click) => {
                 if !self.accounts.contains(&click.account) {
                     return;
@@ -2371,6 +2247,45 @@ impl Workspace {
         self.show_compose(cx);
         self.composer.update(cx, |composer, cx| {
             composer.compose_link(link, account, window, cx);
+        });
+    }
+
+    /// Show what an assistant wrote, but not in the place of what the user is writing.
+    fn show_prepared(
+        &mut self,
+        draft: crate::assistant::Prepared,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.accounts.contains(&draft.account) {
+            return;
+        }
+        let composer = self.composer.read(cx);
+        if composer.busy() && draft.change.is_some() {
+            say(
+                "A message is being sent, so your assistant's change was not made.",
+                window,
+                cx,
+            );
+            return;
+        }
+        let writing = composer.is_writing(window, cx);
+        // A change was asked for, so it is no surprise.
+        if composer.busy() || writing && draft.change.is_none() {
+            self.composer
+                .update(cx, |composer, cx| composer.refresh_lists(cx));
+            window.push_notification(
+                Notification::info("Your assistant left a draft in Drafts & outbox."),
+                cx,
+            );
+            return;
+        }
+        // An answer being written below its conversation stays there.
+        if !self.answering(cx) || !self.composer.read(cx).holds(&draft.id) {
+            self.show_compose(cx);
+        }
+        self.composer.update(cx, |composer, cx| {
+            composer.open_changed(draft, window, cx);
         });
     }
 
@@ -2536,7 +2451,7 @@ impl Workspace {
         let job = self.runtime.spawn(async move {
             tokio::select! {
                 () = cancel.cancelled() => Err("Local query cancelled.".to_owned()),
-                result = conversation_rows(&handle, fuzzy.as_ref(), accounts, scope, query, after, filter) =>
+                result = crate::indexes::conversation_rows(&handle, fuzzy.as_ref(), accounts, scope, query, after, filter) =>
                     result,
             }
         });
@@ -2668,6 +2583,10 @@ impl Workspace {
                 .group(crate::preferences::Preferences::translation(
                     &self.preferences,
                     crate::translation::Translation::installed(self.runtime.handle()).as_deref(),
+                    cx,
+                ))
+                .group(crate::preferences::Preferences::assistants(
+                    &self.preferences,
                     cx,
                 ))
                 .group(crate::preferences::Preferences::times(
@@ -3104,7 +3023,7 @@ impl Workspace {
             (account.clone(), folder, true)
         };
         let targets: Vec<_> = match &self.scope {
-            Scope::Inbox => config.accounts.iter().map(inbox_of).collect(),
+            Scope::Inbox | Scope::Kept => config.accounts.iter().map(inbox_of).collect(),
             Scope::Account(id) => config
                 .accounts
                 .iter()
@@ -3188,15 +3107,7 @@ impl Workspace {
                 let notice = match result {
                     Ok((progress, downloaded, failure)) => {
                         this.older_reached.extend(progress);
-                        if let Some(search) = &this.fuzzy {
-                            search.wake();
-                        }
-                        if let Some(meaning) = &this.meaning {
-                            meaning.wake();
-                        }
-                        if let Some(priority) = &this.priority {
-                            priority.wake();
-                        }
+                        this.wake_cache_indexes();
                         failure.unwrap_or_else(|| match downloaded {
                             0 => "There is no older mail on the server.".to_owned(),
                             1 => "Fetched 1 older message.".to_owned(),

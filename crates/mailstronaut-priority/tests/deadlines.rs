@@ -53,6 +53,11 @@ fn stated_deadlines_are_found_in_english_french_and_italian() {
             "Votre dossier doit être déposé avant le 15 novembre.",
             date(11, 15),
         ),
+        // A penalty has a percentage as well, and is no sale.
+        (
+            "Merci de nous les transmettre avant le 30 novembre 2026, faute de quoi une majoration de 10 % pourra être appliquée.",
+            date(11, 30),
+        ),
         ("Date limite : 15 novembre 2026", date(11, 15)),
         ("Date limite de dépôt : 20 novembre", date(11, 20)),
         ("Répondez au plus tard le 1er décembre.", date(12, 1)),
@@ -108,6 +113,8 @@ fn dates_without_a_deadline_are_not_deadlines() {
         // Marketing and deliveries use the same words as obligations.
         "Sale ends by Friday, 50% off everything.",
         "Offer expires on 30 November.",
+        "Everything -30% before Friday.",
+        "20 % de remise avant le 30 novembre.",
         "Your order will arrive by Friday.",
         "Offre valable jusqu'au 30 novembre.",
         "La spedizione arriverà entro venerdì.",

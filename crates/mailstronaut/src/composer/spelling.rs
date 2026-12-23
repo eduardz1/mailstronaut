@@ -96,7 +96,14 @@ impl Composer {
         let own = self.identities.iter().map(|identity| &identity.from);
         let changed = speller
             .borrow_mut()
-            .set_names(people.into_iter().chain(own).map(String::as_str));
+            // What a subject begins with is no name, and no mistake either.
+            .set_names(
+                people
+                    .into_iter()
+                    .chain(own)
+                    .map(String::as_str)
+                    .chain(["Re Fwd"]),
+            );
         if changed {
             self.show_spelling(cx);
         }

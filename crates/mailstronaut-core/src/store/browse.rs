@@ -21,24 +21,34 @@ pub enum Scope {
         /// Local folder identity belonging to that account.
         folder: i64,
     },
+    /// Every folder of every enabled account, without Junk and Trash.
+    Kept,
 }
 impl Scope {
+    /// What a folder `f` must be, for the last of [`Scope::parts`] as this parameter.
+    pub(super) fn wanted(parameter: &str) -> String {
+        format!(
+            "CASE {parameter} WHEN 0 THEN 1 WHEN 1 THEN f.is_inbox=1 ELSE COALESCE(f.role,'') NOT IN ('junk','trash') END"
+        )
+    }
+
     pub(super) fn parts<'a>(
         &'a self,
         accounts: &[String],
-    ) -> Result<(Option<&'a str>, Option<i64>, bool), Error> {
-        let (account, folder, inbox) = match self {
-            Self::Inbox => (None, None, true),
-            Self::Account(account) => (Some(account.as_str()), None, false),
+    ) -> Result<(Option<&'a str>, Option<i64>, u8), Error> {
+        let (account, folder, wanted) = match self {
+            Self::Inbox => (None, None, 1),
+            Self::Account(account) => (Some(account.as_str()), None, 0),
             Self::Folder { account, folder } if *folder > 0 => {
-                (Some(account.as_str()), Some(*folder), false)
+                (Some(account.as_str()), Some(*folder), 0)
             }
             Self::Folder { .. } => return Err(Error::InvalidInput),
+            Self::Kept => (None, None, 2),
         };
         if account.is_some_and(|account| !accounts.iter().any(|enabled| enabled == account)) {
             return Err(Error::InvalidInput);
         }
-        Ok((account, folder, inbox))
+        Ok((account, folder, wanted))
     }
 }
 
@@ -113,7 +123,8 @@ fn search_expression(input: &str) -> Result<Option<String>, Error> {
 fn scoped_copies(message: &str, account: &str) -> String {
     format!(
         "effective_memberships s JOIN folders f ON f.id=s.folder_id AND f.account_id=s.account_id AND f.uidvalidity=s.uidvalidity
-         WHERE s.message_id={message} AND s.account_id={account} AND (?6 IS NULL OR f.id=?6) AND (?8=0 OR f.is_inbox=1)"
+         WHERE s.message_id={message} AND s.account_id={account} AND (?6 IS NULL OR f.id=?6) AND {}",
+        Scope::wanted("?8")
     )
 }
 
@@ -193,6 +204,7 @@ const RANKED_PAGE: PageQuery = PageQuery {
 };
 impl PageQuery {
     fn sql(&self) -> String {
+        let wanted = Scope::wanted("?8");
         format!("
 WITH {hits}inbox AS (
  SELECT m.id,m.account_id,m.subject,m.sender,m.preview,m.received_at,m.files,MIN(s.seen) AS seen,MAX(s.starred) AS starred,MAX(f.is_inbox) AS inbox,
@@ -203,7 +215,7 @@ WITH {hits}inbox AS (
  {join}
  WHERE m.account_id IN (SELECT value FROM json_each(?1))
  AND (?5 IS NULL OR m.account_id=?5) AND (?6 IS NULL OR f.id=?6)
- AND (?8=0 OR f.is_inbox=1) GROUP BY m.id
+ AND {wanted} GROUP BY m.id
 ), tagged AS (
  SELECT i.*,cm.conversation_id AS conversation,COALESCE(cm.conversation_id,-i.id) AS group_key
  FROM inbox i LEFT JOIN conversation_members cm ON cm.account_id=i.account_id AND cm.message_id=i.id

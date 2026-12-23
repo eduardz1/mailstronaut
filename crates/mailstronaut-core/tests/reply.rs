@@ -309,3 +309,21 @@ fn a_signature_cannot_push_a_large_quote_past_the_composer_limit() {
         Err(reply::Error::TooLarge)
     ));
 }
+
+#[test]
+fn own_text_stops_at_the_signature_and_the_quote() {
+    for (body, own) in [
+        ("Hi,\n\n- one\n", "Hi,\n\n- one"),
+        ("Hi\n\n-- \nMe", "Hi"),
+        ("\n\n-- \nMe", ""),
+        ("-- \nMe", ""),
+        (
+            "Yes.\n\nOn Monday, A wrote:\n> Shall we?\n\n-- \nMe",
+            "Yes.",
+        ),
+        ("Bring:\n- tea", "Bring:\n- tea"),
+        ("> Shall we?", ""),
+    ] {
+        assert_eq!(reply::own_text(body), own, "{body}");
+    }
+}

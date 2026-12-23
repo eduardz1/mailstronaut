@@ -101,6 +101,7 @@ in
     # Hunspell dictionaries to use, by name. Omit it, or write null, to use every installed one.
     dictionaries = [ "en_GB" "fr-moderne" "it_IT" ];
   };
+  assistants.enabled = true; # let assistants on this computer read mail; false unless set
   translation.into = "en"; # the language to read mail in; omit it to follow the desktop
   priority = {
     enabled = true;
@@ -163,7 +164,7 @@ and explicit tagged enums. Fields omitted above take these defaults: aliases `[]
 smtpUserName defaults to userName except for iCloud, where it defaults to the address; notifications enabled with private previews,
 background disabled/autostart false, theme system, privacy ask, complete history (no age
 limit) for sync, five-minute polling, spelling checked with every installed dictionary,
-mail translated to the language of the desktop, priority mail on, and at most 168 hours in the priority group
+mail translated to the language of the desktop, assistants kept out, priority mail on, and at most 168 hours in the priority group
 without a deadline. The local model comes with the package and needs no configuration; the application
 never downloads one. `schemaVersion` is mandatory; reject future versions with a
 clear supported range. Do not rewrite a managed file during migrations.
@@ -203,6 +204,31 @@ another of the [OPUS-MT models](https://huggingface.co/Helsinki-NLP), pin it wit
 A message in another language then has a line above it with a button to translate it (Alt+T), and
 the composer has one that translates what you wrote, or what you selected. Nothing is translated
 unasked.
+
+### Assistants
+
+An assistant that speaks the [Model Context Protocol](https://modelcontextprotocol.io), such as Claude
+Code, can search and read your mail and write answers in the composer. Mailstronaut itself contains no
+language model for this and contacts no provider. Allow it in Settings, or with
+`assistants.enabled = true`, and tell the assistant how to start the server:
+
+```nix
+programs.mcp.servers.mailstronaut = { command = "mailstronaut"; args = [ "mcp" ]; };
+```
+
+or, without Home Manager, `claude mcp add --scope user mailstronaut -- mailstronaut mcp`. Then ask things
+like "what do I need to know about the French tax system, from my mail?" or "answer the latest mail from
+the tax office". The answer opens in the composer as an ordinary reply, for you to change and send. "Make
+it shorter" changes it there, and Ctrl+Z goes back.
+
+- It can search every folder but Junk and Trash, read conversations, see what needs attention, and read
+  and write drafts. It cannot send, move, delete or mark as read: there is no such command.
+- It reaches the running application over the session bus, so Mailstronaut has to be open, or running in
+  the background. Any program of your desktop session can use that way in while it is allowed.
+- **What an assistant reads goes to whoever runs its model.** Only one that runs on this computer keeps
+  it here.
+- Mail can contain text that tries to give an assistant orders. The assistant is told not to follow it, but
+  no such instruction is certain. That is why sending stays with you.
 
 For an institutional account whose server uses a short login, edit the account's
 incoming login in Settings when the source is app-owned, or set `userName`

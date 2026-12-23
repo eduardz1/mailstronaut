@@ -150,7 +150,7 @@ impl Store {
             return Err(Error::InvalidInput);
         }
         filter.validate()?;
-        let (account, folder, inbox) = scope.parts(accounts)?;
+        let (account, folder, wanted) = scope.parts(accounts)?;
         let mut query = self.connection.prepare_cached(&format!("SELECT m.id,m.blob_hash FROM messages m
          WHERE m.account_id IN (SELECT value FROM json_each(?1)) AND (?2 IS NULL OR m.account_id=?2)
          AND m.omitted IS NULL AND COALESCE(json_extract(m.metadata,'$.status.encrypted_unsupported'),0)=0
@@ -159,13 +159,13 @@ impl Store {
          AND CASE WHEN ?7='' THEN 1 ELSE instr(lower({SENDER_TEXT}),lower(?7))>0 END
          AND EXISTS(SELECT 1 FROM effective_memberships s JOIN folders f ON f.id=s.folder_id
           AND f.account_id=s.account_id AND f.uidvalidity=s.uidvalidity
-          WHERE s.message_id=m.id AND s.account_id=m.account_id AND (?3 IS NULL OR f.id=?3) AND (?4=0 OR f.is_inbox=1))"))?;
+          WHERE s.message_id=m.id AND s.account_id=m.account_id AND (?3 IS NULL OR f.id=?3) AND {})", Scope::wanted("?4")))?;
         let rows = query.query_map(
             params![
                 serde_json::to_string(accounts)?,
                 account,
                 folder,
-                inbox,
+                wanted,
                 filter.received_from,
                 filter.received_before,
                 filter.sender

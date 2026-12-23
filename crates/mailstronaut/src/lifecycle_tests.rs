@@ -162,11 +162,15 @@ async fn scenario(cx: &mut AsyncApp, root: PathBuf, environment: GraphicalEnviro
     let shared_store = Arc::new(tokio::sync::OnceCell::new());
     assert!(shared_store.set(owner.clone()).is_ok());
     let sync = cx.new(|_| crate::mail_sync::Session::new(runtime.clone()));
+    let indexes = crate::indexes::Indexes::new(runtime.clone(), None);
+    let (desk, _drafts) = crate::assistant::Desk::new(runtime.clone(), indexes.clone());
     let services = crate::Services {
         reminders: reminders.clone(),
         sync,
         store: shared_store.clone(),
         previews: crate::attachment_portal::Previews::default(),
+        indexes,
+        desk,
     };
     cx.update(|cx| {
         cx.on_window_closed(move |cx, _| {

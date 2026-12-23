@@ -97,8 +97,8 @@ impl Meaning {
         model: Arc<LocalModel>,
         store: Handle,
         cancel: CancellationToken,
-    ) -> (Self, watch::Receiver<State>) {
-        let (status, changed) = watch::channel(State::Loading);
+    ) -> Self {
+        let status = watch::Sender::new(State::Loading);
         let shared = Arc::new(Shared {
             model,
             owner: Mutex::new(None),
@@ -107,7 +107,11 @@ impl Meaning {
             cancel,
         });
         runtime.spawn(run(shared.clone(), directory, store));
-        (Self(shared), changed)
+        Self(shared)
+    }
+
+    pub fn changes(&self) -> watch::Receiver<State> {
+        self.0.status.subscribe()
     }
 
     /// New mail may have been cached.
@@ -405,13 +409,14 @@ mod tests {
         seed(&store, "a", 1, "A local cached original.").await;
         let runtime = RuntimeHandle::current();
         let cancel = CancellationToken::new();
-        let (engine, mut changed) = Meaning::start(
+        let engine = Meaning::start(
             &runtime,
             root.path().join("meaning"),
             LocalModel::at(root.path().join("missing-model"), &runtime),
             store.clone(),
             cancel.clone(),
         );
+        let mut changed = engine.changes();
         tokio::time::timeout(
             Duration::from_secs(10),
             changed.wait_for(|state| *state == State::Unavailable),
@@ -461,13 +466,14 @@ mod tests {
         let unread = store.unread_counts(accounts.clone()).await.expect("unread");
         let runtime = RuntimeHandle::current();
         let cancel = CancellationToken::new();
-        let (engine, mut changed) = Meaning::start(
+        let engine = Meaning::start(
             &runtime,
             root.path().join("meaning"),
             LocalModel::at(model.into(), &runtime),
             store.clone(),
             cancel.clone(),
         );
+        let mut changed = engine.changes();
         wait(&mut changed, |state| {
             matches!(
                 state,

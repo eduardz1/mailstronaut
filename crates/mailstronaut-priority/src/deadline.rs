@@ -81,7 +81,7 @@ static NEGATED: LazyLock<Regex> = LazyLock::new(|| {
 });
 /// A clause about something other than an obligation of the reader's.
 static NOT_AN_OBLIGATION: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(?:sale|offer|discount|coupon|promo\w*|deals?|shipping|shipped|arriv\w+|deliver(?:ed|y)|flight|boarding|birthday|invoice\s+date|issued|soldes|offres?|r[ée]duction|livraison|vol|anniversaire|sconto|offert\w+|saldi|consegna|consegne|volo|compleanno|spedizion\w+)\b|\d+\s*%")
+    Regex::new(r"(?i)\b(?:sale|offer|discount|coupon|promo\w*|deals?|shipping|shipped|arriv\w+|deliver(?:ed|y)|flight|boarding|birthday|invoice\s+date|issued|soldes|offres?|r[ée]duction|livraison|vol|anniversaire|sconto|offert\w+|saldi|consegna|consegne|volo|compleanno|spedizion\w+)\b|(?:^|\s)[-−–]\s?\d+\s*%|\d+\s*%\s*(?:off|less|de\s+(?:remise|rabais)|in\s+meno)\b")
         .expect("static pattern")
 });
 /// Where the author's own text ends.

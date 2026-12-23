@@ -337,6 +337,32 @@ pub fn with_signature(body: &str, signature: Option<&str>) -> String {
     )
 }
 
+/// What was written in a message being created, up to its signature or an unfolded quote.
+#[must_use]
+pub fn own_text(body: &str) -> &str {
+    let signature = if body.starts_with("-- \n") {
+        0
+    } else {
+        body.find("\n-- \n").unwrap_or(body.len())
+    };
+    let mut end = 0;
+    // The last line with words, which can turn out to introduce the quote.
+    let mut before = 0;
+    for line in body[..signature].split_inclusive('\n') {
+        if line.starts_with('>') {
+            if body[..end].trim_end().ends_with(':') {
+                end = before;
+            }
+            break;
+        }
+        if !line.trim().is_empty() {
+            before = end;
+        }
+        end += line.len();
+    }
+    body[..end].trim_end()
+}
+
 /// Swap the signature when a message moves to another account. One the user has edited
 /// is their text now and stays, and an account without a signature does not gain one
 /// in the middle of what they wrote.
