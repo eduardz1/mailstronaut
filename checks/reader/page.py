@@ -96,9 +96,10 @@ with App(watch) as app:
     link = link[0] + 20, link[1] + 4
     asked_for = portal.choose(secret, lambda: app.press(*link))
     assert (asked_for["method"], asked_for["uri"]) == ("OpenURI", f"{web}/activate"), asked_for
-    key("ctrl", "shift", "l")
+    # The button of the links rests until the desktop has taken the one before.
+    wait("the keyboard on the links", lambda: key("ctrl", "shift", "l") or "Links in this message" in app.focused())
     key("Return")
-    time.sleep(0.3)
+    app.find(f"{web}/activate")
     key("Down")
     portal.choose("cancel", lambda: key("Return"))
     app.find("Opening the link was cancelled")

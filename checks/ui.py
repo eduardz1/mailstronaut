@@ -5,6 +5,7 @@ accounts on a real mail server, and a private desktop. As a screen reader is on 
 parts of the window which claim the same identity stop a debug build, and with it the check.
 """
 
+import atexit
 import email.message
 import email.policy
 import email.utils
@@ -151,6 +152,7 @@ class Portal:
         environment = {**os.environ, "MAILSTRONAUT_PORTAL_ROOT": str(self.folder)}
         command = [os.environ["APP_TESTS"], "portal_fixture::serve_portals", "--ignored", "--exact"]
         self.process = subprocess.Popen(command, env=environment, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        atexit.register(self.close)
         wait("the file chooser", (self.folder / "portal-ready").exists)
 
     def requests(self):
