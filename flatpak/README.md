@@ -34,7 +34,7 @@ bash flatpak/build-and-install.sh
 ```
 
 `prepare.sh` packs the application and its libraries into two archives in `target/flatpak/`, which are the
-same bytes each time. Without `--update-pins` it stops when they are not the ones named in the manifest. The
+same bytes each time, and puts the language model beside them. Without `--update-pins` it stops when they are not the ones named in the manifest. The
 build leaves its result in `target/flatpak-build.status` (0 is good) and `target/flatpak-build.log`.
 
 If the computer cannot mount `rofiles-fuse`, set `MAILSTRONAUT_FLATPAK_DISABLE_ROFILES_FUSE=1`.
