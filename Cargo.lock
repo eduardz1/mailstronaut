@@ -5727,7 +5727,6 @@ dependencies = [
  "mailstronaut-mail",
  "regex",
  "rusqlite",
- "rusqlite_migration",
  "rustix",
  "serde",
  "serde_json",
@@ -5826,7 +5825,6 @@ dependencies = [
  "image",
  "parley",
  "peniko",
- "tempfile",
  "uuid",
 ]
 
@@ -8250,16 +8248,6 @@ dependencies = [
  "libsqlite3-sys",
  "smallvec",
  "sqlite-wasm-rs",
-]
-
-[[package]]
-name = "rusqlite_migration"
-version = "2.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7ebdcf690caa87fbe286387def857714dd5582121df5bc1e985cbc8bba3bbb7b"
-dependencies = [
- "log",
- "rusqlite",
 ]
 
 [[package]]

@@ -8,18 +8,6 @@ use rusqlite::{Connection, TransactionBehavior, params};
 use super::{Draft, now};
 use crate::store::{Error, Store, read_blob, write_blob};
 
-pub(crate) const SCHEMA: &str = "
-CREATE TABLE draft_attachments (
- draft_id TEXT NOT NULL REFERENCES drafts(id),
- id TEXT NOT NULL,
- name TEXT NOT NULL,
- blob_hash TEXT NOT NULL,
- byte_len INTEGER NOT NULL CHECK(byte_len>=0),
- PRIMARY KEY(draft_id,id)
-);
-CREATE INDEX attachment_blob ON draft_attachments(blob_hash);
-";
-
 /// Metadata for a private owned snapshot; never a source filesystem path.
 #[derive(Clone, Eq, PartialEq)]
 pub struct StoredAttachment {

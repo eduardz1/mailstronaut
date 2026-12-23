@@ -1,0 +1,104 @@
+//! The database's tables, and the steps that bring an older database up to date.
+
+use std::{fs, os::unix::fs::PermissionsExt as _, path::Path};
+
+use rusqlite::{Connection, Transaction, TransactionBehavior, params};
+
+use super::{Error, mailbox};
+
+/// Everything a new database needs.
+const SCHEMA: &str = include_str!("schema.sql");
+/// The version `SCHEMA` creates, kept in the database's `user_version`.
+pub(super) const VERSION: u32 = 21;
+/// The oldest version that can still be brought up to date.
+const OLDEST: u32 = 18;
+
+const _: () = assert!(OLDEST as usize + STEPS.len() == VERSION as usize);
+
+type Step = fn(&Transaction<'_>) -> rusqlite::Result<()>;
+/// Step `n` turns version `OLDEST + n` into the next one.
+const STEPS: [Step; 3] = [
+    // Previews no longer begin with the message being answered.
+    mailbox::renew_previews,
+    // Whether a message has files.
+    |tx| {
+        tx.execute_batch(
+            "ALTER TABLE messages ADD COLUMN files INTEGER CHECK(files IN (0,1));
+             CREATE INDEX files_unknown ON messages(received_at) WHERE files IS NULL;",
+        )
+    },
+    // Which event a sent draft answers for. The answer itself is part of the content.
+    |tx| {
+        tx.execute_batch(
+            "ALTER TABLE drafts ADD COLUMN event TEXT;
+             CREATE INDEX answered_events ON drafts(account_id,event) WHERE event IS NOT NULL;",
+        )
+    },
+];
+
+/// Create the tables of a new database, or bring an existing one up to date after a backup.
+/// Nothing is changed if any step fails.
+pub(super) fn prepare(connection: &mut Connection, root: &Path) -> Result<(), Error> {
+    let version = version(connection)?;
+    if version != 0 && !(OLDEST..=VERSION).contains(&version) {
+        return Err(Error::UnsupportedSchema);
+    }
+    if version != VERSION {
+        if version != 0 {
+            back_up(connection, root, version)?;
+        }
+        upgrade(connection).map_err(Error::Migration)?;
+    }
+    connection.pragma_update(None, "foreign_keys", "ON")?;
+    Ok(())
+}
+
+fn version(connection: &Connection) -> rusqlite::Result<u32> {
+    connection.query_row("PRAGMA user_version", [], |row| row.get(0))
+}
+
+fn upgrade(connection: &mut Connection) -> rusqlite::Result<()> {
+    // As SQLite documents for rebuilding tables: foreign keys are off during the transaction,
+    // and are all checked before it commits.
+    connection.pragma_update(None, "foreign_keys", "OFF")?;
+    let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    // Read again under the lock: another handle may have been first.
+    let version = version(&tx)?;
+    if version == 0 {
+        tx.execute_batch(SCHEMA)?;
+    } else {
+        let done = usize::try_from(version.saturating_sub(OLDEST)).unwrap_or(usize::MAX);
+        for step in STEPS.iter().skip(done) {
+            step(&tx)?;
+        }
+    }
+    if tx.prepare("PRAGMA foreign_key_check")?.exists([])? {
+        return Err(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY),
+            None,
+        ));
+    }
+    tx.pragma_update(None, "user_version", VERSION)?;
+    tx.commit()
+}
+
+/// SQLite creates a consistent backup that includes committed WAL state. A
+/// filesystem copy of the main database file alone would not provide that.
+fn back_up(connection: &Connection, root: &Path, version: u32) -> Result<(), Error> {
+    let directory = root.join("backups");
+    fs::create_dir_all(&directory)?;
+    fs::set_permissions(&directory, fs::Permissions::from_mode(0o700))?;
+    let backup = tempfile::Builder::new()
+        .prefix(&format!("schema-{version}-"))
+        .suffix(".sqlite3")
+        .tempfile_in(&directory)?;
+    let path = backup.path().to_str().ok_or(Error::InvalidInput)?;
+    connection.execute("VACUUM INTO ?1", params![path])?;
+    backup.as_file().sync_all()?;
+    let _retained = backup.keep().map_err(|error| error.error)?;
+    fs::File::open(directory)?.sync_all()?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;
