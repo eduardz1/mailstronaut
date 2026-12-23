@@ -43,7 +43,7 @@ LOGO = png(120, 32, lambda x, y: (20, 110, 90) if (x * 8) % 2 < 1 else (240, 180
 
 
 def send(box, folder, sender, subject, age, text=None, html=None, seen=True, flagged=False,
-         mid=None, refs=(), images=(), files=(), to=None, extra=()):
+         mid=None, refs=(), images=(), files=(), to=None, extra=(), meeting=None):
     global count
     count += 1
     message = email.message.EmailMessage(policy=email.policy.SMTP)
@@ -67,6 +67,10 @@ def send(box, folder, sender, subject, age, text=None, html=None, seen=True, fla
         part = message if text is None else message.get_payload()[-1]
         for cid, data in images:
             part.add_related(data, "image", "png", cid=f"<{cid}>", disposition="inline")
+    if meeting:
+        # As Google and Outlook do: an alternative that programs read, beside the words.
+        method, data = meeting
+        message.add_alternative(data, subtype="calendar", params={"method": method})
     for name, kind, data in files:
         main, sub = kind.split("/")
         message.add_attachment(data, maintype=main, subtype=sub, filename=name)
@@ -178,6 +182,24 @@ send("work", "Sent", "Work Reader <work@example.test>", "Badge", days(4), to="fr
 send("work", "INBOX", "Service des impôts <impots@example.test>", "Votre déclaration de revenus : pièces manquantes", hours(1.5), html=FRENCH, images=[("logo", LOGO)], seen=False)
 send("work", "INBOX", "Claire Martin <claire@example.test>", "Réunion décalée", hours(6), text="Bonjour,\n\nLa réunion d'équipe est décalée d'une demi-heure, on se retrouve donc à 14h30 en salle B204.\nLe programme est ici : https://example.test/programme\n\nPeux-tu apporter le compte rendu de la semaine dernière ?\n\nMerci et à demain,\nClaire\n")
 send("work", "INBOX", "Ufficio Studenti <studenti@example.test>", "Iscrizione al corso di laurea", hours(9), text="Gentile studente,\n\nla informiamo che la domanda di iscrizione è stata accettata. Per completare la procedura è necessario pagare la prima rata entro la fine del mese.\n\nCordiali saluti\nUfficio Studenti\n")
+# Meetings: a question, one every week, one called off, and an answer to one's own.
+def event(method, uid, title, start, length, *lines, guests=("work", "noor", "claire"), organizer="Ada Rossi:mailto:ada@example.test"):
+    stamp = lambda moment: moment.strftime("%Y%m%dT%H%M%S")
+    begin = (now + days(start)).replace(hour=14, minute=0, second=0)
+    zone = "BEGIN:VTIMEZONE\nTZID:Romance Standard Time\nBEGIN:STANDARD\nDTSTART:16010101T030000\nTZOFFSETFROM:+0200\nTZOFFSETTO:+0100\nRRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=10\nEND:STANDARD\nEND:VTIMEZONE"
+    people = [f"ATTENDEE;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:{guest}@example.test" for guest in guests]
+    return method, "\r\n".join(("BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//Synthetic//EN\nMETHOD:" + method + "\n" + zone + "\nBEGIN:VEVENT\nUID:" + uid + "\nDTSTAMP:" + stamp(now) + "Z\nORGANIZER;CN=" + organizer + "\n" + "\n".join(people)
+        + f"\nSUMMARY:{title}\nDTSTART;TZID=Romance Standard Time:{stamp(begin)}\nDTEND;TZID=Romance Standard Time:{stamp(begin + hours(length))}\n" + "\n".join(lines) + "\nEND:VEVENT\nEND:VCALENDAR\n").replace("\n\n", "\n").split("\n"))
+
+
+send("work", "INBOX", "Ada Rossi <ada@example.test>", "Invitation: Observing plan", hours(1), text="Let us go through the targets for the spring.\n",
+     html="<p>Let us go through the <b>targets for the spring</b>.</p>", seen=False, meeting=event("REQUEST", "plan-1", "Observing plan", 13, 1, "LOCATION:Room B204\\, second floor", "SEQUENCE:0"))
+send("work", "INBOX", "Ada Rossi <ada@example.test>", "Weekly group meeting", hours(3), text="Every Tuesday from now on.\n", seen=False,
+     meeting=event("REQUEST", "weekly-1", "Weekly group meeting", 6, .5, "RRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=20", "LOCATION:https://meet.example.test/group"))
+send("work", "INBOX", "Ada Rossi <ada@example.test>", "Cancelled: Mirror cleaning", hours(7), text="We have to move this to spring.\n",
+     meeting=event("CANCEL", "mirror-1", "Mirror cleaning", 9, 3, "STATUS:CANCELLED", "SEQUENCE:1"))
+send("work", "INBOX", "Noor Haddad <noor@example.test>", "Accepted: Budget review", hours(8), text="Noor Haddad has accepted.\n",
+     meeting=("REPLY", event("REPLY", "budget-1", "Budget review", 15, 1, guests=("noor",), organizer="Work Reader:mailto:work@example.test")[1].replace("NEEDS-ACTION;RSVP=TRUE", "ACCEPTED;CN=Noor Haddad")))
 # The second account: home.
 send("home", "INBOX", "Lamp & Lens <shop@example.test>", "Everything for a longer night, 20% off", hours(4), html=REMOTE, seen=False)
 send("home", "INBOX", "Payments <receipts@example.test>", "Payment received: €157.50", hours(26), html=RECEIPT)

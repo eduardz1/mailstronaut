@@ -52,6 +52,7 @@ pub use panes::Panes;
 
 mod attachment_open;
 mod deadlines;
+mod invitation;
 mod move_picker;
 mod panes;
 mod reader;
@@ -233,6 +234,8 @@ pub struct Workspace {
     opened_omitted: Option<mailstronaut_core::outline::Omitted>,
     /// Why the opened message was or was not flagged, if it has been analyzed.
     opened_analysis: Option<mailstronaut_priority::Analysis>,
+    /// The meeting the open message is about.
+    meeting: Option<invitation::Meeting>,
     corrected_deadline: Option<mailstronaut_core::store::analysis::DeadlineCorrection>,
     /// The opening whose message could not be formatted, and is plain text instead.
     unformatted: Option<u64>,
@@ -755,6 +758,7 @@ impl Workspace {
             opened_message: None,
             opened_omitted: None,
             opened_analysis: None,
+            meeting: None,
             corrected_deadline: None,
             unformatted: None,
             reading: translate::Reading::default(),
@@ -1121,6 +1125,7 @@ impl Workspace {
         self.opened_message = None;
         self.opened_omitted = None;
         self.opened_analysis = None;
+        self.meeting = None;
         self.corrected_deadline = None;
         self.headers_open = false;
         self.read_gate
@@ -1638,7 +1643,10 @@ impl Workspace {
                 let corrected = handle
                     .deadline_correction(row.account.clone(), row.id)
                     .await?;
-                Ok::<_, mailstronaut_core::worker::Error>((message, omitted, analysis, corrected))
+                let meeting = invitation::Meeting::of(&handle, &row.account, &message).await?;
+                Ok::<_, mailstronaut_core::worker::Error>((
+                    message, omitted, analysis, corrected, meeting,
+                ))
             });
             cx.spawn_in(window, async move |this, cx| {
                 let result = job.await;
@@ -1649,7 +1657,8 @@ impl Workspace {
                         return;
                     }
                     match result {
-                        Ok(Ok((message, omitted, analysis, corrected))) => {
+                        Ok(Ok((message, omitted, analysis, corrected, meeting))) => {
+                            this.meeting = meeting;
                             this.opened_omitted = omitted;
                             this.opened_analysis = analysis;
                             this.corrected_deadline = corrected;

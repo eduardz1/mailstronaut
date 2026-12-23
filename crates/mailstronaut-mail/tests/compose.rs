@@ -14,6 +14,7 @@ fn draft() -> Content {
         quote: String::new(),
         in_reply_to: Some("parent@example.test".into()),
         references: vec!["ancestor@example.test".into(), "parent@example.test".into()],
+        answer: None,
     }
 }
 

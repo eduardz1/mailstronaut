@@ -252,6 +252,7 @@ impl Workspace {
             .when_some(self.opened_message.as_ref(), |view, message| {
                 view.children(self.attention(cx))
                     .children(self.translate_line(cx))
+                    .children(self.invitation(cx))
                     .child(self.received_attachments(message, cx))
                     .child(self.remote_attachments(cx))
             })
@@ -493,7 +494,10 @@ impl Workspace {
     }
 
     fn received_attachments(&self, message: &Projection, cx: &Context<Self>) -> impl IntoElement {
-        let listed = message.listed_attachments();
+        // The data of a meeting shown above is no file to anybody, unless the sender named it.
+        let shown = self.meeting.as_ref().map(|meeting| meeting.attachment);
+        let mut listed = message.listed_attachments();
+        listed.retain(|(index, part)| Some(*index) != shown || part.name.is_some());
         let busy = self.preview_cancel.is_some();
         div().flex_none().when(!listed.is_empty(), |view| {
             view.px_6().py_3().child(

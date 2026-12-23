@@ -260,6 +260,11 @@ enum Command {
     Draft(String, String, Reply<Draft>),
     Drafts(Vec<String>, Reply<Vec<DraftSummary>>),
     QueueDraft(String, String, u64, bool, Reply<outbox::Summary>),
+    Answered(
+        String,
+        String,
+        Reply<Option<mailstronaut_mail::compose::Answer>>,
+    ),
     BeginSubmission(String, String, Reply<Submission>),
     FinishSubmission(Submission, mailstronaut_mail::smtp::Outcome, Reply<()>),
     RetrySubmission(String, String, bool, Reply<()>),
@@ -1115,6 +1120,18 @@ impl Handle {
         self.request(|reply| Command::QueueDraft(account, id, revision, server_saves_sent, reply))
             .await
     }
+    /// The last answer sent, or on its way, for an event.
+    ///
+    /// # Errors
+    /// Reports storage or decoding failures.
+    pub async fn answered(
+        &self,
+        account: String,
+        event: String,
+    ) -> Result<Option<mailstronaut_mail::compose::Answer>, Error> {
+        self.request(|reply| Command::Answered(account, event, reply))
+            .await
+    }
     /// Persist submission intent before returning the original to the network task.
     ///
     /// # Errors
@@ -1743,6 +1760,9 @@ fn run(store: &mut Store, mut receiver: mpsc::Receiver<Command>) {
             }
             Command::Draft(account, id, reply) => respond(reply, || store.draft(&account, &id)),
             Command::Drafts(accounts, reply) => respond(reply, || store.drafts(&accounts)),
+            Command::Answered(account, event, reply) => {
+                respond(reply, || store.answered(&account, &event));
+            }
             Command::QueueDraft(account, id, revision, server_saves_sent, reply) => {
                 commit(reply, || {
                     store.queue_draft(&account, &id, revision, server_saves_sent)

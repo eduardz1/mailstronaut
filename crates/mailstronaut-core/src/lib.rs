@@ -16,6 +16,9 @@ pub mod sync;
 /// Bounded local reply and text-forward draft preparation.
 pub mod reply;
 
+/// Meetings that arrive by mail, and the answers to them.
+pub mod invitation;
+
 /// Bounded foreground application of durable read/star intentions.
 pub mod actions;
 

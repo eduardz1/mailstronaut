@@ -184,6 +184,13 @@ fn identity_key(address: &Address) -> (String, String) {
         address.domain().to_ascii_lowercase(),
     )
 }
+/// Whether two addresses, as people type them, are one mailbox.
+pub(crate) fn same_address(left: &str, right: &str) -> bool {
+    match (left.parse(), right.trim().parse()) {
+        (Ok(left), Ok(right)) => same_identity(&left, &right),
+        _ => false,
+    }
+}
 fn same_identity(left: &Address, right: &Address) -> bool {
     left.user().eq_ignore_ascii_case(right.user())
         && left.domain().eq_ignore_ascii_case(right.domain())

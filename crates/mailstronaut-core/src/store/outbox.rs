@@ -5,7 +5,7 @@ pub mod attachments;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use mailstronaut_mail::{
-    compose::{Content, Frozen},
+    compose::{Answer, Content, Frozen},
     smtp::Outcome,
 };
 use rusqlite::{OptionalExtension as _, TransactionBehavior, params};
@@ -33,6 +33,12 @@ UPDATE outbox SET uncertain=1 WHERE phase='delivery_unknown';
 CREATE INDEX editable_drafts ON drafts(account_id,closed,updated_at DESC);
 CREATE INDEX account_outbox ON outbox(account_id,updated_at DESC);
 CREATE UNIQUE INDEX one_live_draft_submission ON outbox(draft_id) WHERE phase IN ('pending','submitting','delivery_unknown','accepted');
+";
+
+/// Which event a sent draft answers for. The answer itself is part of the content.
+pub(super) const ANSWER_SCHEMA: &str = "
+ALTER TABLE drafts ADD COLUMN event TEXT;
+CREATE INDEX answered_events ON drafts(account_id,event) WHERE event IS NOT NULL;
 ";
 
 /// Maximum encoded draft JSON, separate from the original MIME byte budget.
@@ -382,7 +388,10 @@ impl Store {
         };
         let outbox_id = uuid::Uuid::new_v4().to_string();
         tx.execute("INSERT INTO outbox(id,account_id,draft_id,content,phase,envelope,message_id,blob_hash,updated_at,sent_copy,subject) VALUES(?1,?2,?3,X'','pending',?4,?5,?6,?7,?8,?9)",params![outbox_id,account,id,serde_json::to_string(&envelope)?,frozen.message_id(),hash,now(),if server_saves_sent{"not_needed"}else{"pending"},content.subject])?;
-        tx.execute("UPDATE drafts SET closed=1 WHERE id=?1", [id])?;
+        tx.execute(
+            "UPDATE drafts SET closed=1,event=?2 WHERE id=?1",
+            params![id, content.answer.map(|answer| answer.event)],
+        )?;
         tx.commit()?;
         Ok(Summary {
             subject: content.subject,
@@ -393,6 +402,22 @@ impl Store {
             sent_copy_pending: !server_saves_sent,
             uncertain: false,
         })
+    }
+
+    /// The last answer sent, or on its way, for an event.
+    ///
+    /// # Errors
+    /// Reports storage or decoding failures.
+    pub fn answered(&self, account: &str, event: &str) -> Result<Option<Answer>, Error> {
+        let content: Option<Vec<u8>> = self
+            .connection
+            .prepare_cached("SELECT d.content FROM drafts d JOIN outbox o ON o.draft_id=d.id WHERE d.account_id=?1 AND d.event=?2 AND o.phase IN ('pending','submitting','accepted','delivery_unknown') ORDER BY o.rowid DESC LIMIT 1")?
+            .query_row(params![account, event], |row| row.get(0))
+            .optional()?;
+        let content: Option<Content> = content
+            .map(|content| serde_json::from_slice(&content))
+            .transpose()?;
+        Ok(content.and_then(|content| content.answer))
     }
 
     /// Claim one Pending record. The attempt token and Submitting phase commit
