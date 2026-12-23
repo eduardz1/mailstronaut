@@ -1,5 +1,5 @@
 //! Regression coverage for ranked list refresh across word-match tiers.
-use super::conversation_prefix;
+use super::listing::conversation_prefix;
 use crate::mail_search::MailSearch;
 use core::num::NonZeroU32;
 use mailstronaut_core::{
