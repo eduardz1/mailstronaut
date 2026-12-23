@@ -26,7 +26,7 @@ impl Workspace {
         let note = crate::mail_priority::note(
             self.opened_analysis.as_ref(),
             self.corrected_deadline.as_ref(),
-            crate::mailbox::mailbox_today(&rows.time_zone),
+            crate::mailbox::dates::mailbox_today(&rows.time_zone),
         )?;
         let dated = self.corrected_deadline.is_some()
             || self

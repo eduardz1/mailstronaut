@@ -1,4 +1,9 @@
-use super::{Priority, PriorityItem, Row, Rows, cut_group, date, display_text, due_label};
+use super::{
+    Priority, PriorityItem, Row, Rows,
+    cells::display_text,
+    cut_group,
+    dates::{date, due_label},
+};
 use gpui::px;
 use std::collections::HashMap;
 

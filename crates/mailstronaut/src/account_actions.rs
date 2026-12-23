@@ -1,5 +1,7 @@
 //! Foreground account actions assembled from the existing encrypted/auth/mail APIs.
 
+mod sending;
+
 use std::{
     collections::HashMap,
     num::NonZeroU32,
@@ -7,10 +9,10 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use mailstronaut_config::{Account, Auth, Config, Provider};
+use mailstronaut_config::{Account, Auth, Config};
 use mailstronaut_core::{
     actions,
-    store::{flags, mailbox::FolderRole, outbox::Draft},
+    store::{flags, mailbox::FolderRole},
     sync,
     worker::Handle,
 };
@@ -18,31 +20,39 @@ use mailstronaut_mail::{
     auth,
     credentials::{Key, Purpose, Store},
     imap, oauth,
-    smtp::{Outcome, Transport},
+    smtp::Outcome,
 };
 use tokio::sync::{Mutex, Semaphore};
 use tokio_util::sync::CancellationToken;
 
 const CANCELLED: &str = "Account operation cancelled.";
+
 /// Four active accounts at one connection each, per the architecture's initial target.
 const MAX_CONNECTIONS: usize = 4;
+
 /// A cycle examines at most this many newest UID windows per folder, while new mail keeps
 /// arriving in them.
 const CYCLE_PAGES: u32 = 8;
+
 /// The newest windows every cycle examines per folder, even when nothing new is found: they
 /// carry arrivals and flag changes.
 const RECENT_WINDOWS: u32 = 2;
+
 /// How long one cycle spends on history. New mail is only looked for between cycles, so this
 /// is also how long an arrival can wait during a first download. The rest of the history
 /// continues in the next cycle from its durable cursor.
 const HISTORY_BUDGET: Duration = Duration::from_secs(15);
+
 /// A dropped connection is retried on a new connection this many times in one folder's
 /// cycle, before the cycle itself fails and waits.
 const DROP_RETRIES: u32 = 4;
+
 /// At most this many undeliverable messages are passed over in one folder.
 const MAX_UNREADABLE: usize = 64;
+
 /// One request for older mail stops after this many new messages.
 const OLDER_MESSAGES: u32 = 50;
+
 /// Or after this many UID windows, so that a folder of cached mail cannot hold it for long.
 const OLDER_WINDOWS: u32 = 64;
 
@@ -101,6 +111,7 @@ pub enum SyncFailure {
     Stop(String),
     Cancelled,
 }
+
 impl SyncFailure {
     /// Refused or unusable credentials and invalid trust must not be retried
     /// automatically: repeated failures can lock an account at the server.
@@ -137,6 +148,7 @@ pub struct Access {
     connections: Arc<Semaphore>,
     unreadable: Unreadable,
 }
+
 impl Default for Access {
     fn default() -> Self {
         Self {
@@ -746,149 +758,6 @@ impl Access {
                 .insert(key, uids);
         }
     }
-
-    /// Append the copy of a sent message to the Sent folder. A refused copy stays queued for a
-    /// later cycle: mail must still be fetched, and the message was sent already, so nothing on
-    /// this path may send it again.
-    async fn append_sent_copy(
-        opened: &Open,
-        account: &Account,
-        store: &Handle,
-        mut connection: imap::Connection,
-        sent: &str,
-        cycle: &mut Cycle,
-        cancel: &CancellationToken,
-    ) -> Result<imap::Connection, SyncFailure> {
-        if let Err(error) =
-            actions::append_sent(store, &mut connection, &account.id, sent, cancel).await
-        {
-            if cancel.is_cancelled() {
-                return Err(SyncFailure::from_sync(error));
-            }
-            cycle.sent_copy_pending = true;
-            connection = Self::connect(opened, account, cancel).await?;
-        }
-        Ok(connection)
-    }
-
-    /// Unlock before freezing, so a locked keyring leaves the draft editable.
-    pub async fn send_draft(
-        &self,
-        store: &Handle,
-        account: &Account,
-        draft: Draft,
-        cancel: &CancellationToken,
-    ) -> Sent {
-        let opened = match self.foreground(cancel).await {
-            Ok(opened) => opened,
-            Err(error) => return Sent::NotQueued(error),
-        };
-        let saved = async {
-            store.ensure_account(draft.account.clone()).await?;
-            store.save_draft(draft.clone()).await
-        };
-        if let Err(error) = saved.await {
-            return Sent::NotQueued(error.to_string());
-        }
-        if cancel.is_cancelled() {
-            return Sent::NotQueued("Sending cancelled. The draft was kept.".into());
-        }
-        let queued = store
-            .queue_draft(
-                draft.account.clone(),
-                draft.id.clone(),
-                draft.revision,
-                matches!(account.provider, Provider::Google),
-            )
-            .await;
-        match queued {
-            Ok(queued) => Sent::Queued(
-                submit_frozen(store, account, &queued.id, &opened.session, cancel).await,
-            ),
-            Err(error) => Sent::NotQueued(error.to_string()),
-        }
-    }
-
-    /// Submit an existing outbox entry. `retry` is `None` for a pending entry, and
-    /// otherwise records whether the user accepted a possible duplicate.
-    pub async fn submit_queued(
-        &self,
-        store: &Handle,
-        account: &Account,
-        id: String,
-        retry: Option<bool>,
-        cancel: &CancellationToken,
-    ) -> Result<Outcome, String> {
-        let opened = self.foreground(cancel).await?;
-        if let Some(confirm_unknown) = retry {
-            store
-                .retry_submission(account.id.clone(), id.clone(), confirm_unknown)
-                .await
-                .map_err(|error| error.to_string())?;
-        }
-        submit_frozen(store, account, &id, &opened.session, cancel).await
-    }
-}
-
-async fn submit_frozen(
-    store: &Handle,
-    account: &Account,
-    id: &str,
-    session: &auth::Session,
-    cancel: &CancellationToken,
-) -> Result<Outcome, String> {
-    let resolved = session.resolve(account, true, cancel).await;
-    if cancel.is_cancelled() {
-        store
-            .cancel_submission(account.id.clone(), id.into())
-            .await
-            .map_err(|error| error.to_string())?;
-        return Ok(Outcome::CancelledBeforeSubmission);
-    }
-    let credential = resolved.map_err(|error| error.to_string())?;
-    let endpoint = account
-        .outgoing_endpoint()
-        .ok_or("Outgoing server is not configured.")?;
-    let transport = Transport::prepare(
-        &endpoint,
-        &account.tls,
-        account.outgoing_user_name(),
-        credential.authentication(),
-    )
-    .await
-    .map_err(|error| error.to_string())?;
-    drop(credential);
-    let checked = transport.check(cancel).await;
-    if cancel.is_cancelled() {
-        store
-            .cancel_submission(account.id.clone(), id.into())
-            .await
-            .map_err(|error| error.to_string())?;
-        return Ok(Outcome::CancelledBeforeSubmission);
-    }
-    let submission = store
-        .begin_submission(account.id.clone(), id.into())
-        .await
-        .map_err(|error| error.to_string())?;
-    let allowed = std::iter::once(&account.address)
-        .chain(&account.aliases)
-        .any(|address| submission.message.sender_is(address));
-    let outcome = match (allowed, checked) {
-        (false, _) => Outcome::CancelledBeforeSubmission,
-        (true, Err(outcome)) => outcome,
-        (true, Ok(())) => transport.submit(&submission.message, cancel).await,
-    };
-    store
-        .finish_submission(submission, outcome)
-        .await
-        .map_err(|error| error.to_string())?;
-    if outcome == Outcome::AuthenticationRequired {
-        session.invalidate(account, true).await;
-    }
-    if !allowed {
-        return Err("Sender identity is no longer enabled. Nothing was submitted.".into());
-    }
-    Ok(outcome)
 }
 
 /// What every folder of one automatic cycle shares.

@@ -289,7 +289,7 @@ impl Workspace {
                         (format!("Your answer was sent to {told}."), answered)
                     }
                     Ok((Sent::Queued(outcome), answered)) => {
-                        (crate::composer::outcome_text(&outcome), answered)
+                        (crate::composer::sending::outcome_text(&outcome), answered)
                     }
                     Ok((Sent::NotQueued(error), answered)) => {
                         (format!("Not answered. {error}"), answered)

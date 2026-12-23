@@ -1,5 +1,8 @@
 //! Standard GPUI Kit list; selection never authorizes reading a message.
 
+pub mod cells;
+pub mod dates;
+
 use std::{
     collections::{HashMap, HashSet},
     ops::Range,
@@ -8,18 +11,16 @@ use std::{
 
 use gpui::base::{SelectionKey, StyledExt};
 use gpui::component::{
-    ActiveTheme as _, Icon, IconName, IndexPath, Sizable as _,
+    ActiveTheme as _, IndexPath, Sizable as _,
     button::{Button, ButtonVariants as _},
     empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle},
     label::Label,
     list::{ListDelegate, ListItem, ListState},
-    menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
-    tag::Tag,
+    menu::ContextMenuExt as _,
 };
 use gpui::{
-    App, Context, HighlightStyle, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    Role, StatefulInteractiveElement as _, Styled as _, StyledText, Window, div,
-    prelude::FluentBuilder as _, px,
+    App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Role,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use mailstronaut_core::store::{analysis::PriorityItem, mailbox::FolderRole};
 use mailstronaut_mail::imap::FlagChange;
@@ -27,7 +28,11 @@ use mailstronaut_search::excerpt::BodyExcerpt;
 
 use crate::faces::{self, Faces};
 
+use cells::{row_menu, row_preview, row_sender, row_subject, unread_mark};
+use dates::{date_heading, due_label, mailbox_today, short_date};
+
 const ROW_HEIGHT: Pixels = px(78.);
+
 const SECTION_HEIGHT: Pixels = px(32.);
 
 #[derive(Clone)]
@@ -160,105 +165,6 @@ pub struct Browse {
     pub pending: bool,
 }
 
-/// The declared timezone, else the system's, else UTC. Civil-time features such as
-/// "tomorrow morning" need a real zone even when the configuration leaves it out.
-pub fn local_zone(declared: Option<&str>) -> String {
-    declared
-        .map(str::to_owned)
-        .or_else(|| iana_time_zone::get_timezone().ok())
-        .filter(|zone| zone.parse::<chrono_tz::Tz>().is_ok())
-        .unwrap_or_else(|| "UTC".into())
-}
-
-fn civil(timestamp: i64, zone: &str) -> Option<chrono::DateTime<chrono_tz::Tz>> {
-    let zone = zone.parse::<chrono_tz::Tz>().unwrap_or(chrono_tz::UTC);
-    Some(chrono::DateTime::from_timestamp(timestamp, 0)?.with_timezone(&zone))
-}
-
-/// As little of a date as tells it apart from the others in a list.
-pub fn short_date(timestamp: i64, zone: &str, today: chrono::NaiveDate) -> String {
-    use chrono::Datelike as _;
-    let Some(date) = civil(timestamp, zone) else {
-        return String::new();
-    };
-    let format = match (today - date.date_naive()).num_days() {
-        0 => "%H:%M",
-        1 => "Yesterday",
-        2..=6 => "%A",
-        _ if date.year() == today.year() => "%-d %b",
-        _ => "%-d %b %Y",
-    };
-    date.format(format).to_string()
-}
-
-/// The heading a row belongs under: the further back, the coarser.
-fn date_heading(timestamp: i64, zone: &str, today: chrono::NaiveDate) -> String {
-    use chrono::Datelike as _;
-    let Some(date) = civil(timestamp, zone).map(|date| date.date_naive()) else {
-        return "Undated".into();
-    };
-    let week = |date: chrono::NaiveDate| date.week(chrono::Weekday::Mon).first_day();
-    let format = match (today - date).num_days() {
-        ..=0 => "Today",
-        1 => "Yesterday",
-        _ if week(date) == week(today) => "This week",
-        _ if week(date) == week(today) - chrono::Days::new(7) => "Last week",
-        _ if date.year() != today.year() => "%B %Y",
-        _ if date.month() == today.month() => "Earlier this month",
-        _ => "%B",
-    };
-    date.format(format).to_string()
-}
-
-/// A date and time without the zone, for the top of an open message.
-pub fn long_date(timestamp: i64, zone: &str) -> String {
-    civil(timestamp, zone).map_or_else(String::new, |date| {
-        date.format("%a %-d %b %Y, %H:%M").to_string()
-    })
-}
-
-/// Native display follows the declared timezone; date formatting stays in Chrono.
-pub fn date(timestamp: i64, zone: &str) -> String {
-    civil(timestamp, zone).map_or_else(
-        || "Date unavailable".into(),
-        |date| date.format("%-d %b %Y, %H:%M %Z").to_string(),
-    )
-}
-
-/// Kit's text input draws a stray carriage return as a missing glyph, and MIME text
-/// is normally CRLF. This changes only the displayed copy, never the cached original.
-pub fn display_text(text: &str) -> String {
-    text.replace("\r\n", "\n").replace('\r', "\n")
-}
-
-/// The day of a deadline as a person says it, relative to today in the same zone. The year
-/// is left out only while the day and month cannot be taken for another one.
-pub fn due_day(date: chrono::NaiveDate, today: chrono::NaiveDate) -> String {
-    match (date - today).num_days() {
-        0 => "today".to_owned(),
-        1 => "tomorrow".to_owned(),
-        -1 => "yesterday".to_owned(),
-        days if days.abs() > 180 => date.format("%-d %b %Y").to_string(),
-        _ => date.format("%-d %b").to_string(),
-    }
-}
-
-/// A stored deadline, which is an ISO local date with or without a time.
-pub fn due_label(due: &str, today: chrono::NaiveDate) -> String {
-    let (date, time) = due
-        .split_once(['T', ' '])
-        .map_or((due, None), |(date, time)| (date, Some(time)));
-    let Ok(date) = date.parse::<chrono::NaiveDate>() else {
-        return "Has a deadline".into();
-    };
-    let day = due_day(date, today);
-    let due = if date < today { "Was due" } else { "Due" };
-    time.map_or_else(
-        || format!("{due} {day}"),
-        |time| format!("{due} {day}, {time}"),
-    )
-}
-
 pub fn addresses(addresses: &[mailstronaut_core::mime::Mailbox]) -> String {
     if addresses.is_empty() {
         return "—".into();
@@ -276,6 +182,7 @@ pub fn addresses(addresses: &[mailstronaut_core::mime::Mailbox]) -> String {
 }
 
 pub type Dismiss = Rc<dyn Fn(i64, &mut Window, &mut App)>;
+
 pub type RowMenuAction = Rc<dyn Fn(&Row, RowAction, &mut Window, &mut App)>;
 
 #[derive(Clone, Copy)]
@@ -285,32 +192,6 @@ pub enum RowAction {
     Move(FolderRole),
 }
 
-fn row_menu(mut menu: PopupMenu, row: &Row, action: &RowMenuAction) -> PopupMenu {
-    for (title, choice) in [
-        ("Open", RowAction::Open),
-        (
-            if row.unread == 0 {
-                "Mark unread"
-            } else {
-                "Mark read"
-            },
-            RowAction::Flag(FlagChange::Seen, row.unread > 0),
-        ),
-        (
-            if row.starred { "Unstar" } else { "Star" },
-            RowAction::Flag(FlagChange::Starred, !row.starred),
-        ),
-        ("Archive", RowAction::Move(FolderRole::Archive)),
-        ("Trash", RowAction::Move(FolderRole::Trash)),
-    ] {
-        let row = row.clone();
-        let action = action.clone();
-        menu = menu.item(PopupMenuItem::new(title).on_click(move |_, window, cx| {
-            action(&row, choice, window, cx);
-        }));
-    }
-    menu
-}
 pub type Open = Rc<dyn Fn(&Row, &mut Window, &mut App)>;
 
 /// Called when the user asks to see every conversation that needs attention.
@@ -410,6 +291,7 @@ impl Rows {
             .chain(&self.related)
             .find(|row| row.account == target.account && row.id == target.id)
     }
+
     /// Append metadata without duplicating canonical conversations or ungrouped originals.
     pub fn append(&mut self, rows: Vec<Row>) {
         let existing = self.items.iter().chain(&self.priority.rows);
@@ -852,136 +734,6 @@ impl ListDelegate for Rows {
                 })),
         )
     }
-}
-
-/// A dot beside unread mail, in a column of its own so that every sender lines up.
-fn unread_mark(unread: bool, cx: &App) -> impl IntoElement {
-    div().flex_none().w_2().pt_3().when(unread, |view| {
-        view.child(div().size_2().rounded_full().bg(cx.theme().blue))
-    })
-}
-
-fn row_sender(row: &Row, account: Option<String>, received: String, cx: &App) -> impl IntoElement {
-    let muted = cx.theme().muted_foreground;
-    let small = |text: String| Label::new(text).text_xs().text_color(muted).flex_none();
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .child(
-            Label::new(row.people())
-                .flex_1()
-                .min_w_0()
-                .text_sm()
-                .truncate()
-                .when(row.unread > 0, StyledExt::font_semibold),
-        )
-        .when_some(account, |view, account| view.child(small(account)))
-        .child(small(received))
-}
-
-fn row_subject(
-    row: &Row,
-    dismiss: Option<(Dismiss, i64)>,
-    index: usize,
-    cx: &App,
-) -> impl IntoElement {
-    let subject = if row.subject.trim().is_empty() {
-        "(no subject)".to_owned()
-    } else {
-        row.subject.clone()
-    };
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .h_6()
-        .child(
-            Label::new(subject)
-                .flex_1()
-                .min_w_0()
-                .text_sm()
-                .truncate()
-                .when(row.unread > 0, StyledExt::font_medium),
-        )
-        .when(row.messages > 1, |view| {
-            view.child(Tag::secondary().small().child(row.messages.to_string()))
-        })
-        .when(row.files, |view| {
-            view.child(
-                Icon::new(gpui::assets::IconName::Paperclip)
-                    .xsmall()
-                    .text_color(cx.theme().muted_foreground),
-            )
-        })
-        .when(row.starred, |view| {
-            view.child(
-                Icon::new(IconName::StarFill)
-                    .xsmall()
-                    .text_color(cx.theme().warning),
-            )
-        })
-        .when_some(dismiss, |view, (dismiss, id)| {
-            view.child(
-                Button::new(("dismiss-priority", index))
-                    .ghost()
-                    .xsmall()
-                    .icon(IconName::Close)
-                    .accessibility_label(format!("Dismiss priority for {}", row.subject))
-                    .tooltip("Does not need attention")
-                    .on_click(move |_, window, cx| {
-                        // The row underneath must not also open, since opening a
-                        // message marks it read.
-                        cx.stop_propagation();
-                        dismiss(id, window, cx);
-                    }),
-            )
-        })
-}
-
-fn row_preview(
-    row: &Row,
-    excerpt: Option<&BodyExcerpt>,
-    due: Option<String>,
-    cx: &App,
-) -> impl IntoElement {
-    let style = HighlightStyle {
-        color: Some(cx.theme().blue),
-        ..Default::default()
-    };
-    let matches = excerpt.map_or_else(Vec::new, |excerpt| excerpt.highlights(&row.preview));
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .when_some(due, |view, due| {
-            // Amber text is too faint on a light row; the border carries the color.
-            view.child(
-                Tag::warning()
-                    .outline()
-                    .small()
-                    .flex_none()
-                    .text_color(cx.theme().foreground)
-                    .child(due),
-            )
-        })
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_sm()
-                .text_color(cx.theme().muted_foreground)
-                .truncate()
-                .child(
-                    StyledText::new(row.preview.clone())
-                        .with_highlights(matches.into_iter().map(|range| (range, style))),
-                ),
-        )
-}
-
-pub fn mailbox_today(zone: &str) -> chrono::NaiveDate {
-    let zone = zone.parse::<chrono_tz::Tz>().unwrap_or(chrono_tz::UTC);
-    chrono::Utc::now().with_timezone(&zone).date_naive()
 }
 
 #[cfg(test)]
