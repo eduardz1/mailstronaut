@@ -231,7 +231,7 @@ impl Composer {
             self.formatting
                 .remember(&draft.content.body, &draft.content.styles);
             self.show_styles(cx);
-            self.schedule_autosave(window, cx);
+            self.schedule_autosave(cx);
         }
         self.body.update(cx, |body, cx| body.focus(window, cx));
     }
@@ -292,7 +292,7 @@ impl Composer {
         self.formatting.remember(&content.body, &content.styles);
         draft.revision = draft.revision.saturating_add(1);
         self.show_styles(cx);
-        self.schedule_autosave(window, cx);
+        self.schedule_autosave(cx);
         cx.notify();
     }
 

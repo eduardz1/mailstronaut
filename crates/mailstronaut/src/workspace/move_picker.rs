@@ -9,10 +9,12 @@ use gpui::component::{
     searchable_list::{SearchableListItem, SearchableVec},
 };
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, IntoElement as _, SharedString, Styled as _,
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement as _, SharedString, Styled as _,
     Subscription, Window, px,
 };
 use mailstronaut_core::store::mailbox::Folder;
+
+use crate::mailbox::Row;
 
 #[derive(Clone)]
 struct Destination {
@@ -56,16 +58,50 @@ fn destinations<'a>(folders: impl Iterator<Item = &'a Folder>, scope: &Scope) ->
 pub(super) struct Picker {
     state: Entity<ComboboxState<SearchableVec<Destination>>>,
     empty: bool,
+    /// What moves: the chosen rows, or the open message.
+    rows: Vec<Row>,
     _events: Subscription,
 }
 
 impl Workspace {
+    fn movable(&self, cx: &App) -> Vec<Row> {
+        let chosen = self.chosen(cx);
+        if chosen.len() > 1 {
+            chosen
+        } else {
+            self.selected.clone().into_iter().collect()
+        }
+    }
+
+    pub(super) fn selection_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let rows = self.movable(cx);
+        // A list refreshed under an open picker must not close it.
+        let same = self.move_picker.as_ref().is_some_and(|picker| {
+            picker.rows.len() == rows.len()
+                && picker
+                    .rows
+                    .iter()
+                    .zip(&rows)
+                    .all(|(old, new)| old.same_group(new))
+        });
+        if !same {
+            self.reset_move_picker(window, cx);
+        }
+        cx.notify();
+    }
+
     pub(super) fn reset_move_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(row) = &self.selected else {
+        let rows = self.movable(cx);
+        // Folders belong to one account, so mail of several has none in common.
+        let Some(account) = rows
+            .first()
+            .map(|row| row.account.clone())
+            .filter(|account| rows.iter().all(|row| &row.account == account))
+        else {
             self.move_picker = None;
             return;
         };
-        let choices = destinations(self.account_folders(&row.account), &self.scope);
+        let choices = destinations(self.account_folders(&account), &self.scope);
         let empty = choices.is_empty();
         let state = cx.new(|cx| {
             ComboboxState::new(SearchableVec::new(choices), Vec::new(), window, cx).searchable(true)
@@ -90,20 +126,22 @@ impl Workspace {
             {
                 return;
             }
-            let Some(selected) = &this.selected else {
-                return;
-            };
             let label = this
-                .account_folders(&selected.account)
+                .account_folders(&account)
                 .find(|folder| &folder.name == name)
                 .map(Folder::label);
-            if let Some(label) = label {
-                this.move_open(name.clone(), label, window, cx);
+            if let Some(label) = label
+                && let Some(picker) = this.move_picker.take()
+            {
+                let moves = picker.rows.into_iter().map(|row| (row, name.clone()));
+                this.move_rows(moves.collect(), label, window, cx);
+                cx.notify();
             }
         });
         self.move_picker = Some(Picker {
             state,
             empty,
+            rows,
             _events: events,
         });
     }

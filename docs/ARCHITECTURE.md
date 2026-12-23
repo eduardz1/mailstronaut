@@ -83,7 +83,8 @@ A selected row is not automatically opened. Only an explicit open action that
 successfully loads the selected original may mark it Seen; search, preview, list
 refresh, passive focus and restored selection never do so. Recheck the selected
 original/generation before applying the result. Opening one thread member does not
-mark other originals read. Model output never invokes mailbox actions.
+mark other originals read; "Mark read" on a row of the list does, since the row stands for
+the conversation. After moving several conversations the next is highlighted, not opened. Model output never invokes mailbox actions.
 
 Preserve bounded queues, 100-row pages and the existing blocking store owner
 (capacity 16). Initial account targets are four active accounts and at most two
@@ -148,7 +149,7 @@ the rendered page by its known markers, never when it was answered line by line 
 
 An answer is written in a panel under its conversation. Drafts keep the quoted message apart
 from the text, so the panel starts empty; it is joined on sending, or on request. Escape puts
-the panel away and keeps the draft, which the conversation then offers to continue.
+the panel away and keeps the draft if anything was written, which the conversation then offers to continue.
 Parsed From/To/Cc and sent/received dates use DescriptionList, with Chrono formatting
 in the declared timezone (explicit UTC fallback). None of these controls starts
 folder synchronization or implicitly opens another message.
