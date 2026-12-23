@@ -42,6 +42,7 @@ use tokio::runtime::Runtime;
 use tokio_util::sync::CancellationToken;
 
 use crate::account_actions::{Access, Sent};
+use crate::workspace::Panes;
 
 const AUTOSAVE_DELAY: Duration = Duration::from_millis(500);
 
@@ -331,7 +332,7 @@ impl Composer {
                 self.close_editor(window, cx);
             }
         }
-        self.refresh_lists(window, cx);
+        self.refresh_lists(cx);
     }
 
     /// Show the editor below a conversation, or as a page with the other drafts.
@@ -492,14 +493,12 @@ impl Composer {
         cx.spawn(async move |this, cx| {
             let result = job.await;
             _ = this.update(cx, |this, cx| {
-                if generation != this.generation {
-                    return;
+                this.refresh_lists(cx);
+                let result = joined(result, "Saving the draft was interrupted.");
+                // The editor may hold another draft by now, but a failure is always said.
+                if generation == this.generation || result.is_err() {
+                    this.saved(revision, result, cx);
                 }
-                this.saved(
-                    revision,
-                    joined(result, "Saving the draft was interrupted."),
-                    cx,
-                );
             });
         })
         .detach();
@@ -564,11 +563,11 @@ impl Composer {
                 self.begin_list(window, cx);
             }
         }
-        self.schedule_autosave(window, cx);
+        self.schedule_autosave(cx);
         cx.notify();
     }
 
-    fn schedule_autosave(&mut self, window: &Window, cx: &Context<Self>) {
+    fn schedule_autosave(&mut self, cx: &Context<Self>) {
         self.autosave.cancel();
         self.autosave = self.lifetime.child_token();
         let (Some(store), Some(draft)) = (self.store.clone(), self.draft.clone()) else {
@@ -584,9 +583,9 @@ impl Composer {
                 })
                 .await
         });
-        cx.spawn_in(window, async move |this, cx| {
+        cx.spawn(async move |this, cx| {
             let result = job.await;
-            _ = this.update_in(cx, |this, window, cx| {
+            _ = this.update(cx, |this, cx| {
                 if generation != this.generation {
                     return;
                 }
@@ -594,7 +593,7 @@ impl Composer {
                     Ok(None) => {}
                     Ok(Some(saved)) => {
                         this.saved(revision, saved.map_err(|error| error.to_string()), cx);
-                        this.refresh_lists(window, cx);
+                        this.refresh_lists(cx);
                     }
                     Err(_) => {
                         this.saved(
@@ -623,7 +622,8 @@ impl Composer {
         self.activity = Activity::Loading;
         self.error = None;
         let unsaved = self.unsaved();
-        let stored = !matches!(target, Target::New(_));
+        // An answer opened and left as it was is not worth keeping.
+        let stored = !matches!(target, Target::New(_) | Target::Prepared(_));
         self.expected = match &target {
             Target::Prepared(draft) | Target::Forward(draft, ..) => Some(draft.id.clone()),
             Target::Saved { id, .. } => Some(id.clone()),
@@ -639,10 +639,7 @@ impl Composer {
                     draft.content.body = reply::with_signature("", identity.signature.as_deref());
                     Ok(draft.into())
                 }
-                Target::Prepared(draft) => {
-                    save_snapshot(&store, (*draft).clone()).await?;
-                    Ok((*draft).into())
-                }
+                Target::Prepared(draft) => Ok((*draft).into()),
                 Target::Forward(draft, message, on_server) => {
                     forward(&store, *draft, message, on_server).await
                 }
@@ -677,7 +674,7 @@ impl Composer {
                     }
                     Err(error) => this.error = Some(error.into()),
                 }
-                this.refresh_lists(window, cx);
+                this.refresh_lists(cx);
                 cx.notify();
             });
         })
@@ -768,7 +765,7 @@ impl Composer {
             {
                 draft.content.from = choice.from;
                 draft.revision = draft.revision.saturating_add(1);
-                self.schedule_autosave(window, cx);
+                self.schedule_autosave(cx);
             }
             return;
         }
@@ -854,7 +851,7 @@ impl Composer {
             let result = job.await;
             _ = this.update_in(cx, |this, window, cx| {
                 if declaration.is_cancelled() {
-                    this.refresh_lists(window, cx);
+                    this.refresh_lists(cx);
                     return;
                 }
                 this.activity = Activity::Idle;
@@ -872,7 +869,7 @@ impl Composer {
                         this.error = Some("Sending was interrupted. Check the outbox.".into());
                     }
                 }
-                this.refresh_lists(window, cx);
+                this.refresh_lists(cx);
                 cx.notify();
             });
         })
@@ -891,13 +888,7 @@ impl Composer {
         }
     }
 
-    fn submit(
-        &mut self,
-        entry: &Summary,
-        retry: Option<bool>,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn submit(&mut self, entry: &Summary, retry: Option<bool>, cx: &mut Context<Self>) {
         if self.busy() {
             return;
         }
@@ -922,18 +913,18 @@ impl Composer {
                 .submit_queued(&store, &account, id, retry, &cancel)
                 .await
         });
-        cx.spawn_in(window, async move |this, cx| {
+        cx.spawn(async move |this, cx| {
             let result = job.await;
-            _ = this.update_in(cx, |this, window, cx| {
+            _ = this.update(cx, |this, cx| {
                 if declaration.is_cancelled() {
-                    this.refresh_lists(window, cx);
+                    this.refresh_lists(cx);
                     return;
                 }
                 this.activity = Activity::Idle;
                 let outcome = result
                     .unwrap_or_else(|_| Err("Sending was interrupted. Check the outbox.".into()));
                 this.report(&outcome, cx);
-                this.refresh_lists(window, cx);
+                this.refresh_lists(cx);
                 cx.notify();
             });
         })
@@ -941,7 +932,7 @@ impl Composer {
         cx.notify();
     }
 
-    fn cancel_queued(&self, entry: &Summary, window: &Window, cx: &Context<Self>) {
+    fn cancel_queued(&self, entry: &Summary, cx: &Context<Self>) {
         let Some(store) = self.store.clone() else {
             return;
         };
@@ -949,25 +940,19 @@ impl Composer {
         let job = self
             .runtime
             .spawn(async move { store.cancel_submission(account, id).await });
-        self.after_store_change(
-            job,
-            "Queued message cancelled. Its draft was restored.",
-            window,
-            cx,
-        );
+        self.after_store_change(job, "Queued message cancelled. Its draft was restored.", cx);
     }
 
     fn after_store_change(
         &self,
         job: tokio::task::JoinHandle<Result<(), worker::Error>>,
         success: &'static str,
-        window: &Window,
         cx: &Context<Self>,
     ) {
         let declaration = self.declaration.clone();
-        cx.spawn_in(window, async move |this, cx| {
+        cx.spawn(async move |this, cx| {
             let result = job.await;
-            _ = this.update_in(cx, |this, window, cx| {
+            _ = this.update(cx, |this, cx| {
                 if declaration.is_cancelled() {
                     return;
                 }
@@ -975,7 +960,7 @@ impl Composer {
                     Ok(()) => this.status = success.into(),
                     Err(error) => this.error = Some(error.into()),
                 }
-                this.refresh_lists(window, cx);
+                this.refresh_lists(cx);
                 cx.notify();
             });
         })
@@ -1019,7 +1004,7 @@ impl Composer {
         });
         self.saved_revision = u64::MAX;
         self.close_editor(window, cx);
-        self.after_store_change(job, "Draft discarded.", window, cx);
+        self.after_store_change(job, "Draft discarded.", cx);
     }
 
     fn attach(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -1161,7 +1146,7 @@ impl Composer {
         cx.notify();
     }
 
-    pub fn refresh_lists(&self, window: &Window, cx: &Context<Self>) {
+    pub fn refresh_lists(&self, cx: &Context<Self>) {
         let declaration = self.declaration.clone();
         let (Some(store), Some(config)) = (self.store.clone(), self.config.clone()) else {
             return;
@@ -1176,9 +1161,9 @@ impl Composer {
             let outgoing = store.outbox(accounts).await?;
             Ok::<_, worker::Error>((drafts, outgoing))
         });
-        cx.spawn_in(window, async move |this, cx| {
+        cx.spawn(async move |this, cx| {
             let result = job.await;
-            _ = this.update_in(cx, |this, _, cx| {
+            _ = this.update(cx, |this, cx| {
                 if declaration.is_cancelled() {
                     return;
                 }
@@ -1451,8 +1436,32 @@ impl Composer {
             body.focus(window, cx);
         });
         self.show_styles(cx);
-        self.schedule_autosave(window, cx);
+        self.schedule_autosave(cx);
         cx.notify();
+    }
+
+    /// Leaves the editor for the drafts, where both do not fit. The draft is kept.
+    fn lists_button(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        div()
+            .flex_none()
+            .flex()
+            .px_4()
+            .py_1()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(
+                Button::new("all-drafts")
+                    .ghost()
+                    .small()
+                    .icon(IconName::ArrowLeft)
+                    .label("All drafts")
+                    .disabled(self.busy())
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.flush(cx);
+                        this.close_editor(window, cx);
+                        this.status = "".into();
+                    })),
+            )
     }
 
     fn placeholder(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -1484,7 +1493,8 @@ impl Composer {
 }
 
 impl Render for Composer {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let narrow = Panes::of(window) == Panes::One;
         let main = self.draft.as_ref().map_or_else(
             || self.placeholder(cx).into_any_element(),
             |draft| self.editor(draft, cx).into_any_element(),
@@ -1514,6 +1524,13 @@ impl Render for Composer {
             .child(div().flex_1().min_h_0().map(|view| {
                 if self.inline {
                     view.child(main)
+                } else if narrow && self.draft.is_none() {
+                    view.child(self.lists(cx))
+                } else if narrow {
+                    view.flex()
+                        .flex_col()
+                        .child(self.lists_button(cx))
+                        .child(div().flex_1().min_h_0().child(main))
                 } else {
                     view.child(
                         h_resizable("composer-panes")

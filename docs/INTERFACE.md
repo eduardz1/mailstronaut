@@ -82,7 +82,8 @@ not recreate/focus fields or trigger network work.
 ### P06: mailbox, threads and search
 
 The current mailbox uses Kit's virtualized List. Ctrl+L focuses it; arrows select
-passively, and Enter or a click opens the matching original. Same-query refreshes
+passively, and Enter or a click opens the matching original. With Ctrl or Shift, clicks and
+arrows only change what is selected, and a bar below the list acts on all of it. Same-query refreshes
 retain the selected group and reader. After a local Seen commit, rows reload the
 canonical thread unread counts without clearing unread siblings. See the bounded
 [native acceptance](evidence/P06-gpui-mailbox.md); the remaining table entries are
@@ -91,9 +92,9 @@ requirements, not a claim that all those controls exist today.
 | Subproblem | Component/API | Boundary |
 | --- | --- | --- |
 | Unified/account/folder navigation | [`Sidebar::new(id)`, `SidebarGroup/Menu/MenuItem`](https://gpui-kit.com/component/sidebar/), `Badge::count` | Keep the native window title as the app title, and render one active Settings menu item in the footer slot. Use Sidebar nesting first. Consider [`Tree`/`TreeState`](https://gpui-kit.com/component/tree/) only for a demonstrated large hierarchical folder requirement. |
-| Split panes | [`h_resizable`, `resizable_panel`, `ResizableState`](https://gpui-kit.com/component/resizable/) | Ordinary mail splits, not a Dock/tabbed workspace framework. |
+| Split panes | [`h_resizable`, `resizable_panel`, `ResizableState`](https://gpui-kit.com/component/resizable/) | Ordinary mail splits, not a Dock/tabbed workspace framework. Below 1060 px the Sidebar moves into a `Sheet` on the left; below 820 px the list and the message take turns. |
 | Virtualized equal-height rows, sections and paging | [`List`, `ListState`, `ListDelegate`, `ListItem`](https://gpui-kit.com/component/list/); `ListState::searchable(false)` | One external search field. Stable canonical identities and paged snapshots remain app state. For necessary variable-height rows use existing `v_virtual_list`/`VirtualListScrollHandle`, not custom virtualization. |
-| Selection versus explicit opening | `ListDelegate::set_selected_index` versus `confirm`; `ListEvent::Select/Confirm` | Selection is passive. Route confirmation once to the existing content-load/identity/generation gate before Seen; do not invoke opening from both delegate and event handlers. |
+| Selection versus explicit opening | `ListState::multiple` with `ListDelegate::item_key`; `ListEvent::Confirm` for Enter, `on_click` of the row for a plain click | Selection is passive. A multiple list does not confirm a click, so the row reports it itself. Kit clears the selection on Escape; the workspace binds Escape for the list to reduce it to the open message first. Route confirmation once to the existing content-load/identity/generation gate before Seen; do not invoke opening from both delegate and event handlers. |
 | Sender/subject/date/preview and account/unread/thread indicators | [`Label`](https://gpui-kit.com/component/label/), `Icon`, [`Badge::count/dot`](https://gpui-kit.com/component/badge/), `ListItem::accessibility_label` | Compose text hierarchy in standard rows; accessible labels are explicit. `Avatar` shows initials, never pictures from a service. List sections are dates, and "Matches"/"Related" in a search. |
 | One query field, clear and optional filters | `InputGroup`/`Input`/`InputGroupButton`, [`Popover`](https://gpui-kit.com/component/popover/), `Select`/[`Combobox`](https://gpui-kit.com/component/combobox/), sender `Input`, `DatePickerState::range` | Implemented sender/date `Popover` uses standard `Input`, range `DatePicker`, presets and Apply/Clear `Button`s. Sidebar owns account/folder scope. The maintained local search engine owns ranking/filter semantics, not component substring search. [Evidence](evidence/P06-search-filters.md). |
 | Related mail | A third `List` section with its own header | Below every word match, never mixed with them and never a mode. Quotes and field constraints stay literal. No fabricated highlights. |

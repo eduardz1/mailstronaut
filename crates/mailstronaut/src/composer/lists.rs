@@ -197,8 +197,8 @@ impl Composer {
                                 .ghost()
                                 .label("Cancel")
                                 .disabled(busy)
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.cancel_queued(&target, window, cx);
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.cancel_queued(&target, cx);
                                 })),
                         )
                     })
@@ -234,7 +234,7 @@ impl Composer {
             _ => Some(false),
         };
         if entry.phase != Phase::DeliveryUnknown && !entry.uncertain {
-            self.submit(entry, retry, window, cx);
+            self.submit(entry, retry, cx);
             return;
         }
         let this = cx.entity().downgrade();
@@ -251,10 +251,10 @@ impl Composer {
                 )
                 .ok_text("Send again")
                 .ok_variant(ButtonVariant::Danger)
-                .on_ok(move |_, window, cx| {
+                .on_ok(move |_, _, cx| {
                     if !declaration.is_cancelled() {
                         _ = this.update(cx, |this, cx| {
-                            this.submit(&entry, Some(true), window, cx);
+                            this.submit(&entry, Some(true), cx);
                         });
                     }
                     true

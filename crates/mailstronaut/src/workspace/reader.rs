@@ -31,11 +31,25 @@ use mailstronaut_core::{
 };
 use mailstronaut_mail::imap::FlagChange;
 
-use super::{ReaderMode, View, WebImages, Workspace};
+use super::{Panes, ReaderMode, View, WebImages, Workspace};
 use crate::{conversation::Line, mailbox::Row};
 
 impl Workspace {
-    pub(super) fn reader(&self, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn reader(&self, panes: Panes, cx: &Context<Self>) -> AnyElement {
+        let chosen = self.chosen(cx).len();
+        if chosen > 1 {
+            return Empty::new()
+                .size_full()
+                .header(
+                    EmptyHeader::new()
+                        .title(EmptyTitle::new().child(format!("{chosen} conversations selected")))
+                        .description(
+                            EmptyDescription::new()
+                                .child("Archive, move or mark them together below the list."),
+                        ),
+                )
+                .into_any_element();
+        }
         let Some(row) = &self.selected else {
             return Empty::new()
                 .size_full()
@@ -55,7 +69,7 @@ impl Workspace {
             .size_full()
             .flex()
             .flex_col()
-            .child(self.reader_toolbar(row, cx))
+            .child(self.reader_toolbar(row, panes, cx))
             .when(!self.reader_notice.is_empty(), |view| {
                 view.child(
                     Label::new(self.reader_notice.clone())
@@ -623,7 +637,7 @@ impl Workspace {
             .child(self.star_control(row.starred, cx))
     }
 
-    fn reader_toolbar(&self, row: &Row, cx: &Context<Self>) -> impl IntoElement {
+    fn reader_toolbar(&self, row: &Row, panes: Panes, cx: &Context<Self>) -> impl IntoElement {
         let unavailable = self.opened_message.is_none() || self.demo;
         let respond = |kind: Kind| {
             move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
@@ -632,7 +646,8 @@ impl Workspace {
         };
         let relocate = |role: FolderRole| {
             move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                this.move_to_role(role, window, cx);
+                let rows = this.selected.clone().into_iter().collect();
+                this.move_to_role(rows, role, window, cx);
             }
         };
         Toolbar::new("message-actions")
@@ -641,6 +656,9 @@ impl Workspace {
             .py_2()
             .border_b_1()
             .border_color(cx.theme().border)
+            .when(panes == Panes::One, |bar| {
+                bar.content(Self::back_button(cx))
+            })
             .content(
                 ToolbarGroup::new("message-respond")
                     .label("Respond")

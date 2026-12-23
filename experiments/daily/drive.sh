@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Use the running everyday session: bash experiments/daily/drive.sh 'click 200 300; shot inbox'
-# Commands: shot NAME, click X Y, wheel X Y STEPS, move X Y, key WTYPE-ARGS, type TEXT,
+# Commands: shot NAME, click X Y, with MODIFIER X Y (a click while it is held), wheel X Y STEPS, move X Y, key WTYPE-ARGS, type TEXT,
 # film NAME FRAMES (consecutive captures), quit.
 set -euo pipefail
 # shellcheck source=/dev/null
@@ -15,6 +15,12 @@ click() {
   swaymsg seat seat0 cursor release button1 > /dev/null
   sleep .4
 }
+with() {
+  wtype -M "$1" -s 700 -m "$1" &
+  sleep .15
+  click "$2" "$3"
+  wait
+}
 # Sway's own button4/button5 presses only amount to 1/120 of a notch.
 wheel() {
   move "$1" "$2"
@@ -25,7 +31,16 @@ wheel() {
     sleep .03
   done
 }
-key() { wtype "$@"; sleep .3; }
+# A modifier left held would turn the next click into a different one.
+key() {
+  local release=() previous=
+  for word in "$@"; do
+    if [[ $previous == -M ]]; then release+=(-m "$word"); fi
+    previous=$word
+  done
+  wtype "$@" "${release[@]}"
+  sleep .3
+}
 type() { wtype -d 8 -- "$1"; sleep .3; }
 quit() { touch "$artifacts/stop"; }
 eval "$1"

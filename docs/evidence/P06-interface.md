@@ -61,3 +61,24 @@ time from the newest on.
 ![The mailbox, dark theme](artifacts/p06-interface/mailbox-dark.png)
 
 ![Writing with emphasis and lists](artifacts/p06-interface/formatting.png)
+
+## 4. Narrow windows, and several messages at once
+
+| Found | Now |
+| --- | --- |
+| At half a screen the message had 310 px and its buttons were cut off | Below 1060 px the folders move behind a button with the mailbox's name. |
+| At 620 px a message could not be read at all | Below 820 px the list and the message take turns, and so do drafts and the editor. Back and Escape return. |
+| Every message had to be archived by itself | Ctrl+click, Shift+click, Shift+arrows and Ctrl+A choose several; a bar below the list archives, trashes, moves, marks or stars them, with one Undo. |
+| "Mark read" on a conversation read only its newest message | From the list it reads the whole conversation. |
+| Opening a reply and leaving it kept an empty draft | Only a draft that was written in is kept. |
+
+The bar was first above the list, where it pushed the next row to choose away from the
+pointer. Moving to a folder needs messages of one account, because folders differ between
+accounts. While checking this, a reply put away quickly did not offer "Continue your reply":
+the drafts were listed before the last one was saved. They are now listed after it.
+
+![Several conversations selected](artifacts/p06-interface/several.png)
+
+![Half a screen](artifacts/p06-interface/half-width.png)
+
+![A narrow window: list in dark, message, folders](artifacts/p06-interface/narrow.png)

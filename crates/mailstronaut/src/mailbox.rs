@@ -6,7 +6,7 @@ use std::{
     rc::Rc,
 };
 
-use gpui::base::StyledExt;
+use gpui::base::{SelectionKey, StyledExt};
 use gpui::component::{
     ActiveTheme as _, Icon, IconName, IndexPath, Sizable as _,
     avatar::Avatar,
@@ -119,6 +119,14 @@ impl Row {
             self.conversation = Some(survivor);
         }
         self
+    }
+
+    /// Conversations and messages without one are numbered separately.
+    fn key(&self) -> SelectionKey {
+        self.conversation
+            .map_or(self.id << 1, |id| id << 1 | 1)
+            .cast_unsigned()
+            .into()
     }
 
     pub fn same_group(&self, other: &Self) -> bool {
@@ -275,8 +283,12 @@ fn row_menu(mut menu: PopupMenu, row: &Row, action: &RowMenuAction) -> PopupMenu
     for (title, choice) in [
         ("Open", RowAction::Open),
         (
-            if row.seen { "Mark unread" } else { "Mark read" },
-            RowAction::Flag(FlagChange::Seen, !row.seen),
+            if row.unread == 0 {
+                "Mark unread"
+            } else {
+                "Mark read"
+            },
+            RowAction::Flag(FlagChange::Seen, row.unread > 0),
         ),
         (
             if row.starred { "Unstar" } else { "Star" },
@@ -293,6 +305,8 @@ fn row_menu(mut menu: PopupMenu, row: &Row, action: &RowMenuAction) -> PopupMenu
     }
     menu
 }
+pub type Open = Rc<dyn Fn(&Row, &mut Window, &mut App)>;
+
 /// Called when the user asks to see every conversation that needs attention.
 pub type ShowAll = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -333,6 +347,8 @@ pub struct Rows {
     /// Called with a row's message when the user dismisses it from the priority group.
     pub on_dismiss: Option<Dismiss>,
     pub on_row_action: Option<RowMenuAction>,
+    /// A plain click. With Ctrl or Shift, Kit only changes what is selected.
+    pub on_open: Option<Open>,
     /// Called when the user asks for every conversation that needs attention.
     pub on_show_all: Option<ShowAll>,
     /// Kit calls this near the end of the virtualized list.
@@ -358,20 +374,23 @@ impl Rows {
         self.waiting(row).find_map(|item| item.due.as_deref())
     }
 
-    /// What to read once `open` has left the list: the next conversation, else the previous.
-    pub fn neighbour(&self, open: &Row) -> Option<IndexPath> {
+    /// What to read once `left` have left the list: the next conversation, else the previous.
+    pub fn neighbour(&self, left: &[Row]) -> Option<IndexPath> {
         let places = || {
             (0..self.sections()).flat_map(|section| {
                 (0..self.section(section).len())
                     .map(move |row| IndexPath::new(row).section(section))
             })
         };
-        let gone = |place: &IndexPath| self.row(*place).is_some_and(|row| row.same_group(open));
+        let gone = |place: &IndexPath| {
+            self.row(*place)
+                .is_some_and(|row| left.iter().any(|gone| gone.same_group(row)))
+        };
         let here = places().position(|place| gone(&place))?;
         places()
             .skip(here)
             .find(|place| !gone(place))
-            .or_else(|| places().take(here).last())
+            .or_else(|| places().take(here).filter(|place| !gone(place)).last())
     }
 
     pub fn current(&self, target: &Row) -> Option<&Row> {
@@ -543,6 +562,11 @@ impl Rows {
             .map_or(&self.items[..], |(_, rows)| &self.items[rows.clone()])
     }
 
+    /// Where a conversation is listed.
+    pub fn place(&self, row: &Row) -> Option<IndexPath> {
+        self.position(row.clone(), &HashMap::new())
+    }
+
     fn position(&self, row: Row, aliases: &HashMap<i64, i64>) -> Option<IndexPath> {
         let row = row.resolve_merge(aliases);
         (0..self.sections()).find_map(|section| {
@@ -584,9 +608,18 @@ pub fn replace_with_priority(
     cx: &mut Context<ListState<Rows>>,
 ) {
     let anchor = list.delegate().anchor(list.scroll_handle().offset().y);
-    let old = list
-        .selected_index()
-        .and_then(|index| list.delegate().row(index).cloned());
+    // The next Shift range starts at the first of these and the keyboard moves from the last.
+    let lead = list.selected_index();
+    let mut old = list.selected_indices(cx);
+    if old.first() == lead.as_ref() {
+        old.reverse();
+    } else {
+        old.sort_by_key(|place| Some(place) == lead.as_ref());
+    }
+    let old: Vec<_> = old
+        .into_iter()
+        .filter_map(|place| list.delegate().row(place).cloned())
+        .collect();
     rows.retain(|row| !priority.rows.iter().any(|other| other.same_group(row)));
     let related = std::mem::take(&mut list.delegate_mut().related);
     list.delegate_mut().items = rows;
@@ -595,8 +628,11 @@ pub fn replace_with_priority(
     list.delegate_mut().priority = priority;
     list.delegate_mut().loading = false;
     list.delegate_mut().more = false;
-    let selected = old.and_then(|old| list.delegate().position(old, aliases));
-    list.set_selected_index(selected, window, cx);
+    let selected: Vec<_> = old
+        .into_iter()
+        .filter_map(|old| list.delegate().position(old, aliases))
+        .collect();
+    list.set_selected_indices(selected, window, cx);
     if let Some(y) = anchor.and_then(|anchor| list.delegate().anchored_offset(anchor, aliases)) {
         let mut offset = list.scroll_handle().offset();
         offset.y = y;
@@ -614,6 +650,10 @@ impl ListDelegate for Rows {
 
     fn items_count(&self, section: usize, _: &App) -> usize {
         self.section(section).len()
+    }
+
+    fn item_key(&self, index: IndexPath, _: &App) -> Option<SelectionKey> {
+        self.row(index).map(Row::key)
     }
 
     fn render_section_header(
@@ -682,6 +722,7 @@ impl ListDelegate for Rows {
             .map(|dismiss| (dismiss, row.id));
         let action = self.on_row_action.clone();
         let target = row.clone();
+        let open = self.on_open.clone().map(|open| (open, row.clone()));
         Some(
             // A list item is exposed as a named row only with an explicit role. Kit's item
             // supplies the id and the label; without the role, assistive technology sees an
@@ -708,6 +749,14 @@ impl ListDelegate for Rows {
                         .pl_2()
                         .pr_4()
                         .py_2()
+                        .when_some(open, |view, (open, row)| {
+                            view.on_click(move |click, window, cx| {
+                                let keys = click.modifiers();
+                                if click.click_count() == 1 && !keys.shift && !keys.secondary(cx) {
+                                    open(&row, window, cx);
+                                }
+                            })
+                        })
                         .child(unread_mark(row.unread > 0, cx))
                         .child(Avatar::new().with_size(px(32.)).name(row.face()))
                         .child(
@@ -1002,7 +1051,7 @@ mod tests {
         };
         rows.priority.rows = vec![row("a", 1, None), row("a", 2, None)];
         let next = |id| {
-            rows.neighbour(&row("a", id, None))
+            rows.neighbour(&[row("a", id, None)])
                 .and_then(|place| rows.row(place))
                 .map(|row| row.id)
         };
@@ -1010,6 +1059,15 @@ mod tests {
         assert_eq!(next(2), Some(3), "across the end of the priority group");
         assert_eq!(next(4), Some(3), "the last one has only one before it");
         assert_eq!(next(9), None);
+        let after = |ids: &[i64]| {
+            let left: Vec<_> = ids.iter().map(|id| row("a", *id, None)).collect();
+            rows.neighbour(&left)
+                .and_then(|place| rows.row(place))
+                .map(|row| row.id)
+        };
+        assert_eq!(after(&[1, 3]), Some(2), "the first gap left behind");
+        assert_eq!(after(&[3, 4]), Some(2));
+        assert_eq!(after(&[1, 2, 3, 4]), None);
     }
 
     #[test]
