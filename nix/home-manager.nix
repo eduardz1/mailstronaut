@@ -77,6 +77,18 @@ in
         the choice by name.
       '';
     };
+    translations = lib.mkOption {
+      type = lib.types.listOf (lib.types.enum (lib.attrNames (lib.importJSON ./translations.json)));
+      default = [ ];
+      example = [
+        "fr-en"
+        "en-fr"
+      ];
+      description = ''
+        Directions to translate mail in, each a local model of 300 to 600 MB. Two of them join
+        through English, so `fr-en` and `en-it` also translate French to Italian.
+      '';
+    };
     startOnLogin = lib.mkEnableOption ''
       starting Mailstronaut without a window in the native graphical session.
       The native configuration must also enable background operation
@@ -85,7 +97,15 @@ in
 
   config = lib.mkIf cfg.enable (
     lib.mkMerge [
-      { home.packages = [ cfg.package ] ++ cfg.dictionaries; }
+      {
+        home.packages = [
+          cfg.package
+        ]
+        ++ cfg.dictionaries
+        ++ map (
+          direction: self.legacyPackages.${pkgs.stdenv.hostPlatform.system}.translations.${direction}
+        ) cfg.translations;
+      }
       (lib.mkIf (!cfg.mutableSettings) {
         xdg.configFile."mailstronaut/config.nix".source = native true;
       })

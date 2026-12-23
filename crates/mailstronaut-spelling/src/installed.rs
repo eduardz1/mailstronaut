@@ -37,6 +37,15 @@ impl Installed {
 /// Where dictionaries are looked for, the user's own first.
 #[must_use]
 pub fn directories() -> Vec<PathBuf> {
+    data_directories()
+        .into_iter()
+        .map(|directory| directory.join("hunspell"))
+        .collect()
+}
+
+/// Where the programs on this computer keep shared data, the user's own folder first.
+#[must_use]
+pub fn data_directories() -> Vec<PathBuf> {
     let own = env::var_os("XDG_DATA_HOME")
         .filter(|home| !home.is_empty())
         .map(PathBuf::from)
@@ -44,10 +53,7 @@ pub fn directories() -> Vec<PathBuf> {
     let shared = env::var_os("XDG_DATA_DIRS")
         .filter(|directories| !directories.is_empty())
         .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
-    own.into_iter()
-        .chain(env::split_paths(&shared))
-        .map(|directory| directory.join("hunspell"))
-        .collect()
+    own.into_iter().chain(env::split_paths(&shared)).collect()
 }
 
 /// The dictionaries in `directories`, by name. The same one under two names counts once.

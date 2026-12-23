@@ -13,6 +13,7 @@ use super::{
     DenyResources, Error, Frame, InlineImage, Link, MAX_DEPTH, MAX_HTML_BYTES, MAX_INLINE_IMAGES,
     MAX_LINKS, MAX_NODES, MAX_PIXELS, MAX_SIDE, RemoteImage, fonts,
     night::Night,
+    passages::{self, Passage},
     quotes::{self, Quote},
     resources, sanitize,
 };
@@ -86,6 +87,10 @@ pub struct Document {
     links: Arc<[Link]>,
     remote_images: Arc<[String]>,
     quote: Quote,
+    /// The paragraphs as the sender wrote them, from the first translation on.
+    passages: Option<Vec<Passage>>,
+    /// Whether text changed since the last layout.
+    rewritten: bool,
     arranged: Option<View>,
 }
 
@@ -245,6 +250,8 @@ impl Document {
             renderer: VelloCpuImageRenderer::new(1, 1),
             links: links.into(),
             remote_images: remote_images.into(),
+            passages: None,
+            rewritten: false,
             arranged: None,
         })
     }
@@ -253,6 +260,32 @@ impl Document {
     #[must_use]
     pub const fn has_quote(&self) -> bool {
         !self.quote.is_empty()
+    }
+
+    /// The paragraphs of the message, in the order that [`Self::rewrite`] takes them.
+    #[must_use]
+    pub fn passages(&self) -> Vec<Passage> {
+        self.passages
+            .clone()
+            .unwrap_or_else(|| passages::find(&self.dom, &self.quote.nodes()))
+    }
+
+    /// Show other texts in place of the first passages, and what the sender wrote in the rest.
+    /// Links, images and the layout stay. Without texts this is the original again.
+    pub fn rewrite(&mut self, texts: &[Vec<String>]) {
+        let passages = self.passages();
+        let mut document = self.dom.mutate();
+        for (index, passage) in passages.iter().enumerate() {
+            match texts.get(index).and_then(|texts| passage.with(texts)) {
+                Some(texts) => texts.for_each(|(id, text)| document.set_node_text(id, text)),
+                None => passage
+                    .original()
+                    .for_each(|(id, text)| document.set_node_text(id, text)),
+            }
+        }
+        drop(document);
+        self.passages = Some(passages);
+        self.rewritten = true;
     }
 
     /// Relayout for native size/theme changes and rasterize only the visible area.
@@ -318,7 +351,7 @@ impl Document {
             },
         );
         let folded = self.quote.set(&mut self.dom, view.quote);
-        if folded || self.dom.viewport() != &viewport {
+        if std::mem::take(&mut self.rewritten) || folded || self.dom.viewport() != &viewport {
             self.dom.set_viewport(viewport);
             self.dom.resolve_at_frame_time();
         }

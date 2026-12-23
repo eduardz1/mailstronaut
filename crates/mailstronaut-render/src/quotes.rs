@@ -34,6 +34,10 @@ impl Quote {
         self.parts.is_empty()
     }
 
+    pub fn nodes(&self) -> Vec<NodeId> {
+        self.parts.iter().map(|(id, _)| *id).collect()
+    }
+
     /// Show or fold the quote. Returns whether the document must be laid out again.
     pub fn set(&mut self, document: &mut BaseDocument, shown: bool) -> bool {
         if self.parts.is_empty() || self.shown == shown {

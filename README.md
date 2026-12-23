@@ -76,6 +76,7 @@ lines above and below it. Choose a line to read that message instead. "…" show
 message quoted in a reply. Reply opens under the conversation: Ctrl+Enter sends, Escape puts
 the draft away. While writing, Ctrl+B, Ctrl+I, Ctrl+U and Ctrl+Shift+X emphasise, and "- "
 or "1. " begins a list: Enter goes on with it, Tab nests, Enter on an empty item ends it.
+Alt+T translates a message in another language, if a model for it is installed.
 The arrow beside the recipients shows all addresses. Folder changes and
 paging never mark mail Seen.
 

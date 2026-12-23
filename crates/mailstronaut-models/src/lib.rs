@@ -4,6 +4,7 @@
 //! caller owns one encoder on a blocking worker; never load it on the UI thread.
 
 mod attention;
+pub mod translate;
 pub use attention::{ATTENTION_REVISION, Judgement};
 
 use std::{collections::HashMap, fmt, fs, os::unix::fs::FileExt as _, path::Path};

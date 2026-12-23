@@ -1,0 +1,135 @@
+{
+  "de-en": {
+    "files": {
+      "config.json": "sha256-iTaO926olYECXN9gXKrHW4oirywakOxXyKUAHxBTfus=",
+      "pytorch_model.bin": "sha256-50PDBw9h9HfLYv6V7yyb4ud/PkiMtrgDD/ihnoKVyH0=",
+      "source.spm": "sha256-u9H0le6pnI4hrghtkUbg+nsJbD392boHq4tjGInfXJs=",
+      "vocab.json": "sha256-DXDYn+5Ki075mlbXEhY7qtyr1WAKWX9xUVVH7nAwYyk="
+    },
+    "license": "apache-2.0",
+    "model": "opus-mt-de-en",
+    "revision": "1a922f3b32a8e809e17a47d4b32142d8105924e5"
+  },
+  "en-de": {
+    "files": {
+      "config.json": "sha256-QceJDm9sH3LFxiZWnP5zmoNiCAlA7bsXR/JRc/VBZTs=",
+      "pytorch_model.bin": "sha256-2gaDRLGwwg5tSo939I4GZGuQ1nkCkAaxhXnmiXcga90=",
+      "source.spm": "sha256-Z48qEXfYOJ9ntmKZdi3MT8Vn6JsH4hK6kbDFba7PR84=",
+      "vocab.json": "sha256-DXDYn+5Ki075mlbXEhY7qtyr1WAKWX9xUVVH7nAwYyk="
+    },
+    "license": "cc-by-4.0",
+    "model": "opus-mt-en-de",
+    "revision": "6183067f769a302e3861815543b9f312c71b0ca4"
+  },
+  "en-es": {
+    "files": {
+      "config.json": "sha256-QM8qeHdJJ82DdFFKc8lqP8IoV0j64bzf4Zfh3BzFRpI=",
+      "model.safetensors": "sha256-HMDUVK7XE8zQe0y3gB8I9ywfiFx5xv120rDZnqDTzSs=",
+      "source.spm": "sha256-sXYzQdOnEmLtWqzD+Ch9PDwvKugileEdA66oCHnJgAk=",
+      "vocab.json": "sha256-7icoxd63wtviVd9SsCtFKF/ainxNr8I25tKvXb6rWjY="
+    },
+    "license": "cc-by-4.0",
+    "model": "opus-mt-tc-big-en-es",
+    "revision": "8f4d4924189681076e9c642b2fd85278d793fd4d"
+  },
+  "en-fr": {
+    "files": {
+      "config.json": "sha256-rDXeJ8FkVjekbTsvQQUjZe9Sp8I+FpcZYpOB9rH7Alw=",
+      "model.safetensors": "sha256-XIi096Y5NLi+cjcrhmYeYWInwgvkt1YS7u59ypZJQhc=",
+      "source.spm": "sha256-GLtaQipToL1pmwBcgIbL1YqFxL5Cf9V8pofJWFiO3Mk=",
+      "vocab.json": "sha256-KZS33vadZJXY8CNptX4/BOJHT3bOZO2ikhZD4fdv70E="
+    },
+    "license": "cc-by-4.0",
+    "model": "opus-mt-tc-big-en-fr",
+    "revision": "6e062862ced6f5622a589ab2aadc2a1d4978db78"
+  },
+  "en-it": {
+    "files": {
+      "config.json": "sha256-WGHkBDm83jc6Fp8tFMSV0PlmJ21xiDdeBAJnFovezrI=",
+      "model.safetensors": "sha256-XI4rTHwWH7MMtgmBjRhxAWl9BuXGJlcArfqREmR4ttE=",
+      "source.spm": "sha256-UOgo1Bs+psie9MMxLLdLo9lC9NMT7BnFEVqlNctbooY=",
+      "vocab.json": "sha256-l2bNV+XSUvK5Bf/yb9uMmy0feyndnh//3/7PcjmAo5Q="
+    },
+    "license": "cc-by-4.0",
+    "model": "opus-mt-tc-big-en-it",
+    "revision": "592d2cfb0797867f1dd223e49141de051faa65c7"
+  },
+  "en-nl": {
+    "files": {
+      "config.json": "sha256-1k/qq0PJHvZ/fHQ7pTn1IM5VSrzKhZ9noAsTRuAbtIw=",
+      "pytorch_model.bin": "sha256-iy/5cCf5s1kEmE3KhQirYz3//E5Yx/vtt+sjbSqTejY=",
+      "source.spm": "sha256-0FeB/ehLh5MZFSinoXbhsX+WJlOI9gI3nuauMTn1kUE=",
+      "vocab.json": "sha256-Uu9g+hhe1aam51pOpF3plYLxwUk98cByp4RIlpdAeys="
+    },
+    "license": "apache-2.0",
+    "model": "opus-mt-en-nl",
+    "revision": "8aad73b34ff36c090e7fc8a2eb7e2e7cca235d31"
+  },
+  "en-pt": {
+    "files": {
+      "config.json": "sha256-ynaxgY8GYAfpT7JRnAdSMgzuNqXUlHv370R3yEX+rMU=",
+      "model.safetensors": "sha256-8XcuyX9stblCu2pVVaBCcpYKIopSP37UfiQBQjaqFxY=",
+      "source.spm": "sha256-en/PgSzwOleF2qNdSTK7vmnn5gXA/lb85aP3MdbDVao=",
+      "vocab.json": "sha256-2tEK0Ky/NK2SrxbLN/1xcy0rc4USdGmNWMVDk4a1BqE="
+    },
+    "license": "cc-by-4.0",
+    "model": "opus-mt-tc-big-en-pt",
+    "revision": "9f2863d807ecf91a374bdbecb8d01e402e90622e",
+    "target": ">>por<<"
+  },
+  "es-en": {
+    "files": {
+      "config.json": "sha256-ILz4BRki/IlqHa7WRaLToHkMxvvGmh7mgzx1jqiixnk=",
+      "pytorch_model.bin": "sha256-y9HnCp617JWq8UBzGekaz74OGw1feFWz5PPP0kIrp+M=",
+      "source.spm": "sha256-CiN4PTx5BU6QM/pVqq7utlE89xIGPqh7Tu/1AU7kkTQ=",
+      "vocab.json": "sha256-jKB6mVkwJXd+PXK6wvvI/swiXEfJwIXBuHzH2nJGzNE="
+    },
+    "license": "cc-by-4.0",
+    "model": "opus-mt-tc-big-cat_oci_spa-en",
+    "revision": "bf61da0ad53492bb780ec0b2c52981b9c95332e9"
+  },
+  "fr-en": {
+    "files": {
+      "config.json": "sha256-rDXeJ8FkVjekbTsvQQUjZe9Sp8I+FpcZYpOB9rH7Alw=",
+      "model.safetensors": "sha256-Hp1zwa8ZZgqtLgcz4S+NBnRetUx39IuuSDHjd8yvbW4=",
+      "source.spm": "sha256-YioP7zfqfG181KZTDCJ51GiJh8VBe7om+6muQW+Ld1g=",
+      "vocab.json": "sha256-KZS33vadZJXY8CNptX4/BOJHT3bOZO2ikhZD4fdv70E="
+    },
+    "license": "cc-by-4.0",
+    "model": "opus-mt-tc-big-fr-en",
+    "revision": "5fa3b3c9fa3bcd65fbf31206c3ec7419c9d9cd7d"
+  },
+  "it-en": {
+    "files": {
+      "config.json": "sha256-9YQk4aFRXvjt4IWiBKmHdmXHzUtmgsNzT4o9bVA75Z8=",
+      "pytorch_model.bin": "sha256-COKb6z/xI0FLOqpRYoCYbjKNud5eO3rIxklVzFDlHqI=",
+      "source.spm": "sha256-TpAMDxAyTvxqxnpSRs7JsPr2k+oeqfoXhqnzdVpZpzo=",
+      "vocab.json": "sha256-l2bNV+XSUvK5Bf/yb9uMmy0feyndnh//3/7PcjmAo5Q="
+    },
+    "license": "cc-by-4.0",
+    "model": "opus-mt-tc-big-it-en",
+    "revision": "5009c4525f89c23e195873e918ba6827777d1a27"
+  },
+  "nl-en": {
+    "files": {
+      "config.json": "sha256-0Og91bdeFoDq2U5BZrOGv5ATIEVfBJQSDL9ikET+8bo=",
+      "pytorch_model.bin": "sha256-cCQxiFML4wXq7kShIPx2ih9/UqutL3u0+HtwvU/ipsE=",
+      "source.spm": "sha256-9TjSPUswZBzZfGCNKoOJDVA6oShqVWDxnvlJQEp4bpQ=",
+      "vocab.json": "sha256-Uu9g+hhe1aam51pOpF3plYLxwUk98cByp4RIlpdAeys="
+    },
+    "license": "apache-2.0",
+    "model": "opus-mt-nl-en",
+    "revision": "48af999f2c59b10c05ca6e008dcedc07677a9b15"
+  },
+  "pt-en": {
+    "files": {
+      "config.json": "sha256-sRtUIgwopklmtRhk3Uv5aIqTXDtqGLurc4ENOR1qw58=",
+      "pytorch_model.bin": "sha256-nXe7vUOiFJWeAn/8hxP74x+GCdFIJ/umRfE2HKIKbzo=",
+      "source.spm": "sha256-uuqyHsANC0kDgrgkme8DSCNcWo513iiuyCkK32KwB8Q=",
+      "vocab.json": "sha256-H/rxWgtR8HdMHcJKGmdYWdwY/HcF6+agrEWpxWBFfCk="
+    },
+    "license": "apache-2.0",
+    "model": "opus-mt-ROMANCE-en",
+    "revision": "e9ca9975e3972afd80732f08ce01d3a1339f47f8"
+  }
+}

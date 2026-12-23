@@ -33,6 +33,7 @@ mod preferences;
 mod read_gate;
 mod reminders;
 mod search_filters;
+mod translation;
 mod workspace;
 
 use std::{cell::RefCell, env, path::PathBuf, process::ExitCode, rc::Rc, sync::Arc};

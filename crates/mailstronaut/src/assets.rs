@@ -24,6 +24,7 @@ gpui::assets::icon_assets!(
         Forward,
         Inbox,
         Italic,
+        Languages,
         Link,
         List,
         ListFilter,

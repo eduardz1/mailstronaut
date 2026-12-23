@@ -39,6 +39,7 @@ let
                 startOnLogin
                 ;
               dictionaries = [ pkgs.hunspellDicts.fr-moderne ];
+              translations = [ "fr-en" ];
             };
           };
         }
@@ -85,6 +86,7 @@ let
       hm.home.activation.mailstronautSettings.data;
 in
 assert builtins.elem pkgs.hunspellDicts.fr-moderne managed.home.packages;
+assert lib.any (item: lib.getName item == "mailstronaut-translation-fr-en") managed.home.packages;
 assert !(managed.systemd.user.services ? mailstronaut);
 assert login.systemd.user.services.mailstronaut.Install.WantedBy == [ "graphical-session.target" ];
 pkgs.runCommand "mailstronaut-home-manager-module" { } ''

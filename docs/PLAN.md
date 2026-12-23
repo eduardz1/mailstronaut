@@ -858,6 +858,8 @@ Use the [priority/model component mapping](INTERFACE.md#p09-priority-deadlines-a
 
 - [x] Check the spelling of what is written in every language at once, with the installed Hunspell
   dictionaries. [Evidence](evidence/P12-languages.md#spelling-23-december-2026)
+- [x] Translate a message, and what is being written, between any two languages with models that
+  run here and are installed one by one. [Evidence](evidence/P12-languages.md#translation-23-december-2026)
 
 ## P11 — v0.1 completion audit
 

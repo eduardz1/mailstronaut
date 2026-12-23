@@ -101,6 +101,7 @@ in
     # Hunspell dictionaries to use, by name. Omit it, or write null, to use every installed one.
     dictionaries = [ "en_GB" "fr-moderne" "it_IT" ];
   };
+  translation.into = "en"; # the language to read mail in; omit it to follow the desktop
   priority = {
     enabled = true;
     maxTtlHours = 168; # the longest mail without a deadline stays in the group
@@ -161,7 +162,8 @@ Define Rust structs with `#[serde(rename_all = "camelCase", deny_unknown_fields)
 and explicit tagged enums. Fields omitted above take these defaults: aliases `[]`, no signature,
 smtpUserName defaults to userName except for iCloud, where it defaults to the address; notifications enabled with private previews,
 background disabled/autostart false, theme system, privacy ask, complete history (no age
-limit) for sync, five-minute polling, spelling checked with every installed dictionary, priority mail on, and at most 168 hours in the priority group
+limit) for sync, five-minute polling, spelling checked with every installed dictionary,
+mail translated to the language of the desktop, priority mail on, and at most 168 hours in the priority group
 without a deadline. The local model comes with the package and needs no configuration; the application
 never downloads one. `schemaVersion` is mandatory; reject future versions with a
 clear supported range. Do not rewrite a managed file during migrations.
@@ -180,6 +182,27 @@ knows most of its words, and a paragraph in a language without a dictionary is l
 variants of a language are in use, such as British and American English, either spelling is right; turn
 one off in Settings to insist on the other. Words added with a right click are kept, one a line, in
 `words.txt` next to the mail.
+
+### Translation
+
+Mail is translated on this computer, by small models that each know one direction. None comes with
+the application, and it never downloads one: choose those you need. With Home Manager:
+
+```nix
+programs.mailstronaut.translations = [ "fr-en" "en-fr" "en-it" ];
+```
+
+Two directions join through English, so the list above also translates French to Italian. A model
+takes 300 to 600 MB on disk, and about 1 GB of memory until it has been idle for three minutes.
+Available are English to and from French, Italian, Spanish, German, Portuguese and Dutch. To add
+another of the [OPUS-MT models](https://huggingface.co/Helsinki-NLP), pin it with
+`nix/add-translation.sh sv-en opus-mt-sv-en`. Without Home Manager, install
+`legacyPackages.<system>.translations.fr-en` of the flake, or put the files of a model in
+`mailstronaut/translation/fr-en` of an XDG data directory.
+
+A message in another language then has a line above it with a button to translate it (Alt+T), and
+the composer has one that translates what you wrote, or what you selected. Nothing is translated
+unasked.
 
 For an institutional account whose server uses a short login, edit the account's
 incoming login in Settings when the source is app-owned, or set `userName`

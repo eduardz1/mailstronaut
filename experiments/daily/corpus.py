@@ -129,6 +129,16 @@ RECEIPT = """<body style="background:#fff"><table align="center" width="480" sty
 # Pictures on the web, one of them there only to report the opening. Neither is loaded unasked;
 # MAILSTRONAUT_DAILY_PICTURE can name a real public one to try "Load images" with.
 PICTURE = os.environ.get("MAILSTRONAUT_DAILY_PICTURE", "https://images.example.test/banner.png")
+FRENCH = """<html><body style="margin:0;background:#eef1f6;font-family:Arial,sans-serif;color:#1e2a3a"><table width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px">
+<table width="600" cellpadding="0" cellspacing="0" style="background:#ffffff"><tr><td style="padding:16px 28px;background:#14375e;color:#ffffff"><img src="cid:logo" width="60" height="16" alt="Logo"> <b>Direction des finances publiques</b></td></tr>
+<tr><td style="padding:24px 28px;font-size:15px;line-height:23px"><h1 style="font-size:22px;margin:0 0 12px">Votre dossier est incomplet</h1>
+<p>Madame, Monsieur,</p>
+<p>Nous avons bien reçu votre déclaration de revenus. Après vérification, il manque encore <b>deux pièces justificatives</b> pour que votre dossier puisse être traité.</p>
+<table width="100%" cellpadding="8" style="border:1px solid #c9d3e0;font-size:14px"><tr style="background:#eef1f6"><th align="left">Document</th><th align="left">État</th></tr><tr><td>Attestation de l'employeur</td><td>Manquante</td></tr><tr><td>Relevé d'identité bancaire</td><td>Illisible</td></tr></table>
+<p>Merci de nous les transmettre avant le <b>30 janvier 2027</b>, faute de quoi une majoration de 10 % pourra être appliquée. Vous pouvez aussi <a href="https://impots.example.test/rdv">prendre rendez-vous</a> avec un conseiller.</p>
+<p style="text-align:center"><a href="https://impots.example.test/depot" style="background:#14375e;color:#ffffff;padding:12px 24px;text-decoration:none">Déposer mes documents</a></p>
+<p>Veuillez agréer, Madame, Monsieur, l'expression de nos salutations distinguées.</p></td></tr></table></td></tr></table></body></html>"""
+
 REMOTE = """<html><head><title>PAGE TITLE</title></head><body style="margin:0;background:#eeeeee"><center><table width="560" style="background:#fff;font-family:Georgia,serif"><tr><td><img src="%s" width="560" height="180" alt="Winter catalogue"></td></tr>
 <tr><td style="padding:28px;color:#222"><h2 style="color:#b3261e">Everything for a longer night</h2><p>Red torches, warm gloves and star charts are 20%% off until %s.</p>
 <a href="https://example.test/shop" style="background:#b3261e;color:#fff;padding:12px 24px;text-decoration:none">Shop now</a></td></tr></table></center><img src="https://tracker.example.test/o.gif" width="1" height="1"></body></html>""" % (PICTURE, soon(6))
@@ -165,6 +175,9 @@ send("work", "INBOX", "Seminars <seminars@example.test>", "Seminar tomorrow at 1
 send("work", "INBOX", "Monitoring <monitor@example.test>", "Your weekly report", days(3), html=DARKAWARE)
 send("work", "Sent", "Work Reader <work@example.test>", "Room for the seminar", hours(19), to="Seminars <seminars@example.test>", text="Is room 204 large enough? We expect forty people.\n")
 send("work", "Sent", "Work Reader <work@example.test>", "Badge", days(4), to="front-desk@example.test", text="I will collect my badge on Monday.\n")
+send("work", "INBOX", "Service des impôts <impots@example.test>", "Votre déclaration de revenus : pièces manquantes", hours(1.5), html=FRENCH, images=[("logo", LOGO)], seen=False)
+send("work", "INBOX", "Claire Martin <claire@example.test>", "Réunion décalée", hours(6), text="Bonjour,\n\nLa réunion d'équipe est décalée d'une demi-heure, on se retrouve donc à 14h30 en salle B204.\nLe programme est ici : https://example.test/programme\n\nPeux-tu apporter le compte rendu de la semaine dernière ?\n\nMerci et à demain,\nClaire\n")
+send("work", "INBOX", "Ufficio Studenti <studenti@example.test>", "Iscrizione al corso di laurea", hours(9), text="Gentile studente,\n\nla informiamo che la domanda di iscrizione è stata accettata. Per completare la procedura è necessario pagare la prima rata entro la fine del mese.\n\nCordiali saluti\nUfficio Studenti\n")
 # The second account: home.
 send("home", "INBOX", "Lamp & Lens <shop@example.test>", "Everything for a longer night, 20% off", hours(4), html=REMOTE, seen=False)
 send("home", "INBOX", "Payments <receipts@example.test>", "Payment received: €157.50", hours(26), html=RECEIPT)
