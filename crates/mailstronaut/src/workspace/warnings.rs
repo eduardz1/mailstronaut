@@ -11,7 +11,8 @@ use gpui::{
 };
 use std::fmt::Write as _;
 
-use super::Workspace;
+use super::{View, Workspace};
+use crate::mail_sync::Help;
 
 /// An error as a person would write it: these come from several libraries' worth of habits.
 fn sentence(error: &str) -> String {
@@ -39,6 +40,7 @@ impl Workspace {
                     crate::mail_sync::Failure {
                         message: format!("A message could not be moved. {error}."),
                         retry_after: None,
+                        help: Help::Retry,
                     },
                 );
             }
@@ -60,7 +62,6 @@ impl Workspace {
                 message.push_str(" More accounts need attention.");
             }
             let dismiss = account.clone();
-            let retry = account.clone();
             view.p_2()
                 .flex()
                 .items_center()
@@ -77,19 +78,54 @@ impl Workspace {
                             cx.notify();
                         })),
                 )
-                .child(
-                    // An icon leaves the message enough width for whole sentences.
-                    Button::new(format!("retry-sync-{account}"))
-                        .icon(AssetIcon::RefreshCw)
-                        .ghost()
-                        .tooltip("Retry")
-                        .accessibility_label(format!("Retry sync for {name}"))
-                        .disabled(self.sync.running.contains(account))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.sync_session.read(cx).retry(&retry);
-                        })),
-                )
+                .child(self.help_button(account, &name, error.help, cx))
         })
+    }
+
+    fn help_button(&self, account: &str, name: &str, help: Help, cx: &Context<Self>) -> Button {
+        let id = account.to_owned();
+        let button = Button::new(format!("help-sync-{account}"));
+        match help {
+            // An icon leaves the message enough width for whole sentences.
+            Help::Retry => button
+                .icon(AssetIcon::RefreshCw)
+                .ghost()
+                .tooltip("Retry")
+                .accessibility_label(format!("Retry sync for {name}"))
+                .disabled(self.sync.running.contains(account))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.sync_session.read(cx).retry(&id);
+                })),
+            Help::Unlock => button
+                .label("Unlock")
+                .on_click(cx.listener(|this, _, window, cx| this.unlock_keyring(window, cx))),
+            Help::SignIn => button
+                .label("Sign in")
+                .accessibility_label(format!("Sign in to {name}"))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.preferences
+                        .update(cx, |preferences, _| preferences.show_account(id.clone()));
+                    this.show_view(View::Settings, window, cx);
+                })),
+        }
+    }
+
+    /// The desktop asks for the password of the keyring, which every account waits for.
+    fn unlock_keyring(&self, window: &Window, cx: &Context<Self>) {
+        let access = self.account_access.clone();
+        let cancel = self.account_lifetime.child_token();
+        let job = self
+            .runtime
+            .spawn(async move { access.unlock(&cancel).await });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = job.await;
+            _ = this.update_in(cx, |this, window, cx| match result {
+                Ok(Ok(())) => this.sync_session.read(cx).sync_all(),
+                Ok(Err(error)) => crate::notices::complain(sentence(&error), window, cx),
+                Err(_) => {}
+            });
+        })
+        .detach();
     }
 
     pub(super) fn permanent_move_alert(&self, cx: &Context<Self>) -> impl IntoElement {

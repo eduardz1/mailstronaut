@@ -193,9 +193,6 @@ impl Session {
             });
         }
         state.access = None;
-        if automatic && !self.0.store.supports_native_replacement() {
-            return Err(Error::Credential(credentials::Error::Unavailable));
-        }
         let grant = match provider.refresh(&refresh, cancel).await {
             Ok(grant) => grant,
             Err(oauth::Error::Reauthenticate) => {
@@ -214,7 +211,7 @@ impl Session {
             let result = if automatic {
                 self.0
                     .store
-                    .replace_existing_native(&key, rotated)
+                    .replace_existing(&key, rotated)
                     .await
                     .and_then(|replaced| {
                         if replaced {

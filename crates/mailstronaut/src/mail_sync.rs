@@ -5,7 +5,8 @@
 //! polling still covers the other folders and any server that does not offer IDLE.
 //!
 //! Failures stay per account and cached mail stays readable. Refused credentials stop
-//! that account's retries, so a wrong password cannot lock it at the server.
+//! that account's retries, so a wrong password cannot lock it at the server. A locked keyring
+//! is waited for, and anything that may pass by itself is tried again.
 
 mod engine;
 
@@ -37,6 +38,15 @@ pub struct Fetch {
 pub struct Failure {
     pub message: String,
     pub retry_after: Option<Duration>,
+    pub help: Help,
+}
+
+/// What the user can do about a failure.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Help {
+    Retry,
+    Unlock,
+    SignIn,
 }
 
 #[derive(Clone)]

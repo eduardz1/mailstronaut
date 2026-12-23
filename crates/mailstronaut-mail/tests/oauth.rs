@@ -15,9 +15,6 @@ use tokio_rustls::TlsAcceptor;
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
-#[path = "oauth/portal.rs"]
-mod portal;
-
 fn roots() -> Tls {
     serde_json::from_value(serde_json::json!({"caFiles":[PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/certs/ca.pem")]})).expect("roots")
 }
@@ -610,16 +607,4 @@ async fn private_secret_service_oauth_rotation_is_serialized_and_revocation_stop
     println!(
         "Private OAuth: refresh rotation persisted before shared use, restart recovery, locked-cache denial and revoked-credential removal passed."
     );
-}
-
-#[tokio::test]
-#[ignore = "requires the private GUI/keyring harness"]
-async fn gui_loopback_server() {
-    portal::run().await;
-}
-
-#[tokio::test]
-#[ignore = "requires checks/private-session.sh"]
-async fn private_oauth_portal_round_trip() {
-    portal::fixture_round_trip().await;
 }

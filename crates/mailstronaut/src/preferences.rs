@@ -40,6 +40,8 @@ pub struct Preferences {
     generation: u64,
     /// The account which was added or changed last.
     pub saved_account: Option<String>,
+    /// The account whose page was asked for, and how often one was.
+    shown_account: (Option<String>, u64),
     morning: Entity<TimeFieldState>,
     evening: Entity<TimeFieldState>,
     zone: Entity<ComboboxState<SearchableVec<SharedString>>>,
@@ -131,6 +133,7 @@ impl Preferences {
             last_reload: None,
             generation: 0,
             saved_account: None,
+            shown_account: (None, 0),
             morning,
             evening,
             zone,
@@ -228,12 +231,25 @@ impl Preferences {
             && self.snapshot.error.is_none()
     }
 
-    /// The page of an account which was just added or changed; to begin with, the one to add it.
-    pub fn page_after_reload(&self) -> SelectIndex {
+    /// Open Settings at the page of this account.
+    pub fn show_account(&mut self, id: String) {
+        self.shown_account = (Some(id), self.shown_account.1 + 1);
+    }
+
+    /// Changes when Settings should turn to `first_page` again.
+    pub const fn times_shown(&self) -> u64 {
+        self.shown_account.1
+    }
+
+    /// The page of an account which was asked for, or was just added or changed; to begin with,
+    /// the one to add it.
+    pub fn first_page(&self) -> SelectIndex {
         let accounts = self.snapshot.config.as_ref().map(|config| &config.accounts);
         let page_ix = self
-            .saved_account
+            .shown_account
+            .0
             .as_ref()
+            .or(self.saved_account.as_ref())
             .and_then(|id| accounts?.iter().position(|account| account.id == *id))
             .map_or_else(|| usize::from(self.unwritten()), |index| index + 1);
         SelectIndex {
