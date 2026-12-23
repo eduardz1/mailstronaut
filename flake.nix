@@ -193,6 +193,7 @@
                   name = builtins.readFile ./assets/app-id;
                   desktopName = "Mailstronaut";
                   exec = "mailstronaut %u";
+                  icon = builtins.readFile ./assets/app-id;
                   categories = [
                     "Network"
                     "Email"
@@ -200,6 +201,8 @@
                   mimeTypes = [ "x-scheme-handler/mailto" ];
                 }
               }/share/applications/*.desktop -t "$out/share/applications"
+              install -Dm444 assets/icon.svg \
+                "$out/share/icons/hicolor/scalable/apps/${builtins.readFile ./assets/app-id}.svg"
             '';
             postFixup = ''
               wrapProgram "$out/bin/mailstronaut" --set-default CANDLE_NUM_THREADS 1 \
