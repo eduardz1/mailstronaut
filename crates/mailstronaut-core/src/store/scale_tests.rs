@@ -155,6 +155,42 @@ fn project_with_timing(store: &mut Store, account: &str) {
 
 /// Times for the record. Not part of the normal run, and only meaningful in a release build:
 /// `cargo test --release -p mailstronaut-core --lib scale -- --ignored --nocapture`
+/// Without statistics `SQLite` can choose to begin with every message of an account. That is not
+/// seen with a few messages, and never ends with many.
+#[test]
+fn finding_what_needs_attention_does_not_read_the_whole_mailbox() {
+    let steps = |count: i64| {
+        let root = tempfile::tempdir().expect("fixture");
+        seed(root.path(), "a", 1, count);
+        let store = Store::open(root.path()).expect("open");
+        store
+            .connection
+            .execute_batch(
+                "INSERT INTO conversations(id,account_id) SELECT id,'a' FROM messages WHERE id%3=1;
+                 INSERT INTO conversation_members(account_id,message_id,conversation_id)
+                  SELECT 'a',id,id-(id-1)%3 FROM messages;
+                 INSERT INTO analysis(message_id,data,expires_at,due)
+                  SELECT id,'{}',100,'2026-12-31' FROM messages ORDER BY id LIMIT 12;",
+            )
+            .expect("conversations");
+        let mut query = store
+            .connection
+            .prepare(&super::analysis::priority_query())
+            .expect("query");
+        let found = query
+            .query_map(params!["[\"a\"]", 1, 100], |_| Ok(()))
+            .expect("rows")
+            .count();
+        assert!(found > 0);
+        query.get_status(rusqlite::StatementStatus::VmStep)
+    };
+    let (few, many) = (steps(60), steps(1200));
+    assert!(
+        many < few * 2,
+        "{few} steps for 60 messages, {many} for 1200"
+    );
+}
+
 #[test]
 #[ignore = "explicit release-mode measurement"]
 fn scale_measurement() {

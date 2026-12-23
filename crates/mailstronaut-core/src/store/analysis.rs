@@ -146,12 +146,36 @@ pub struct PriorityItem {
 const IN_INBOX: &str = "EXISTS(SELECT 1 FROM effective_memberships s JOIN folders f ON f.id=s.folder_id AND f.account_id=s.account_id AND f.uidvalidity=s.uidvalidity WHERE s.message_id=m.id AND s.account_id=m.account_id AND f.is_inbox=1 AND s.seen=0)";
 const IN_INBOX_READ_OR_NOT: &str = "EXISTS(SELECT 1 FROM effective_memberships s JOIN folders f ON f.id=s.folder_id AND f.account_id=s.account_id AND f.uidvalidity=s.uidvalidity WHERE s.message_id=m.id AND s.account_id=m.account_id AND f.is_inbox=1)";
 /// A later message of the conversation in Sent: the reader has dealt with this one.
+/// `CROSS JOIN` makes `SQLite` take the tables in this order. Left to itself it begins with every
+/// message of the account.
 const ANSWERED: &str = "EXISTS(SELECT 1 FROM conversation_members mine
- JOIN conversation_members other ON other.account_id=mine.account_id AND other.conversation_id=mine.conversation_id
- JOIN messages reply ON reply.id=other.message_id AND reply.received_at>m.received_at
- JOIN memberships s ON s.message_id=reply.id AND s.account_id=reply.account_id
- JOIN folders f ON f.id=s.folder_id AND f.role='sent'
+ CROSS JOIN conversation_members other ON other.account_id=mine.account_id AND other.conversation_id=mine.conversation_id
+ CROSS JOIN messages reply ON reply.id=other.message_id AND reply.received_at>m.received_at
+ CROSS JOIN memberships s ON s.message_id=reply.id AND s.account_id=reply.account_id
+ CROSS JOIN folders f ON f.id=s.folder_id AND f.role='sent'
  WHERE mine.account_id=m.account_id AND mine.message_id=m.id)";
+
+/// The messages which need attention at `?2`, soonest deadline first. Like [`ANSWERED`], it has to
+/// begin with the few that were found to want something.
+pub(super) fn priority_query() -> String {
+    format!(
+        "WITH active(message_id,ends_at,due) AS (
+           SELECT a.message_id,a.expires_at,a.due FROM analysis a
+           WHERE a.expires_at>?2 AND a.dismissed=0
+             AND NOT EXISTS(SELECT 1 FROM deadline_corrections c WHERE c.message_id=a.message_id)
+           UNION ALL
+           SELECT c.message_id,c.priority_until,c.due FROM deadline_corrections c
+            JOIN analysis a ON a.message_id=c.message_id
+           WHERE c.priority_until>?2 AND a.dismissed=0
+         )
+         SELECT m.id,active.ends_at,active.due,g.conversation_id FROM active CROSS JOIN messages m ON m.id=active.message_id
+         LEFT JOIN conversation_members g ON g.account_id=m.account_id AND g.message_id=m.id
+         WHERE m.account_id IN (SELECT value FROM json_each(?1))
+         AND (active.due IS NOT NULL AND {IN_INBOX_READ_OR_NOT} OR m.read_cleared=0 AND {IN_INBOX})
+         AND NOT {ANSWERED}
+         ORDER BY active.ends_at,m.id DESC LIMIT ?3"
+    )
+}
 
 impl Store {
     /// Save user evidence independently of automatic analysis. A date the reader chose is
@@ -354,23 +378,7 @@ impl Store {
         if accounts.len() > 256 || limit == 0 {
             return Err(Error::InvalidInput);
         }
-        let mut query = self.connection.prepare_cached(&format!(
-            "WITH active(message_id,ends_at,due) AS (
-               SELECT a.message_id,a.expires_at,a.due FROM analysis a
-               WHERE a.expires_at>?2 AND a.dismissed=0
-                 AND NOT EXISTS(SELECT 1 FROM deadline_corrections c WHERE c.message_id=a.message_id)
-               UNION ALL
-               SELECT c.message_id,c.priority_until,c.due FROM deadline_corrections c
-                JOIN analysis a ON a.message_id=c.message_id
-               WHERE c.priority_until>?2 AND a.dismissed=0
-             )
-             SELECT m.id,active.ends_at,active.due,g.conversation_id FROM active JOIN messages m ON m.id=active.message_id
-             LEFT JOIN conversation_members g ON g.account_id=m.account_id AND g.message_id=m.id
-             WHERE m.account_id IN (SELECT value FROM json_each(?1))
-             AND (active.due IS NOT NULL AND {IN_INBOX_READ_OR_NOT} OR m.read_cleared=0 AND {IN_INBOX})
-             AND NOT {ANSWERED}
-             ORDER BY active.ends_at,m.id DESC LIMIT ?3"
-        ))?;
+        let mut query = self.connection.prepare_cached(&priority_query())?;
         query
             .query_map(
                 params![serde_json::to_string(accounts)?, now, limit],
