@@ -103,15 +103,15 @@ seen_subjects() {
 }
 # Replace what is in the search field with this text, as a person would.
 type_query() {
-  click 595 65
+  click 450 25
   sleep .3
   wtype -s 100 -M ctrl a -m ctrl -k BackSpace -s 200
   wtype -s 80 "$1"
-  sleep 1.2
+  sleep 2.5
 }
 # Opening the first row is what proves which row came first: it sets Seen on that message.
 open_first_row() {
-  click 350 150
+  click 350 110
   sleep 1
 }
 expect_opened() {

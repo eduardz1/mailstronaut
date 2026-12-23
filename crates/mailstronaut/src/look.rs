@@ -12,12 +12,14 @@ const LIGHT: Accent = Accent {
     hover: "#1d4ed8",
     pressed: "#1e40af",
     chosen: "#2563eb1c",
+    warning: "#a16207",
 };
 const DARK: Accent = Accent {
     fill: "#2563eb",
     hover: "#3b72ee",
     pressed: "#1d4ed8",
     chosen: "#3b82f638",
+    warning: "#eab308",
 };
 
 struct Accent {
@@ -26,6 +28,8 @@ struct Accent {
     pressed: &'static str,
     /// Behind a chosen row, which stays readable through it.
     chosen: &'static str,
+    /// Kit writes warnings in this colour, and its own yellow is too pale to read on white.
+    warning: &'static str,
 }
 
 impl Accent {
@@ -40,6 +44,7 @@ impl Accent {
             (&mut colors.ring, self.fill),
             (&mut colors.list_active, self.chosen),
             (&mut colors.sidebar_accent, self.chosen),
+            (&mut colors.warning, self.warning),
         ] {
             *color = Some(value.into());
         }

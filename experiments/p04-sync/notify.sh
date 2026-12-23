@@ -162,7 +162,7 @@ PY
   printf '%s\n' 'OK: returning to the window withdrew the notification'
   sleep 1
   capture returned
-  heading() { magick "$artifacts/$1.png" "$artifacts/$2.png" -compose difference -composite -crop 200x40+0+45 -format '%[fx:mean<0.00001]' info:; }
+  heading() { magick "$artifacts/$1.png" "$artifacts/$2.png" -compose difference -composite -crop 100x30+14+95 -format '%[fx:mean<0.00001]' info:; }
   [[ $(heading inbox elsewhere) == 0 ]]
   [[ $(heading inbox returned) == 1 ]]
   printf '%s\n' 'OK: clicking the notification brought the inbox forward'

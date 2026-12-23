@@ -49,10 +49,10 @@ source "$(dirname "${BASH_SOURCE[0]}")/../wayland-session.sh"
 trap session_cleanup EXIT
 # Composer positions measured from captures: the From selector, and the option for the second
 # account in its list.
-from_x=909
-from_y=167
-option_x=780
-option_y=239
+from_x=900
+from_y=71
+option_x=760
+option_y=143
 query() { python3 -c 'import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute(sys.argv[2]).fetchone()[0])' "$database" "$1" 2>/dev/null; }
 await() {
   local what=$1 expected=$2 sql=$3

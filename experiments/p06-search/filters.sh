@@ -61,15 +61,15 @@ done
 [[ $(query 'SELECT count(*) FROM messages') == 3 ]]
 sleep 1
 wtype -M ctrl k -m ctrl 'budegt' -s 1500
-click 1075 65
+click 705 25
 capture filters-open
-click 1050 185
+click 880 145
 wtype 'Finance'
-click 1050 265
+click 880 225
 capture dates-open
-click 965 347
+click 880 270
 capture dates-selected
-click 950 360
+click 752 319
 wtype -k Escape -s 800
 click 700 600
 capture filtered
@@ -85,23 +85,23 @@ click 100 318
 sleep 1
 [[ $(query 'SELECT count(*) FROM memberships WHERE seen=1') == 0 ]]
 # A From restriction must ignore To, and still find addresses hidden by display names.
-click 1050 65
-click 1050 185
+click 705 25
+click 880 145
 wtype -M ctrl a -m ctrl 'reader@example.test'
-click 950 360
+click 752 319
 wtype -k Escape -s 800
 click 700 600
-click 350 150
+click 350 110
 capture recipient-not-sender
 [[ $(query 'SELECT count(*) FROM memberships WHERE seen=1') == 0 ]]
-click 1050 65
-click 1050 185
+click 705 25
+click 880 145
 wtype -M ctrl a -m ctrl 'current@example.test'
-click 950 360
+click 752 319
 wtype -k Escape -s 800
 click 700 600
 wtype -M ctrl k -m ctrl 'budegt' -s 800
-click 350 150
+click 350 110
 for _ in {1..100}; do
   [[ $(query "SELECT count(*) FROM memberships s JOIN messages m ON m.id=s.message_id WHERE s.seen=1 AND m.subject='Current budget review'" || true) == 1 ]] && break
   kill -0 "$app"; sleep .1
@@ -109,13 +109,13 @@ done
 [[ $(query "SELECT count(*) FROM memberships s JOIN messages m ON m.id=s.message_id WHERE s.seen=1 AND m.subject='Current budget review'") == 1 ]]
 [[ $(query 'SELECT count(*) FROM memberships WHERE seen=1') == 1 ]]
 capture filtered-opened
-click 1050 65
-click 1060 360
+click 705 25
+click 864 319
 wtype -k Escape -s 800
 click 700 600
 capture cleared
 [[ $(query 'SELECT count(*) FROM memberships WHERE seen=1') == 1 ]]
-click 350 150
+click 350 110
 for _ in {1..100}; do
   [[ $(query "SELECT count(*) FROM memberships s JOIN messages m ON m.id=s.message_id WHERE s.seen=1 AND m.subject='Other budget review'" || true) == 1 ]] && break
   kill -0 "$app"; sleep .1
