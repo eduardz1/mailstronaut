@@ -113,11 +113,7 @@ impl Workspace {
         };
         let line = || Separator::vertical().h_4().mx_1();
         Toolbar::new("message-actions")
-            .flex_none()
-            .px_4()
-            .py_2()
-            .border_b_1()
-            .border_color(cx.theme().border)
+            .w_full()
             .when(panes == Panes::One, |bar| {
                 bar.content(Self::back_button(cx))
             })
@@ -180,7 +176,7 @@ impl Workspace {
                         relocate(FolderRole::Trash),
                         cx,
                     ))
-                    .content(div().flex_none().child(self.move_picker_control())),
+                    .content(div().flex_none().child(self.move_picker_control(false))),
             )
             .content(line())
             .content(self.state_controls(row, cx))

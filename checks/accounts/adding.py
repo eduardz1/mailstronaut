@@ -77,7 +77,7 @@ with App() as app:
     app.click("Save login names")
     wait("the login name", lambda: settings()["accounts"][0]["userName"] == "work")
     wait("its mail", unread, 30)
-    app.click("Inbox", 91)
+    app.click("Back to mail")
     app.arrived()
     app.open("Dinner on Friday?" if app.has("Dinner on Friday?") else "Doctoral Office", "")
     say("mail arrives once the password is saved")

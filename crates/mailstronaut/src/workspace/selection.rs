@@ -280,18 +280,15 @@ impl Workspace {
         true
     }
 
-    /// What can be done with several chosen rows, below the list.
-    pub(super) fn choice_bar(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let rows = self.chosen(cx);
-        if rows.len() < 2 {
-            return None;
-        }
+    /// What can be done with several chosen rows: archive, trash, read and star, in this order.
+    fn choice_buttons(rows: &[Row], written: bool, cx: &Context<Self>) -> [AnyElement; 4] {
         let button = |id: &'static str, icon: AssetIcon, name: &'static str, keys: &str| {
-            Button::new(id)
-                .ghost()
-                .icon(icon)
-                .accessibility_label(name)
-                .tooltip(format!("{name}{keys}"))
+            let button = Button::new(id).icon(icon).tooltip(format!("{name}{keys}"));
+            if written {
+                button.outline().label(name)
+            } else {
+                button.ghost().accessibility_label(name)
+            }
         };
         let toggle = |flag: FlagChange| {
             cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
@@ -305,8 +302,70 @@ impl Workspace {
                 this.move_to_role(rows, role, window, cx);
             })
         };
-        let unread = rows.iter().any(|row| row.unread > 0);
+        let (read, read_icon) = if rows.iter().any(|row| row.unread > 0) {
+            ("Mark read", AssetIcon::MailOpen)
+        } else {
+            ("Mark unread", AssetIcon::Mail)
+        };
         let starred = rows.iter().all(|row| row.starred);
+        let star = if starred { "Remove star" } else { "Star" };
+        [
+            button("choice-archive", AssetIcon::Archive, "Archive", " · Alt+E")
+                .on_click(relocate(FolderRole::Archive))
+                .into_any_element(),
+            button(
+                "choice-trash",
+                AssetIcon::Trash,
+                "Move to Trash",
+                " · Delete",
+            )
+            .on_click(relocate(FolderRole::Trash))
+            .into_any_element(),
+            button("choice-read", read_icon, read, " · Alt+U")
+                .on_click(toggle(FlagChange::Seen))
+                .into_any_element(),
+            button("choice-star", AssetIcon::Star, star, " · Alt+S")
+                .selected(starred)
+                .on_click(toggle(FlagChange::Starred))
+                .into_any_element(),
+        ]
+    }
+
+    /// Where the message would be, with everything written out.
+    pub(super) fn choice_commands(&self, cx: &Context<Self>) -> AnyElement {
+        let row = || div().flex().items_center().justify_center().gap_2();
+        let [archive, trash, read, star] = Self::choice_buttons(&self.chosen(cx), true, cx);
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(row().child(archive).child(trash))
+            .child(
+                row()
+                    .child(read)
+                    .child(star)
+                    .child(div().flex_none().child(self.move_picker_control(true))),
+            )
+            .child(
+                row().child(
+                    Button::new("choice-leave")
+                        .ghost()
+                        .label("Clear the selection")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.leave_choice(window, cx);
+                        })),
+                ),
+            )
+            .into_any_element()
+    }
+
+    /// Below the list, where there is no room beside it.
+    pub(super) fn choice_bar(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let rows = self.chosen(cx);
+        if rows.len() < 2 {
+            return None;
+        }
+        let [archive, trash, read, star] = Self::choice_buttons(&rows, false, cx);
         Some(
             Toolbar::new("choice-actions")
                 .flex_none()
@@ -325,39 +384,12 @@ impl Workspace {
                             .truncate(),
                     ),
                 )
-                .child(
-                    button("choice-archive", AssetIcon::Archive, "Archive", " · Alt+E")
-                        .on_click(relocate(FolderRole::Archive)),
-                )
-                .child(
-                    button(
-                        "choice-trash",
-                        AssetIcon::Trash,
-                        "Move to Trash",
-                        " · Delete",
-                    )
-                    .on_click(relocate(FolderRole::Trash)),
-                )
+                .content(archive)
+                .content(trash)
                 // Its trigger would take all the free width by itself.
-                .content(div().flex_none().child(self.move_picker_control()))
-                .child(
-                    if unread {
-                        button("choice-read", AssetIcon::MailOpen, "Mark read", " · Alt+U")
-                    } else {
-                        button("choice-read", AssetIcon::Mail, "Mark unread", " · Alt+U")
-                    }
-                    .on_click(toggle(FlagChange::Seen)),
-                )
-                .child(
-                    button(
-                        "choice-star",
-                        AssetIcon::Star,
-                        if starred { "Remove star" } else { "Star" },
-                        " · Alt+S",
-                    )
-                    .selected(starred)
-                    .on_click(toggle(FlagChange::Starred)),
-                )
+                .content(div().flex_none().child(self.move_picker_control(false)))
+                .content(read)
+                .content(star)
                 .child(
                     Button::new("choice-leave")
                         .ghost()
