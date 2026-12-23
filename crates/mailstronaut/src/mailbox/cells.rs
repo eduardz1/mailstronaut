@@ -53,7 +53,7 @@ pub(super) fn row_menu(mut menu: PopupMenu, row: &Row, action: &RowMenuAction) -
 
 /// A dot beside unread mail, in a column of its own so that every sender lines up.
 pub(super) fn unread_mark(unread: bool, cx: &App) -> impl IntoElement {
-    div().flex_none().w_2().pt_3().when(unread, |view| {
+    div().flex_none().w_2().when(unread, |view| {
         view.child(div().size_2().rounded_full().bg(cx.theme().blue))
     })
 }
@@ -65,7 +65,14 @@ pub(super) fn row_sender(
     cx: &App,
 ) -> impl IntoElement {
     let muted = cx.theme().muted_foreground;
-    let small = |text: String| Label::new(text).text_xs().text_color(muted).flex_none();
+    // Labels made by one line need names of their own, or a screen reader sees only one of them.
+    let small = |id: &'static str, text: String| {
+        Label::new(text)
+            .id(id)
+            .text_xs()
+            .text_color(muted)
+            .flex_none()
+    };
     div()
         .flex()
         .items_center()
@@ -78,8 +85,10 @@ pub(super) fn row_sender(
                 .truncate()
                 .when(row.unread > 0, StyledExt::font_semibold),
         )
-        .when_some(account, |view, account| view.child(small(account)))
-        .child(small(received))
+        .when_some(account, |view, account| {
+            view.child(small("account", account))
+        })
+        .child(small("received", received))
 }
 
 pub(super) fn row_subject(

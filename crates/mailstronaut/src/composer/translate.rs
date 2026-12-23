@@ -60,7 +60,10 @@ fn runs(text: &str, line: &Range<usize>, styles: &Styles) -> Vec<(String, Style)
 impl Composer {
     /// A menu of the languages that this text can be translated to, if any model is installed.
     pub(super) fn translate_button(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
-        let models = Translation::installed(self.runtime.handle())?;
+        let models = Translation::shared(self.runtime.handle());
+        if models.directions().is_empty() {
+            return None;
+        }
         let composer = cx.entity().downgrade();
         Some(
             div().child(
@@ -122,11 +125,10 @@ impl Composer {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(draft), Some(models)) =
-            (&self.draft, Translation::installed(self.runtime.handle()))
-        else {
+        let Some(draft) = &self.draft else {
             return;
         };
+        let models = Translation::shared(self.runtime.handle());
         let text = draft.content.body.clone();
         let lines = lines(&text, &self.body.read(cx).selected_range());
         let runs: Vec<Vec<(String, Style)>> = lines

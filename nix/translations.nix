@@ -1,6 +1,6 @@
 # One package for each direction that can be translated, such as `fr-en`, as files with fixed
 # hashes. `nix/add-translation.sh` adds one. The application finds them in the data
-# directories, and never fetches anything itself.
+# directories, and can fetch the same files itself when asked to in Settings.
 { pkgs }:
 let
   inherit (pkgs) lib;
@@ -42,4 +42,4 @@ lib.mapAttrs (
           .${entry.license};
       };
     }
-) (lib.importJSON ./translations.json)
+) (lib.importJSON ../assets/translations.json)

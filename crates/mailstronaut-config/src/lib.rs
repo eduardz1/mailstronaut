@@ -187,7 +187,8 @@ pub struct Translation {
     pub into: Option<String>,
 }
 
-/// Pictures that people chose for their address, from Libravatar and through it Gravatar.
+/// Pictures that people chose for their address, from Libravatar and through it Gravatar, and
+/// logos that companies publish.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 #[non_exhaustive]

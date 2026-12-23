@@ -1,6 +1,7 @@
-//! The pictures of the people in the list, if the user wants them looked up.
+//! The pictures of the people in the list and the logos of companies, if the user wants them
+//! looked up.
 //!
-//! Each address is asked for once and the answer kept next to the mail for a month, so that the
+//! Each address and each company is asked for once and the answer kept next to the mail for a month, so that the
 //! directory does not learn when mail arrives or is read. Until there is a picture, and for all
 //! who have none, their initials stand there.
 
@@ -13,10 +14,15 @@ use std::{
 
 use gpui::RenderImage;
 use gpui::component::avatar::Avatar;
-use mailstronaut_mail::faces::{Directory, Unavailable, key};
+use image::RgbaImage;
+use mailstronaut_mail::{
+    faces::{Directory, Unavailable, key},
+    logos::{self, Logos},
+};
+use resvg::{tiny_skia, usvg};
 use tokio::{
     runtime::Handle,
-    sync::{Semaphore, watch},
+    sync::{OnceCell, Semaphore, watch},
 };
 
 /// How long an answer is good for.
@@ -32,14 +38,27 @@ struct Inner {
     root: Option<PathBuf>,
     /// Made for the first question.
     directory: OnceLock<Option<Directory>>,
+    logos: OnceLock<Option<Logos>>,
     turns: Semaphore,
     /// Nothing while the user does not want pictures.
     asking: Mutex<Option<Known>>,
     arrived: watch::Sender<u64>,
 }
 
-/// Everybody asked about so far; without a picture until one arrives.
-type Known = HashMap<String, Option<Arc<RenderImage>>>;
+type Picture = Option<Arc<RenderImage>>;
+
+#[derive(Default)]
+struct Known {
+    /// Everybody asked about so far; without a picture until one arrives.
+    people: HashMap<String, Picture>,
+    /// Many addresses of one company wait for the same logo.
+    companies: HashMap<String, Arc<OnceCell<Picture>>>,
+}
+
+enum Question<'a> {
+    Person(&'a str),
+    Company(&'a str),
+}
 
 #[derive(Clone)]
 pub struct Faces(Arc<Inner>);
@@ -51,6 +70,7 @@ impl Faces {
             runtime,
             root,
             directory: OnceLock::new(),
+            logos: OnceLock::new(),
             turns: Semaphore::new(AT_ONCE),
             asking: Mutex::new(None),
             arrived: watch::Sender::new(0),
@@ -67,7 +87,7 @@ impl Faces {
             return;
         };
         if wanted {
-            self.asking().get_or_insert_with(HashMap::new);
+            self.asking().get_or_insert_with(Known::default);
         } else {
             *self.asking() = None;
             self.0.runtime.spawn_blocking(move || {
@@ -82,31 +102,48 @@ impl Faces {
         self.0.arrived.subscribe()
     }
 
-    fn picture(&self, address: &str) -> Option<Arc<RenderImage>> {
-        if let Some(known) = self.asking().as_ref()?.get(address) {
+    fn picture(&self, address: &str) -> Picture {
+        if let Some(known) = self.asking().as_ref()?.people.get(address) {
             return known.clone();
         }
         self.learn(address, None);
         let (faces, address) = (self.clone(), address.to_owned());
         self.0.runtime.spawn(async move {
-            if let Some(picture) = faces.find(&key(&address)).await {
-                faces.learn(&address, Some(picture));
+            let mut picture = faces.find(Question::Person(&address)).await;
+            if picture.is_none() {
+                picture = faces.company(&address).await;
+            }
+            if picture.is_some() {
+                faces.learn(&address, picture);
                 faces.0.arrived.send_modify(|count| *count += 1);
             }
         });
         None
     }
 
-    fn learn(&self, address: &str, picture: Option<Arc<RenderImage>>) {
+    fn learn(&self, address: &str, picture: Picture) {
         if let Some(known) = &mut *self.asking() {
-            known.insert(address.to_owned(), picture);
+            known.people.insert(address.to_owned(), picture);
         }
     }
 
+    /// The logo of the company that an address belongs to.
+    async fn company(&self, address: &str) -> Picture {
+        let domain = logos::domain(address)?;
+        let logo = self
+            .asking()
+            .as_mut()
+            .map(|known| known.companies.entry(domain.clone()).or_default().clone())?;
+        logo.get_or_init(|| self.find(Question::Company(&domain)))
+            .await
+            .clone()
+    }
+
     /// The kept answer, or a new one if that is old.
-    async fn find(&self, key: &str) -> Option<Arc<RenderImage>> {
+    async fn find(&self, question: Question<'_>) -> Picture {
         let root = self.0.root.as_ref()?;
-        let file = root.join(key);
+        let (Question::Person(name) | Question::Company(name)) = question;
+        let file = root.join(key(name));
         let kept = tokio::fs::read(&file).await.ok();
         let age = async {
             let written = tokio::fs::metadata(&file).await.ok()?.modified().ok()?;
@@ -115,7 +152,7 @@ impl Faces {
         .await;
         let picture = if kept.is_some() && age.is_some_and(|age| age < KEPT) {
             kept
-        } else if let Ok(answer) = self.ask(key).await {
+        } else if let Ok(answer) = self.ask(question).await {
             // An empty file says that there is no picture.
             let answer = answer.unwrap_or_default();
             _ = self.keep(root, &file, &answer).await;
@@ -128,10 +165,19 @@ impl Faces {
             .ok()?
     }
 
-    async fn ask(&self, key: &str) -> Result<Option<Vec<u8>>, Unavailable> {
+    async fn ask(&self, question: Question<'_>) -> Result<Option<Vec<u8>>, Unavailable> {
         let _turn = self.0.turns.acquire().await.map_err(|_| Unavailable)?;
-        let directory = self.0.directory.get_or_init(|| Directory::new().ok());
-        directory.as_ref().ok_or(Unavailable)?.picture(key).await
+        match question {
+            Question::Person(address) => {
+                let directory = self.0.directory.get_or_init(|| Directory::new().ok());
+                let directory = directory.as_ref().ok_or(Unavailable)?;
+                directory.picture(&key(address)).await
+            }
+            Question::Company(domain) => {
+                let logos = self.0.logos.get_or_init(|| Logos::new().ok());
+                logos.as_ref().ok_or(Unavailable)?.logo(domain).await
+            }
+        }
     }
 
     async fn keep(&self, root: &Path, file: &Path, answer: &[u8]) -> std::io::Result<()> {
@@ -163,10 +209,19 @@ pub fn avatar(faces: Option<&Faces>, name: &str, address: Option<&str>) -> Avata
 }
 
 /// A picture as GPUI wants it: small, and blue first.
-fn decode(bytes: &[u8]) -> Option<Arc<RenderImage>> {
-    if bytes.is_empty() {
-        return None;
+fn decode(bytes: &[u8]) -> Picture {
+    let mut pixels = if bytes.starts_with(b"<") || bytes.starts_with(b"\xef\xbb\xbf<") {
+        draw(std::str::from_utf8(bytes).ok()?)?
+    } else {
+        read(bytes)?
+    };
+    for pixel in pixels.pixels_mut() {
+        pixel.0.swap(0, 2);
     }
+    Some(Arc::new(RenderImage::new([image::Frame::new(pixels)])))
+}
+
+fn read(bytes: &[u8]) -> Option<RgbaImage> {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;
@@ -176,16 +231,42 @@ fn decode(bytes: &[u8]) -> Option<Arc<RenderImage>> {
     limits.max_alloc = Some(u64::from(MOST) * u64::from(MOST) * 4);
     reader.limits(limits);
     let picture = reader.decode().ok()?;
-    let mut pixels = if picture.width().max(picture.height()) > SHOWN {
+    let picture = if picture.width().max(picture.height()) > SHOWN {
         picture.thumbnail(SHOWN, SHOWN)
     } else {
         picture
+    };
+    Some(picture.into_rgba8())
+}
+
+/// Draw a logo on white. It comes from a stranger, so it may not name any file, and not repeat
+/// its parts so often that drawing it would never end.
+fn draw(logo: &str) -> Option<RgbaImage> {
+    const REPEATED: usize = 16;
+    if logo.contains("<!ENTITY") || logo.matches("<use").count() > REPEATED {
+        return None;
     }
-    .into_rgba8();
-    for pixel in pixels.pixels_mut() {
-        pixel.0.swap(0, 2);
-    }
-    Some(Arc::new(RenderImage::new([image::Frame::new(pixels)])))
+    let options = usvg::Options {
+        image_href_resolver: usvg::ImageHrefResolver {
+            resolve_data: Box::new(|_, _, _| None),
+            resolve_string: Box::new(|_, _| None),
+        },
+        ..usvg::Options::default()
+    };
+    let logo = usvg::Tree::from_str(logo, &options)
+        .ok()
+        .filter(|logo| logo.root().has_children())?;
+    let mut canvas = tiny_skia::Pixmap::new(SHOWN, SHOWN)?;
+    canvas.fill(tiny_skia::Color::WHITE);
+    let side = f32::from(u16::try_from(SHOWN).ok()?);
+    let (width, height) = (logo.size().width(), logo.size().height());
+    let scale = side / width.max(height);
+    let place = tiny_skia::Transform::from_scale(scale, scale).post_translate(
+        width.mul_add(-scale, side) / 2.,
+        height.mul_add(-scale, side) / 2.,
+    );
+    resvg::render(&logo, place, &mut canvas.as_mut());
+    RgbaImage::from_raw(SHOWN, SHOWN, canvas.take())
 }
 
 #[cfg(test)]
@@ -217,6 +298,32 @@ mod tests {
     }
 
     #[test]
+    fn a_logo_is_drawn_whole_on_white_and_reads_no_file() {
+        let logo = |inside: &str| {
+            format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 20 10">{inside}</svg>"#
+            )
+        };
+        let red = logo(r##"<rect width="20" height="10" fill="#ff000a"/>"##);
+        let picture = decode(red.as_bytes()).expect("logo");
+        let pixels = picture.as_bytes(0).expect("pixels");
+        assert_eq!(picture.size(0).width.0, 96);
+        assert_eq!(pixels[..4], [255; 4], "beside the logo");
+        let middle = (48 * 96 + 48) * 4;
+        assert_eq!(pixels[middle..middle + 4], [10, 0, 255, 255]);
+
+        let root = tempfile::tempdir().expect("private folder");
+        let file = root.path().join("private.png");
+        std::fs::write(&file, png()).expect("file");
+        let peeking = logo(&format!(
+            r#"<image width="20" height="10" xlink:href="{}"/>"#,
+            file.display()
+        ));
+        assert!(decode(peeking.as_bytes()).is_none());
+        assert!(decode(logo(&"<use xlink:href='#a'/>".repeat(17)).as_bytes()).is_none());
+    }
+
+    #[test]
     fn nobody_is_asked_about_and_nothing_is_kept_unless_pictures_are_wanted() {
         let root = tempfile::tempdir().expect("private folder");
         let (runtime, faces) = faces(root.path());
@@ -227,7 +334,9 @@ mod tests {
         let kept = root.path().join("faces");
         std::fs::create_dir(&kept).expect("folder");
         std::fs::write(kept.join(key("ada@example.test")), png()).expect("kept");
-        std::fs::write(kept.join(key("bob@example.test")), b"").expect("kept");
+        for nothing in ["bob@example.test", "example.test"] {
+            std::fs::write(kept.join(key(nothing)), b"").expect("kept");
+        }
         faces.configure(true);
         let mut arrivals = faces.arrivals();
         assert!(faces.picture("ada@example.test").is_none(), "not yet");

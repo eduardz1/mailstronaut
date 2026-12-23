@@ -72,7 +72,7 @@ enum Progress {
 impl Workspace {
     fn translation(&self) -> Option<Arc<Translation>> {
         (!self.demo && self.reader_mode == ReaderMode::Html && self.body.is_empty())
-            .then(|| Translation::installed(self.runtime.handle()))?
+            .then(|| Translation::shared(self.runtime.handle()))
     }
 
     /// The language of the open message, and those it can be read in, the preferred one first.

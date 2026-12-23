@@ -253,11 +253,11 @@ impl Preferences {
             Self::bind(view, |v| v.pictures, |v, value| v.pictures = value);
         SettingGroup::new().title("Pictures").item(
             SettingItem::new(
-                "Show pictures of the people who write to you",
+                "Show pictures of people and logos of companies",
                 SettingField::switch(enabled, set_enabled),
             )
-            .description("Looked up at Libravatar, which also asks Gravatar. It is sent a code made from each address, and can recognise the addresses it knows. Everybody else keeps their initials.")
-            .keywords(["avatar", "Gravatar", "Libravatar", "photo", "sender"])
+            .description("People are looked up at Libravatar, which also asks Gravatar. It is sent a code made from each address, and can recognise the addresses it knows. Logos come from the companies themselves, which see that somebody at your network address has mail from them. Everybody else keeps their initials.")
+            .keywords(["avatar", "Gravatar", "Libravatar", "BIMI", "photo", "sender"])
             .disabled(disabled),
         )
     }
@@ -322,54 +322,46 @@ impl Preferences {
         })
     }
 
-    /// Which directions are installed, and the language to read mail in.
-    pub fn translation(
-        view: &Entity<Self>,
-        installed: Option<&crate::translation::Translation>,
-        cx: &App,
-    ) -> SettingGroup {
-        const KEYWORDS: [&str; 4] = ["translate", "translation", "language", "model"];
-        let disabled = !view.read(cx).editable() || view.read(cx).busy();
-        let group = SettingGroup::new().title("Translation");
-        let Some(installed) = installed else {
-            return group.item(
-                SettingItem::render(|_, _, cx| {
-                    Label::new("No translation models are installed. With Home Manager, name some in programs.mailstronaut.translations, such as \"fr-en\" for French to English.")
-                        .text_sm()
-                        .text_color(cx.theme().muted_foreground)
-                })
-                .keywords(KEYWORDS),
-            );
-        };
+    /// The language to read mail in, and the languages that are installed.
+    pub fn translation(view: &Entity<Self>, cx: &App) -> SettingGroup {
+        let preferences = view.read(cx);
+        let disabled = !preferences.editable() || preferences.busy();
         let name = crate::languages::name;
-        let mut known: Vec<&str> = installed.directions().map(|(_, to)| to).collect();
+        let mut known: Vec<String> =
+            crate::translation::Translation::shared(preferences.runtime.handle())
+                .directions()
+                .into_iter()
+                .map(|(_, to)| to)
+                .collect();
         known.sort_unstable();
         known.dedup();
-        let choices = std::iter::once(("".into(), "Desktop language".into()))
-            .chain(
-                known
-                    .into_iter()
-                    .map(|to| (to.to_owned().into(), name(to).to_owned().into())),
+        let group = SettingGroup::new()
+            .title("Translation")
+            .description("Mail is translated on this computer, between any two of the languages that are installed. They are downloaded from Hugging Face.");
+        let group = if known.is_empty() {
+            group
+        } else {
+            let choices = std::iter::once(("".into(), "Desktop language".into()))
+                .chain(known.into_iter().map(|to| {
+                    let called = name(&to).to_owned();
+                    (to.into(), called.into())
+                }))
+                .collect();
+            let (get, set) = Self::bind::<SharedString>(
+                view,
+                |v| v.into.clone().into(),
+                |v, value| v.into = value.to_string(),
+            );
+            group.item(
+                SettingItem::new("Read mail in", SettingField::dropdown(choices, get, set))
+                    .keywords(["translate", "translation", "language"])
+                    .disabled(disabled),
             )
-            .collect();
-        let directions: Vec<String> = installed
-            .directions()
-            .map(|(from, to)| format!("{} to {}", name(from), name(to)))
-            .collect();
-        let (get, set) = Self::bind::<SharedString>(
-            view,
-            |v| v.into.clone().into(),
-            |v, value| v.into = value.to_string(),
-        );
-        group.item(
-            SettingItem::new("Read mail in", SettingField::dropdown(choices, get, set))
-                .description(format!(
-                    "Mail in another language can be translated on this computer. Installed: {}.",
-                    directions.join(", ")
-                ))
-                .keywords(KEYWORDS)
-                .disabled(disabled),
-        )
+        };
+        group.items(super::languages::Languages::items(
+            &preferences.languages,
+            cx,
+        ))
     }
 
     fn uses(&self, dictionary: &str) -> bool {
