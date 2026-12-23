@@ -11,7 +11,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 checks=(
   window bus accounts/{adding,oauth} accessibility/names background/{gui,instance,lifecycle,sync}
   compose/{actions:full,actions:no-move,actions:neither,attachments,delivery,discard,failures,forward,gui,identity,sent-copy}
-  mailbox/{reading,recovery}
+  mailbox/{reading,recovery} package/portals
   priority/gui reminders/choose settings/settings reader/{files,page,privacy,speed} search/{filters,gui}
   sync/{archive,faults,gui,history,idle,multi-progress,notify:private,notify:preview,notify:disabled,older}
 )
@@ -39,7 +39,8 @@ PY
 APP=$(realpath "${APP:-target/debug/mailstronaut}")
 APP_TESTS=$(program mailstronaut) CREDENTIAL_TESTS=$(program credentials)
 SMTP_TESTS=$(program smtp) OAUTH_TESTS=$(program oauth) RENDER_TESTS=$(program mailstronaut_render)
-export APP APP_TESTS CREDENTIAL_TESTS SMTP_TESTS OAUTH_TESTS RENDER_TESTS
+KEYRING_TESTS=$(program flatpak_keyring)
+export APP APP_TESTS CREDENTIAL_TESTS SMTP_TESTS OAUTH_TESTS RENDER_TESTS KEYRING_TESTS
 
 one() {
   local name=$1 script=checks/${1%%:*}.sh variant='' log

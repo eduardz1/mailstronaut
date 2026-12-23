@@ -106,7 +106,6 @@ with App() as app:
     app.rows()
     app.picture("twice")
     assert config.read_text() == before
-    portal.close()
     say("Google and iCloud can be added, and the same name cannot be used twice")
 
 everything = pathlib.Path(os.environ["MAILSTRONAUT_SECRET_TEST_ROOT"])

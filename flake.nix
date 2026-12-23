@@ -358,6 +358,8 @@
             __EGL_VENDOR_LIBRARY_FILENAMES = "${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json";
             MAILSTRONAUT_TEST_VULKAN_ICD = "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.${pkgs.stdenv.hostPlatform.parsed.cpu.name}.json";
             MAILSTRONAUT_ATSPI_LIBEXEC = "${pkgs.at-spi2-core}/libexec";
+            # The desktop portals, their dialogs, and what keeps the key of a sandbox.
+            MAILSTRONAUT_PORTALS = "${pkgs.xdg-desktop-portal} ${pkgs.xdg-desktop-portal-gtk} ${pkgs.gnome-keyring}";
             # Checks written in Python read the accessibility tree over D-Bus.
             PYTHONPATH = "${pkgs.python3Packages.jeepney}/${pkgs.python3.sitePackages}";
             FONTCONFIG_FILE = "${pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; }}";

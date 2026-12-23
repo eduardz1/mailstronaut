@@ -105,7 +105,6 @@ with App() as app:
     assert target.read_text() == "{ mine = true; }"
     key("Escape")
     app.gone("Close", BUTTON)
-    portal.close()
     say("the configuration can be copied and saved, and no file is replaced")
 
     # Home Manager wrote the file after these settings were read: saving must not undo that.

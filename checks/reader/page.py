@@ -158,7 +158,6 @@ with App(watch) as app:
     app.click("Load images", BUTTON)
     app.find("Load images", BUTTON)
     app.picture("images")
-    portal.close()
 
 server.shutdown()
 calls = "\n".join(path.read_text() for path in folder.glob("trace.*"))
