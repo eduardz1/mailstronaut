@@ -12,9 +12,9 @@ that can be shown. Import everything through `gpui_kit`.
 
 | Part | Components |
 | --- | --- |
-| Window | `Root`, `h_resizable` and `Sidebar` with Settings and the light/dark button at its foot. Each pane has a `TitleBar` of its own with what belongs to it: Compose and refresh over the folders, the search over the list, the commands of the message over the message. Only the last one has the buttons of the window. `StatusBar` appears while there is something to say. Where the names of the folders do not fit, the `Sidebar` is collapsed to its icons, or is a `Sheet`. |
+| Window | `Root`, `h_resizable` and `Sidebar` with Settings and the light/dark button at its foot. Each pane has a `TitleBar` of its own with what belongs to it: Compose and refresh over the folders, the search over the list, the commands of the message over the message. Only the last one has the buttons of the window. `StatusBar` appears while there is something to say. Where the names of the folders do not fit, the `Sidebar` is collapsed to its icons, with the first letters of each account (`workspace/rail.rs`), or is a `Sheet`. |
 | List of mail | `List` with a `ListDelegate`, sections for "Needs attention", dates, "Matches" and "Related"; `Avatar`, `Tag`, `Label`. |
-| Message | Blitz draws it ([RENDERING.md](RENDERING.md)). Under each other they lie on outlined `GroupBox`es; a letter with its facts beside it fills its pane. `Toolbar`, `Separator`, `DropdownMenu`, `Attachment`, `DescriptionList`; `Textarea` for "View as plain text". |
+| Message | Blitz draws it ([RENDERING.md](RENDERING.md)). They lie on outlined `GroupBox`es as on sheets of paper. `Toolbar`, `Separator`, `DropdownMenu`, `Attachment`, `DescriptionList`; `Textarea` for "View as plain text". |
 | Search filters | `Popover` with a `Form` of `Input` and `DatePicker`. |
 | Writing | A bar on top with Send, the marks and what became of the draft. `Select` for the sender, `Input` with a list for recipients, `Textarea` with decorations for bold, italic and links. Kit has no rich text field, so `mailstronaut-mail/src/rich.rs` keeps the marks beside the text. |
 | Settings | `Settings` with its pages, fields and outlined groups; `Form`, `Combobox`, `TimeField`, `NumberInput`, `Switch`. They take the place of the folders. Save and Discard stay outside the pages, so that a search cannot hide them. |
@@ -41,7 +41,8 @@ goes where there is room to spare, and nothing stands on top of a letter where h
   tooltip of the refresh button.
 - What a search found is counted beside the search and not in a line of its own.
 - The open row, or else the first one in sight, stays where it is when the rows change their height.
-- The width of a letter is not animated: Blitz would have to lay out the page for every step.
+- Where the subject has little room, the tag of a deadline is one word or a date and the senders are
+  narrower.
 
 ## Rules
 
@@ -69,6 +70,33 @@ goes where there is room to spare, and nothing stands on top of a letter where h
   beside a letter they are below the words.
 - **A picture beside an attachment** may only come from its own checked bytes, never from an address in
   a mail. GPUI would load that, as the rules of the renderer do not hold there.
+
+## Light, colour and motion
+
+The window is a quiet piece of space. Light falls into it from above, and what moves shows what became
+of what.
+
+- **Light.** `look::sky` lies behind the folders, the bars and the sheets of the open message, never
+  behind the list. The main button glows, and a chosen row has a light of its own that goes with the
+  choice.
+- **A colour for each account** (`hues.rs`) stands beside its name, in the folders and in the rows. The
+  letters or the name say the same without it.
+- **A deadline** (`countdown.rs`) has a ring that closes over its last two weeks, and goes from amber to
+  red with its tag. The line above the letter stays grey. The ring is not in the accessibility tree, as
+  the words beside it say the same.
+- **Empty places** show a drawing from `assets/scenes`, which `scene.rs` colours for the theme. The
+  drawings have no words in them.
+- **Motion** (`motion.rs`) ends within 250 ms, is fast at first and never makes anyone wait. Only opacity,
+  colour and an offset change. What moves is a picture above parts that have their new places already
+  and take the pointer and the keys.
+- **Rows** (`mailbox/glide.rs`) go on from place and speed when the list changes on the way. Kit's `List`
+  cuts off each row at the edges of its place, so `mailbox/stage.rs` draws the moving ones over it.
+- **An open message** (`workspace/entrance.rs`) is a sheet that slides over the list and off it again. Its
+  width is not animated: Blitz would have to lay out the page for every step. Messages opened quickly
+  one after another are there at once.
+- **At rest no frame is drawn.** Whatever moves asks for frames only until it ends.
+- **Reduced motion** is a setting of the desktop, which Kit reads. What has a clock of its own, as the
+  rows and the open message, asks `cx.reduce_motion()` by itself.
 
 ## Where the components need care
 
