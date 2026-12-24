@@ -15,7 +15,7 @@ use gpui::{
 use super::{Row, Rows, Shape, shape::margin};
 
 /// The edges of a row, inside of which Kit draws what is chosen.
-const SIDE: Pixels = px(8.);
+pub(super) const SIDE: Pixels = px(8.);
 
 /// What the light adds to the colour of the chosen row: it comes from the left.
 pub(super) fn glint(cx: &App) -> Div {
@@ -70,7 +70,7 @@ pub fn stage(list: &ListState<Rows>, window: &Window, cx: &App) -> Option<impl I
 
     let selected = list.selected_indices(cx);
     let chosen = rows.selected.filter(|lead| selected.contains(lead));
-    let slot = |top| slot(top, tall, cx);
+    let slot = |top| slot(top, rows, cx);
     let tint = |top: Pixels| {
         let edge = cx.theme().background;
         let behind = cx.theme().list_active;
@@ -97,10 +97,10 @@ pub fn stage(list: &ListState<Rows>, window: &Window, cx: &App) -> Option<impl I
 
     let leaving = rows.leaving(now).map(|(gone, top, progress)| {
         slot(top)
-            .left(SIDE - px(60.) * progress)
+            .left(SIDE + rows.indent() - px(60.) * progress)
             .right(SIDE + px(60.) * progress)
             .opacity(1. - progress)
-            .pl(rows.indent() + px(4.))
+            .pl_1()
             .pr_3()
             .flex()
             .id(("leaving", gone.id.cast_unsigned()))
@@ -135,13 +135,13 @@ pub fn stage(list: &ListState<Rows>, window: &Window, cx: &App) -> Option<impl I
 }
 
 /// The place of a row: the same as Kit's, with the line that keeps chosen rows apart.
-fn slot(top: Pixels, height: Pixels, cx: &App) -> Div {
+fn slot(top: Pixels, rows: &Rows, cx: &App) -> Div {
     div()
         .absolute()
-        .left(SIDE)
+        .left(SIDE + rows.indent())
         .right(SIDE)
         .top(top)
-        .h(height)
+        .h(rows.shape.row())
         .rounded(cx.theme().radius)
 }
 
@@ -157,12 +157,12 @@ fn written(rows: &Rows, shown: &[(IndexPath, Pixels)], now: Instant, cx: &App) -
         let room = next.map(|next| next - *top);
         let room = room.filter(|room| *room > px(0.) && *room < tall);
         let row = rows.row(*index)?;
-        let line = slot(*top, tall, cx)
+        let line = slot(*top, rows, cx)
             .when_some(room, |line, room| line.h(room).overflow_hidden())
-            .left(SIDE + across)
+            .left(SIDE + rows.indent() + across)
             .right(SIDE - across)
             .opacity(rows.presence(row, now))
-            .pl(rows.indent() + px(4.))
+            .pl_1()
             .pr_3()
             .flex()
             // The words of each row need a name of their own.
