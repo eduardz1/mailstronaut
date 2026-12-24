@@ -1,5 +1,6 @@
 //! Keyboard shortcuts, and what each of them does.
 
+use gpui::base::actions::{SelectLeft, SelectRight};
 use gpui::{Context, InteractiveElement as _, KeyBinding, Window};
 use mailstronaut_core::{reply::Kind, store::browse::Scope, store::folders::FolderRole};
 use mailstronaut_mail::imap::FlagChange;
@@ -38,6 +39,10 @@ impl Workspace {
             // Only where Delete cannot mean a character.
             KeyBinding::new("delete", Trash, Some("MailRows > List")),
             KeyBinding::new("delete", Trash, Some("Mailstronaut > MailHtml")),
+            // Into the open message and out of it again. Columns of the list come before it.
+            KeyBinding::new("left", SelectLeft, Some("MailRows > List")),
+            KeyBinding::new("right", SelectRight, Some("MailRows > List")),
+            KeyBinding::new("left", SelectLeft, Some("Mailstronaut > MailHtml")),
             KeyBinding::new("escape", LeaveSearch, Some("Mailstronaut")),
             // The list would only forget its selection, before anything else was asked.
             // The folders one can move mail to are a list as well, and keep their Escape.
@@ -73,6 +78,8 @@ impl Workspace {
             }
         }))
         .on_action(cx.listener(Self::step_back))
+        .on_action(cx.listener(Self::enter_message))
+        .on_action(cx.listener(Self::enter_list))
         .on_action(cx.listener(|this, _: &ToggleRead, window, cx| {
             if this.view == View::Mail {
                 this.toggle_commanded(FlagChange::Seen, window, cx);
@@ -138,6 +145,24 @@ impl Workspace {
             }
         }))
     }
+
+    /// The message is the column to the right of the list.
+    fn enter_message(&mut self, _: &SelectRight, window: &mut Window, cx: &mut Context<Self>) {
+        if self.view == View::Mail
+            && self.selected.is_some()
+            && self.reader_mode == ReaderMode::Html
+        {
+            self.html_reader
+                .update(cx, |reader, cx| reader.focus(window, cx));
+        }
+    }
+
+    fn enter_list(&mut self, _: &SelectLeft, window: &mut Window, cx: &mut Context<Self>) {
+        if self.view == View::Mail && self.beside_list(Panes::of(window)) {
+            self.list.update(cx, |list, cx| list.focus(window, cx));
+        }
+    }
+
     /// Escape: out of the answer, the choice, the message or the search, whichever is innermost.
     fn step_back(&mut self, _: &LeaveSearch, window: &mut Window, cx: &mut Context<Self>) {
         if self.view != View::Mail {
@@ -146,7 +171,7 @@ impl Workspace {
             self.leave_reply(window, cx);
         } else if self.leave_choice(window, cx) {
             cx.notify();
-        } else if self.covers_list(Panes::of(window), cx) {
+        } else if self.selected.is_some() {
             self.back_to_list(window, cx);
         } else if self.leave_search(window, cx) {
             self.refresh(window, cx);

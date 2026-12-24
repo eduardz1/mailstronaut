@@ -114,8 +114,8 @@ impl Workspace {
         let line = || Separator::vertical().h_4().mx_1();
         Toolbar::new("message-actions")
             .w_full()
-            .when(panes == Panes::One, |bar| {
-                bar.content(Self::back_button(cx))
+            .when(panes.list == 0, |bar| {
+                bar.content(Self::back_button(panes, cx))
             })
             .content(
                 ToolbarGroup::new("message-respond")
@@ -188,6 +188,9 @@ impl Workspace {
                     .content(div().children(self.link_menu(cx)))
                     .content(self.more_menu(cx)),
             )
+            .when(panes.list > 0, |bar| {
+                bar.content(Self::back_button(panes, cx))
+            })
     }
 
     fn remind_control(&self, row: &Row, cx: &Context<Self>) -> impl IntoElement + use<> {

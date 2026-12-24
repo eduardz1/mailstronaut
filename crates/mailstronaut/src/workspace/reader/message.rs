@@ -1,14 +1,10 @@
-//! One message of a conversation: its header, its body and its files.
+//! One message of a conversation: its header and its body.
 
 use crate::mailbox::Row;
 use gpui::assets::IconName as AssetIcon;
 use gpui::base::StyledExt as _;
 use gpui::component::{
     ActiveTheme as _, Disableable as _, IconName, Selectable as _, Sizable as _,
-    attachment::{
-        Attachment, AttachmentContent, AttachmentDescription, AttachmentGroup, AttachmentMedia,
-        AttachmentTitle,
-    },
     button::{Button, ButtonVariants as _},
     description_list::DescriptionList,
     input::Textarea,
@@ -18,7 +14,7 @@ use gpui::component::{
 };
 use gpui::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _, px,
 };
 use mailstronaut_core::{
     mime::{Mailbox, Projection},
@@ -27,7 +23,7 @@ use mailstronaut_core::{
 
 use super::{
     super::{ReaderMode, View, WebImages, Workspace},
-    notice,
+    NOTICE, notice,
 };
 
 /// Who a message went to, in the few words that fit beside its sender.
@@ -52,65 +48,104 @@ pub(super) fn recipients(to: &[Mailbox], cc: &[Mailbox]) -> String {
 impl Workspace {
     /// Another message of the conversation. Choosing it opens it in place of this one.
     pub(super) fn member_line(&self, member: &Summary, cx: &Context<Self>) -> Button {
-        let target = self.conversation.read(cx).row(member);
-        let zone = &self.list.read(cx).delegate().time_zone;
-        let today = crate::mailbox::dates::mailbox_today(zone);
         let muted = cx.theme().muted_foreground;
-        Button::new(("conversation-message", member.id.cast_unsigned()))
-            .ghost()
-            .w_full()
-            .h(px(48.))
-            .px_6()
-            .accessibility_label(format!(
-                "{} · {} · {}",
-                member.sender,
-                member.preview,
-                if member.seen { "Read" } else { "Unread" }
-            ))
+        self.member_button(member, cx).h(px(48.)).px_6().child(
+            div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap_3()
+                .text_sm()
+                .child(
+                    // In a line with the larger picture of the open message.
+                    div().w(px(38.)).flex().justify_center().child(
+                        crate::faces::avatar(
+                            Some(&self.faces),
+                            &member.sender,
+                            member.address.as_deref(),
+                        )
+                        .small(),
+                    ),
+                )
+                .child(
+                    Label::new(member.sender.clone())
+                        .w(px(150.))
+                        .flex_none()
+                        .truncate()
+                        .when(!member.seen, gpui::base::StyledExt::font_semibold),
+                )
+                .child(
+                    Label::new(member.preview.clone())
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(muted),
+                )
+                .child(
+                    Label::new(self.member_date(member, cx))
+                        .flex_none()
+                        .text_xs()
+                        .text_color(muted),
+                ),
+        )
+    }
+
+    /// The same where there is no width for its first words.
+    pub(super) fn member_beside(&self, member: &Summary, open: bool, cx: &Context<Self>) -> Button {
+        self.member_button(member, cx)
+            .h(px(32.))
+            .px_2()
+            .when(open, |line| line.bg(cx.theme().list_active))
             .child(
                 div()
                     .w_full()
                     .min_w_0()
                     .flex()
                     .items_center()
-                    .gap_3()
+                    .gap_2()
                     .text_sm()
                     .child(
-                        // In a line with the larger picture of the open message.
-                        div().w(px(38.)).flex().justify_center().child(
-                            crate::faces::avatar(
-                                Some(&self.faces),
-                                &member.sender,
-                                member.address.as_deref(),
-                            )
-                            .small(),
-                        ),
+                        crate::faces::avatar(
+                            Some(&self.faces),
+                            &member.sender,
+                            member.address.as_deref(),
+                        )
+                        .with_size(px(20.)),
                     )
                     .child(
                         Label::new(member.sender.clone())
-                            .w(px(150.))
-                            .flex_none()
+                            .flex_1()
+                            .min_w_0()
                             .truncate()
                             .when(!member.seen, gpui::base::StyledExt::font_semibold),
                     )
                     .child(
-                        Label::new(member.preview.clone())
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(muted),
-                    )
-                    .child(
-                        Label::new(crate::mailbox::dates::short_date(
-                            member.received_at,
-                            zone,
-                            today,
-                        ))
-                        .flex_none()
-                        .text_xs()
-                        .text_color(muted),
+                        Label::new(self.member_date(member, cx))
+                            .flex_none()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground),
                     ),
             )
+    }
+
+    fn member_date(&self, member: &Summary, cx: &Context<Self>) -> String {
+        let zone = &self.list.read(cx).delegate().time_zone;
+        let today = crate::mailbox::dates::mailbox_today(zone);
+        crate::mailbox::dates::short_date(member.received_at, zone, today)
+    }
+
+    fn member_button(&self, member: &Summary, cx: &Context<Self>) -> Button {
+        let target = self.conversation.read(cx).row(member);
+        Button::new(("conversation-message", member.id.cast_unsigned()))
+            .ghost()
+            .w_full()
+            .accessibility_label(format!(
+                "{} · {} · {}",
+                member.sender,
+                member.preview,
+                if member.seen { "Read" } else { "Unread" }
+            ))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.open(target.clone(), window, cx);
             }))
@@ -140,22 +175,56 @@ impl Workspace {
     }
 
     pub(super) fn open_message(&self, row: &Row, cx: &Context<Self>) -> gpui::Div {
+        div()
+            .w_full()
+            .pb_2()
+            .child(self.reader_header(row, cx))
+            .when_some(self.opened_message.as_ref(), |view, message| {
+                let facts = self.facts(message, false, cx);
+                view.when(!facts.is_empty(), |view| {
+                    view.child(
+                        div()
+                            .px_6()
+                            .pt_2()
+                            .pb_3()
+                            .flex()
+                            .flex_col()
+                            .gap_3()
+                            .children(facts),
+                    )
+                })
+            })
+            .child(self.message_body(cx))
+    }
+
+    /// What is known about a message besides its text.
+    pub(super) fn facts(
+        &self,
+        message: &Projection,
+        beside: bool,
+        cx: &Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
+        [
+            self.attention(cx).map(IntoElement::into_any_element),
+            self.web_images_line(cx).map(IntoElement::into_any_element),
+            self.translate_line(cx).map(IntoElement::into_any_element),
+            self.invitation(cx).map(IntoElement::into_any_element),
+            self.received_attachments(message, beside, cx),
+            self.remote_attachments(beside, cx),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+
+    /// The text of the message.
+    pub(super) fn message_body(&self, cx: &Context<Self>) -> gpui::Div {
         let muted = cx.theme().muted_foreground;
         let quote = (self.reader_mode == ReaderMode::Html)
             .then(|| self.html_reader.read(cx).quote())
             .flatten();
         div()
             .w_full()
-            .pb_2()
-            .child(self.reader_header(row, cx))
-            .when_some(self.opened_message.as_ref(), |view, message| {
-                view.children(self.attention(cx))
-                    .children(self.web_images_line(cx))
-                    .children(self.translate_line(cx))
-                    .children(self.invitation(cx))
-                    .child(self.received_attachments(message, cx))
-                    .child(self.remote_attachments(cx))
-            })
             .map(|view| {
                 if !self.body.is_empty() {
                     view.child(
@@ -218,12 +287,12 @@ impl Workspace {
     fn reader_header(&self, row: &Row, cx: &Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
         let zone = &self.list.read(cx).delegate().time_zone;
-        let headers = self.opened_message.as_ref().map(|message| &message.headers);
-        let address = headers
-            .and_then(|headers| headers.from.first())
+        let address = self
+            .opened_message
+            .as_ref()
+            .and_then(|message| message.headers.from.first())
             .and_then(|from| from.address.clone())
             .filter(|address| *address != row.sender);
-        let recipients = headers.map(|headers| recipients(&headers.to, &headers.cc));
         div()
             .px_6()
             .pt_4()
@@ -264,37 +333,7 @@ impl Workspace {
                                         )
                                     }),
                             )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .text_sm()
-                                    .text_color(muted)
-                                    .child(
-                                        Label::new(recipients.unwrap_or_default())
-                                            .min_w_0()
-                                            .text_color(muted)
-                                            .truncate(),
-                                    )
-                                    .child(
-                                        Button::new("message-details")
-                                            .ghost()
-                                            .xsmall()
-                                            .icon(if self.headers_open {
-                                                IconName::ChevronUp
-                                            } else {
-                                                IconName::ChevronDown
-                                            })
-                                            .accessibility_label("Message details")
-                                            .tooltip("Message details")
-                                            .disabled(self.opened_message.is_none())
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.headers_open = !this.headers_open;
-                                                cx.notify();
-                                            })),
-                                    ),
-                            ),
+                            .child(self.recipients_line(cx)),
                     )
                     .child(
                         Label::new(crate::mailbox::dates::long_date(row.received_at, zone))
@@ -303,13 +342,57 @@ impl Workspace {
                             .text_color(muted),
                     ),
             )
-            .when_some(
-                self.opened_message.as_ref().filter(|_| self.headers_open),
-                |view, message| view.child(Self::message_details(message, row, zone)),
+            .children(self.shown_details(row, cx))
+    }
+
+    /// Whom the message went to, and a button for the rest.
+    pub(super) fn recipients_line(&self, cx: &Context<Self>) -> gpui::Div {
+        let muted = cx.theme().muted_foreground;
+        let headers = self.opened_message.as_ref().map(|message| &message.headers);
+        let recipients = headers.map(|headers| recipients(&headers.to, &headers.cc));
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .text_sm()
+            .text_color(muted)
+            .child(
+                Label::new(recipients.unwrap_or_default())
+                    .min_w_0()
+                    .text_color(muted)
+                    .truncate(),
+            )
+            .child(
+                Button::new("message-details")
+                    .ghost()
+                    .xsmall()
+                    .icon(if self.headers_open {
+                        IconName::ChevronUp
+                    } else {
+                        IconName::ChevronDown
+                    })
+                    .accessibility_label("Message details")
+                    .tooltip("Message details")
+                    .disabled(self.opened_message.is_none())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.headers_open = !this.headers_open;
+                        cx.notify();
+                    })),
             )
     }
 
-    fn message_details(message: &Projection, row: &Row, zone: &str) -> impl IntoElement {
+    /// Everybody and every date, after a click.
+    pub(super) fn shown_details(
+        &self,
+        row: &Row,
+        cx: &Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let message = self.opened_message.as_ref().filter(|_| self.headers_open)?;
+        let zone = &self.list.read(cx).delegate().time_zone;
+        Some(Self::message_details(message, row, zone))
+    }
+
+    fn message_details(message: &Projection, row: &Row, zone: &str) -> impl IntoElement + use<> {
         let headers = &message.headers;
         let mut details = DescriptionList::new()
             .columns(1)
@@ -341,85 +424,6 @@ impl Workspace {
             )
     }
 
-    fn received_attachments(&self, message: &Projection, cx: &Context<Self>) -> impl IntoElement {
-        // The data of a meeting shown above is no file to anybody, unless the sender named it.
-        let shown = self.meeting.as_ref().map(|meeting| meeting.attachment);
-        let mut listed = message.listed_attachments();
-        listed.retain(|(index, part)| Some(*index) != shown || part.name.is_some());
-        let busy = self.preview_cancel.is_some();
-        div().flex_none().when(!listed.is_empty(), |view| {
-            view.px_6().py_3().child(
-                AttachmentGroup::new("received-attachments")
-                    .with_edge_fade(cx.theme().background)
-                    .children(listed.into_iter().map(|(index, part)| {
-                        let name = part.file_name();
-                        Attachment::new()
-                            .media(AttachmentMedia::new().child(AssetIcon::FileText))
-                            .id(("received-attachment", index))
-                            .w(px(280.))
-                            .actions(Self::attachment_actions(index, false, &name, busy, cx))
-                            .content(
-                                AttachmentContent::new()
-                                    .title(AttachmentTitle::new(name))
-                                    .description(AttachmentDescription::new(
-                                        crate::composer::files::size_label(part.decoded_size),
-                                    )),
-                            )
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.open_attachment(index, false, window, cx);
-                            }))
-                    })),
-            )
-        })
-    }
-
-    /// Attachments of a message too large to keep are listed like any others, and
-    /// downloaded from the server only when opened or saved.
-    fn remote_attachments(&self, cx: &Context<Self>) -> impl IntoElement {
-        let busy = self.preview_cancel.is_some();
-        div()
-            .flex_none()
-            .when_some(self.opened_omitted.as_ref(), |view, omitted| {
-                view.px_6()
-                    .py_3()
-                    .child(
-                        Label::new(format!(
-                            "This message is {}. Its attachments stay on the server until you open or save them.",
-                            crate::composer::files::size_label(
-                                usize::try_from(omitted.size).unwrap_or(usize::MAX)
-                            )
-                        ))
-                        .text_sm()
-                        .text_color(cx.theme().muted_foreground)
-                        .mb_2(),
-                    )
-                    .when(!omitted.attachments.is_empty(), |view| {
-                        view.child(AttachmentGroup::new("remote-attachments").with_edge_fade(cx.theme().background).children(
-                            omitted.attachments.iter().enumerate().map(|(index, part)| {
-                                let name = part.file_name();
-                                let size = usize::try_from(part.size).unwrap_or(usize::MAX);
-                                Attachment::new()
-                                    .media(AttachmentMedia::new().child(AssetIcon::FileText))
-                                    .id(("remote-attachment", index))
-                                    .w(px(280.))
-                                    .actions(Self::attachment_actions(index, true, &name, busy, cx))
-                                    .content(
-                                        AttachmentContent::new()
-                                            .title(AttachmentTitle::new(name))
-                                            .description(AttachmentDescription::new(format!(
-                                                "On the server · about {}",
-                                                crate::composer::files::size_label(size)
-                                            ))),
-                                    )
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.open_attachment(index, true, window, cx);
-                                    }))
-                            }),
-                        ))
-                    })
-            })
-    }
-
     /// Shown only for a message with images that were left out.
     fn web_images_line(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
         let loading = matches!(self.web_images, WebImages::Loading(_));
@@ -433,12 +437,11 @@ impl Workspace {
                 cx.theme().muted_foreground,
                 cx.theme().muted,
             )
-            .mb_3()
             .child(
                 Label::new("Pictures from the web were left out.")
                     .id("web-images")
                     .flex_1()
-                    .min_w_0()
+                    .min_w(NOTICE)
                     .truncate()
                     .text_sm(),
             )

@@ -61,10 +61,28 @@ pub(super) fn unread_mark(unread: bool, cx: &App) -> impl IntoElement {
     })
 }
 
+/// Amber text is too faint on a light row; what is behind it carries the colour.
+fn due_tag(due: String, cx: &App) -> Tag {
+    Tag::custom(
+        crate::look::attention(cx),
+        cx.theme().foreground,
+        gpui::transparent_black(),
+    )
+    .small()
+    .rounded_full()
+    .flex_none()
+    .text_size(px(11.))
+    .font_medium()
+    .child(due)
+}
+
+/// Who it is from, and when it came. A deadline takes the place of that where there is no other
+/// line for it, as it matters more.
 pub(super) fn row_sender(
     row: &Row,
     account: Option<String>,
     received: String,
+    due: Option<String>,
     cx: &App,
 ) -> impl IntoElement {
     let muted = cx.theme().muted_foreground;
@@ -91,7 +109,10 @@ pub(super) fn row_sender(
         .when_some(account, |view, account| {
             view.child(small("account", account))
         })
-        .child(small("received", received))
+        .map(|view| match due {
+            Some(due) => view.child(due_tag(due, cx)),
+            None => view.child(small("received", received)),
+        })
 }
 
 pub(super) fn row_subject(
@@ -182,22 +203,7 @@ pub(super) fn row_preview(
         .flex()
         .items_center()
         .gap_2()
-        .when_some(due, |view, due| {
-            // Amber text is too faint on a light row; what is behind it carries the colour.
-            view.child(
-                Tag::custom(
-                    crate::look::attention(cx),
-                    cx.theme().foreground,
-                    gpui::transparent_black(),
-                )
-                .small()
-                .rounded_full()
-                .flex_none()
-                .text_size(px(11.))
-                .font_medium()
-                .child(due),
-            )
-        })
+        .children(due.map(|due| due_tag(due, cx)))
         .child(
             div()
                 .flex_1()

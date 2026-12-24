@@ -137,14 +137,13 @@ impl Workspace {
                 cx.theme().muted_foreground,
                 cx.theme().muted,
             )
-            .mb_3()
             .child(
                 div()
                     .id("message-language")
                     .role(Role::Note)
                     .aria_label(words.clone())
                     .flex_1()
-                    .min_w_0()
+                    .min_w(super::reader::NOTICE)
                     .child(Label::new(words).truncate().text_sm().font_medium()),
             )
             .child(button.ghost().small())

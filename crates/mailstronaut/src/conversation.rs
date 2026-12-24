@@ -150,6 +150,10 @@ impl Conversation {
         )
     }
 
+    pub fn member(&self, id: i64) -> Option<&Summary> {
+        self.members.iter().find(|member| member.id == id)
+    }
+
     /// A member as a message to open.
     pub fn row(&self, member: &Summary) -> Row {
         Row {

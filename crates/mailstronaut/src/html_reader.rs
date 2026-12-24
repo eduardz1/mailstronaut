@@ -30,6 +30,12 @@ gpui::actions!(
         /// Scroll the HTML viewport back one page.
         PageUp,
         #[derive(Eq)]
+        /// Scroll the HTML viewport down a few lines.
+        LinesDown,
+        #[derive(Eq)]
+        /// Scroll the HTML viewport up a few lines.
+        LinesUp,
+        #[derive(Eq)]
         /// Scroll to the top of the HTML document.
         DocumentHome,
         #[derive(Eq)]
@@ -59,6 +65,9 @@ struct Tile {
 /// How long the previous message's page may stand in for one being prepared. Most are ready
 /// sooner, and an empty page in between would be seen as a flash.
 const HOLD: Duration = Duration::from_millis(250);
+
+/// How far an arrow key scrolls: about three lines.
+const LINES: Pixels = px(60.);
 
 /// The page of the message just left, where it was. It cannot be scrolled, selected or
 /// followed, and showing it never counts as showing the new message.
@@ -121,6 +130,8 @@ impl HtmlReader {
         cx.bind_keys([
             KeyBinding::new("pagedown", PageDown, Some("MailHtml")),
             KeyBinding::new("pageup", PageUp, Some("MailHtml")),
+            KeyBinding::new("down", LinesDown, Some("MailHtml")),
+            KeyBinding::new("up", LinesUp, Some("MailHtml")),
             KeyBinding::new("home", DocumentHome, Some("MailHtml")),
             KeyBinding::new("end", DocumentEnd, Some("MailHtml")),
             KeyBinding::new("ctrl-c", CopySelection, Some("MailHtml")),
@@ -405,14 +416,21 @@ impl HtmlReader {
         }
     }
 
-    fn scroll_page(&self, direction: f32, cx: &mut Context<Self>) {
+    pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+    }
+
+    fn scroll_by(&self, distance: Pixels, cx: &mut Context<Self>) {
         let offset = self.page.offset();
         self.page.set_offset(point(
             offset.x,
-            (offset.y - self.page.bounds().size.height * (0.8 * direction))
-                .clamp(-self.page.max_offset().y, px(0.)),
+            (offset.y - distance).clamp(-self.page.max_offset().y, px(0.)),
         ));
         cx.notify();
+    }
+
+    fn scroll_page(&self, direction: f32, cx: &mut Context<Self>) {
+        self.scroll_by(self.page.bounds().size.height * (0.8 * direction), cx);
     }
 
     fn surface(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
@@ -554,6 +572,8 @@ impl Render for HtmlReader {
             .on_action(cx.listener(|this, _: &CopySelection, _, cx| this.copy_selection(cx)))
             .on_action(cx.listener(|this, _: &PageDown, _, cx| this.scroll_page(1.0, cx)))
             .on_action(cx.listener(|this, _: &PageUp, _, cx| this.scroll_page(-1.0, cx)))
+            .on_action(cx.listener(|this, _: &LinesDown, _, cx| this.scroll_by(LINES, cx)))
+            .on_action(cx.listener(|this, _: &LinesUp, _, cx| this.scroll_by(-LINES, cx)))
             .on_action(cx.listener(|this, _: &DocumentHome, _, cx| {
                 this.page.set_offset(point(px(0.), px(0.)));
                 cx.notify();

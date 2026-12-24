@@ -31,6 +31,13 @@ pub fn short_date(timestamp: i64, zone: &str, today: chrono::NaiveDate) -> Strin
     date.format(format).to_string()
 }
 
+pub const YESTERDAY: &str = "Yesterday";
+
+/// The time alone, under a heading that says the day.
+pub fn time(timestamp: i64, zone: &str) -> String {
+    civil(timestamp, zone).map_or_else(String::new, |date| date.format("%H:%M").to_string())
+}
+
 /// The heading a row belongs under: the further back, the coarser.
 pub fn date_heading(timestamp: i64, zone: &str, today: chrono::NaiveDate) -> String {
     use chrono::Datelike as _;
@@ -40,7 +47,7 @@ pub fn date_heading(timestamp: i64, zone: &str, today: chrono::NaiveDate) -> Str
     let week = |date: chrono::NaiveDate| date.week(chrono::Weekday::Mon).first_day();
     let format = match (today - date).num_days() {
         ..=0 => "Today",
-        1 => "Yesterday",
+        1 => YESTERDAY,
         _ if week(date) == week(today) => "This week",
         _ if week(date) == week(today) - chrono::Days::new(7) => "Last week",
         _ if date.year() != today.year() => "%B %Y",

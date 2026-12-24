@@ -1,43 +1,96 @@
-//! What fits beside what. Folders fold into a menu first; then the list and the open message
-//! take turns.
+//! What stands beside what. A window is filled from the right: the open message first, then what
+//! is said about it where the window is short, then as many columns of the list as are left.
 
 use gpui::assets::IconName as AssetIcon;
 use gpui::component::{
-    IconName, Placement, Sizable as _, WindowExt as _,
+    Icon, IconName, Placement, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
 };
 use gpui::{
-    AnyElement, Context, IntoElement as _, ParentElement as _, Pixels, Styled as _, Window, px,
+    AnyElement, Context, IntoElement as _, ParentElement as _, Pixels, Size, Styled as _, Window,
+    px,
 };
 use mailstronaut_core::store::{browse::Scope, folders::Folder};
 
 use super::{View, Workspace};
+use crate::mailbox::COLUMN;
 
-/// Folders, list and message side by side need at least this.
-const THREE: Pixels = px(1120.);
-/// The list and a message with its whole toolbar side by side need at least this.
-const TWO: Pixels = px(900.);
+pub const FOLDERS: Pixels = px(210.);
+/// What is said about a message, beside it.
+const ABOUT: Pixels = px(300.);
+const WIDEST_ABOUT: Pixels = px(420.);
+/// Much mail is made 600 px wide, with a margin around it.
+const LETTER: Pixels = px(624.);
+/// Lines of about a hundred letters. A message has no use for more.
+pub const WIDEST_LETTER: Pixels = px(900.);
+/// A single column beside a message gives way to it this far.
+const NARROWEST_COLUMN: Pixels = px(320.);
+/// A list beside a message has no use for wider columns.
+const WIDEST_COLUMN: Pixels = px(380.);
+/// Below this height, what stands above a message would leave too little of it.
+const SHORT: Pixels = px(640.);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Panes {
-    Three,
-    Two,
-    One,
+pub struct Panes {
+    /// The folders stand beside the mail rather than in a menu.
+    pub folders: bool,
+    /// There is little height: rows are low, and heads as well.
+    pub short: bool,
+    /// Subject, sender, deadline and files stand beside the text of a message, this wide.
+    pub about: Option<Pixels>,
+    /// Columns of the list beside an open message. With none, the message has the window.
+    pub list: u16,
+    /// How wide each of them is.
+    pub column: Pixels,
 }
 
 impl Panes {
     pub fn of(window: &Window) -> Self {
-        Self::in_width(window.viewport_size().width)
+        Self::fit(window.viewport_size())
     }
 
-    fn in_width(width: Pixels) -> Self {
-        if width >= THREE {
-            Self::Three
-        } else if width >= TWO {
-            Self::Two
+    fn fit(window: Size<Pixels>) -> Self {
+        let folders = window.width >= FOLDERS + COLUMN + LETTER;
+        let room = window.width - if folders { FOLDERS } else { px(0.) };
+        let short = window.height < SHORT;
+        let about = short && room >= ABOUT + LETTER;
+        let beside = if about { ABOUT } else { px(0.) };
+        let spare = room - beside - WIDEST_LETTER;
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "A window holds a handful of columns."
+        )]
+        let list = if room < beside + LETTER + NARROWEST_COLUMN {
+            0
         } else {
-            Self::One
+            (spare / COLUMN).floor().max(1.) as u16
+        };
+        let columns = f32::from(list);
+        let mut column = (spare / columns.max(1.)).clamp(NARROWEST_COLUMN, WIDEST_COLUMN);
+        // The text begins right beside what is about it, so nothing may be left over after it.
+        let about = about.then(|| {
+            let about = (room - WIDEST_LETTER - column * columns).clamp(ABOUT, WIDEST_ABOUT);
+            column = column.max((room - WIDEST_LETTER - about) / columns.max(1.));
+            about
+        });
+        Self {
+            folders,
+            short,
+            about,
+            list,
+            column,
         }
+    }
+
+    /// One thing at a time fits, whatever it is.
+    pub const fn single(self) -> bool {
+        self.list == 0 && self.about.is_none()
+    }
+
+    /// The height of what is on top of a pane.
+    pub const fn head(self) -> Pixels {
+        if self.short { px(44.) } else { px(52.) }
     }
 }
 
@@ -99,7 +152,12 @@ impl Workspace {
 
     /// Whether the list gives its place to the open message.
     pub(super) fn covers_list(&self, panes: Panes, cx: &Context<Self>) -> bool {
-        panes == Panes::One && self.selected.is_some() && self.chosen(cx).len() < 2
+        panes.list == 0 && self.selected.is_some() && self.chosen(cx).len() < 2
+    }
+
+    /// Whether something about messages stands to the right of the list.
+    pub(super) const fn beside_list(&self, panes: Panes) -> bool {
+        panes.list > 0 && self.selected.is_some()
     }
 
     /// The list was asked for, so an open message that covers it makes way.
@@ -109,13 +167,19 @@ impl Workspace {
         }
     }
 
-    pub(super) fn back_button(cx: &Context<Self>) -> Button {
+    /// Takes the open message out of the window again.
+    pub(super) fn back_button(panes: Panes, cx: &Context<Self>) -> Button {
+        let (icon, name) = if panes.list == 0 {
+            (Icon::new(AssetIcon::ArrowLeft), "Back to the list")
+        } else {
+            (Icon::new(IconName::Close), "Close the message")
+        };
         Button::new("back-to-list")
             .ghost()
             .with_size(gpui::component::Size::Medium)
-            .icon(AssetIcon::ArrowLeft)
-            .accessibility_label("Back to the list")
-            .tooltip("Back to the list · Esc")
+            .icon(icon)
+            .accessibility_label(name)
+            .tooltip(format!("{name} · Esc"))
             .on_click(cx.listener(|this, _, window, cx| this.back_to_list(window, cx)))
     }
 
@@ -132,11 +196,55 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::size;
+
+    fn fit(width: f32, height: f32) -> Panes {
+        Panes::fit(size(px(width), px(height)))
+    }
 
     #[test]
-    fn folders_fold_before_the_list_and_message_take_turns() {
-        assert_eq!(Panes::in_width(px(1280.)), Panes::Three);
-        assert_eq!(Panes::in_width(px(960.)), Panes::Two);
-        assert_eq!(Panes::in_width(px(640.)), Panes::One);
+    fn an_open_message_leaves_the_list_what_it_does_not_need() {
+        // Left and right halves, quarters, thirds and the whole of a screen of 1920 x 1200.
+        for (width, height, folders, about, list) in [
+            (1904., 1152., true, false, 2),
+            (948., 1152., false, false, 1),
+            (1904., 572., true, true, 1),
+            (1904., 378., true, true, 1),
+            (629., 1152., false, false, 0),
+            (948., 572., false, true, 0),
+            (629., 378., false, false, 0),
+            (3440., 1440., true, false, 6),
+        ] {
+            let panes = fit(width, height);
+            assert_eq!(
+                (panes.folders, panes.about.is_some(), panes.list),
+                (folders, about, list),
+                "{width} x {height}"
+            );
+        }
+    }
+
+    #[test]
+    fn everything_fits_at_every_size() {
+        for width in (360..4000_u16).step_by(7) {
+            for height in [300., 700.] {
+                let width = f32::from(width);
+                let panes = fit(width, height);
+                let letter = px(width)
+                    - if panes.folders { FOLDERS } else { px(0.) }
+                    - panes.about.unwrap_or(px(0.))
+                    - panes.column * f32::from(panes.list);
+                assert!(panes.list == 0 || letter >= LETTER, "{width}: {letter}");
+                assert!(
+                    panes.about.is_none() || letter >= LETTER,
+                    "{width}: {letter}"
+                );
+                // Up to where another column of the list begins.
+                assert!(
+                    panes.about.is_none() || panes.list == 0 || letter < WIDEST_LETTER + px(1.),
+                    "{width}: {letter}"
+                );
+            }
+        }
     }
 }

@@ -1,5 +1,7 @@
 //! The open message: its commands, sender, conversation, attachments and body.
 
+mod about;
+mod files;
 mod message;
 mod toolbar;
 
@@ -14,7 +16,7 @@ use gpui::component::{
     },
     group_box::{GroupBox, GroupBoxVariants as _},
     label::Label,
-    resizable::{resizable_panel, v_resizable},
+    resizable::{h_resizable, resizable_panel, v_resizable},
     scroll::ScrollableElement as _,
 };
 use gpui::{
@@ -23,31 +25,33 @@ use gpui::{
 };
 use mailstronaut_core::reply::Kind;
 
-use super::{Panes, Workspace};
+use super::{Panes, Workspace, panes::WIDEST_LETTER};
 use crate::{conversation::Line, mailbox::Row};
 
 /// A message is no wider than this and stays in the middle, so that on a large screen the eye
 /// does not have to travel from the sender to the date. In a small one mail needs the width more
 /// than the space around it: much of it is made 600 px wide.
 fn column<E: Styled>(part: E, panes: Panes) -> E {
-    let beside = if panes == Panes::Three {
-        px(20.)
-    } else {
-        px(8.)
-    };
-    part.w_full().max_w(px(900.)).mx_auto().px(beside).py_1p5()
+    let beside = if panes.folders { px(20.) } else { px(0.) };
+    part.w_full()
+        .max_w(WIDEST_LETTER)
+        .mx_auto()
+        .px(beside)
+        .py_1p5()
 }
 
-/// What one message lies on.
-fn sheet(cx: &App) -> GroupBox {
-    GroupBox::new().outline().content_style(
-        StyleRefinement::default()
-            .p_0()
-            .gap_0()
-            .overflow_hidden()
-            .rounded(cx.theme().radius_lg)
-            .bg(cx.theme().background),
-    )
+/// What one message lies on. Where it reaches from edge to edge it has no corners.
+fn sheet(panes: Panes, cx: &App) -> GroupBox {
+    let style = StyleRefinement::default()
+        .p_0()
+        .gap_0()
+        .overflow_hidden()
+        .bg(cx.theme().background);
+    GroupBox::new().outline().content_style(if panes.folders {
+        style.rounded(cx.theme().radius_lg)
+    } else {
+        style.rounded_none().border_x_0()
+    })
 }
 
 /// The picture of a page with nothing on it.
@@ -57,19 +61,21 @@ fn picture(icon: AssetIcon) -> EmptyMedia {
         .child(Icon::new(icon))
 }
 
+/// What a notice says needs this much, or what can be done about it goes on the next line.
+pub(super) const NOTICE: gpui::Pixels = px(200.);
+
 /// One line about the open message, with what can be done about it at its end.
 pub(super) fn notice(icon: AssetIcon, colour: Hsla, behind: Hsla) -> Div {
     div()
         .flex_none()
-        .mx_6()
-        .mt_2()
-        .mb_3()
         .pl_3()
         .pr_1()
         .py_1()
         .flex()
+        .flex_wrap()
         .items_center()
-        .gap_2()
+        .justify_end()
+        .gap_x_2()
         .rounded_md()
         .bg(behind)
         .child(Icon::new(icon).small().flex_none().text_color(colour))
@@ -83,7 +89,7 @@ impl Workspace {
                 .flex()
                 .flex_col()
                 .bg(cx.theme().sidebar)
-                .child(Self::head(true))
+                .child(Self::head(panes, true))
                 .child(
                     Empty::new()
                         .flex_1()
@@ -116,7 +122,6 @@ impl Workspace {
             );
         };
         let muted = cx.theme().muted_foreground;
-        let page = self.conversation_page(row, panes, cx);
         div()
             .id("reader-pane")
             .size_full()
@@ -124,7 +129,7 @@ impl Workspace {
             .flex_col()
             // Around the messages, which lie on it like sheets of paper.
             .bg(cx.theme().sidebar)
-            .child(Self::head(true).child(self.reader_toolbar(row, panes, cx)))
+            .child(Self::head(panes, true).child(self.reader_toolbar(row, panes, cx)))
             .when(self.unformatted == Some(self.reading_generation), |view| {
                 view.child(
                     Label::new("This message could not be formatted, so this is its plain text.")
@@ -135,30 +140,86 @@ impl Workspace {
                         .text_color(muted),
                 )
             })
-            .child(div().flex_1().min_h_0().map(|view| {
-                if self.answering(cx) {
-                    view.child(
-                        v_resizable("reader-reply")
-                            .child(resizable_panel().child(page))
-                            .child(
-                                resizable_panel()
-                                    .size(px(340.))
-                                    .size_range(px(200.)..px(900.))
-                                    .child(
-                                        div()
-                                            .size_full()
-                                            .border_t_1()
-                                            .border_color(cx.theme().border)
-                                            .bg(cx.theme().background)
-                                            .child(self.composer.clone()),
-                                    ),
-                            ),
-                    )
-                } else {
-                    view.child(page)
-                }
-            }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.page_and_answer(row, panes, cx)),
+            )
             .into_any_element()
+    }
+
+    /// The message, and the answer that is being written to it: below it, or beside it where
+    /// the window is short.
+    fn page_and_answer(&self, row: &Row, panes: Panes, cx: &Context<Self>) -> AnyElement {
+        let page = if panes.about.is_some() {
+            self.letter(cx).into_any_element()
+        } else {
+            self.conversation_page(row, panes, cx).into_any_element()
+        };
+        if !self.answering(cx) {
+            let Some(width) = panes.about else {
+                return page;
+            };
+            return div()
+                .size_full()
+                .flex()
+                .child(self.about(row, width, cx))
+                .child(div().flex_1().min_w_0().h_full().child(page))
+                .into_any_element();
+        }
+        let answer = div()
+            .size_full()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().background)
+            .child(self.composer.clone());
+        if panes.about.is_some() {
+            return h_resizable("reader-reply-beside")
+                .child(resizable_panel().child(page))
+                .child(resizable_panel().child(answer))
+                .into_any_element();
+        }
+        v_resizable("reader-reply")
+            .child(resizable_panel().child(page))
+            .child(
+                resizable_panel()
+                    .size(px(340.))
+                    .size_range(px(200.)..px(900.))
+                    .child(answer.border_t_1()),
+            )
+            .into_any_element()
+    }
+
+    /// Only the text, from the top of the window to its bottom.
+    fn letter(&self, cx: &Context<Self>) -> impl IntoElement {
+        div()
+            .relative()
+            .size_full()
+            .bg(cx.theme().background)
+            .child(
+                div()
+                    .id("conversation-page")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.page)
+                    .child(
+                        div()
+                            .max_w(WIDEST_LETTER)
+                            .child(self.message_body(cx))
+                            .when(!self.answering(cx) && !self.demo, |view| {
+                                view.child(div().px_6().pb_4().child(self.answers(cx)))
+                            }),
+                    ),
+            )
+            .vertical_scrollbar(&self.page)
+    }
+
+    fn subject(&self, row: &Row) -> String {
+        match self.reading.subject() {
+            Some(subject) => subject.to_owned(),
+            None if row.subject.trim().is_empty() => "(no subject)".to_owned(),
+            None => row.subject.clone(),
+        }
     }
 
     /// The whole conversation as one page: its subject, earlier messages as lines, the open
@@ -175,39 +236,46 @@ impl Workspace {
                     .overflow_y_scroll()
                     .track_scroll(&self.page)
                     .child(
-                        column(
-                            Label::new(match self.reading.subject() {
-                                Some(subject) => subject.to_owned(),
-                                None if row.subject.trim().is_empty() => "(no subject)".to_owned(),
-                                None => row.subject.clone(),
-                            }),
-                            panes,
-                        )
-                        .px_8()
-                        .pt_5()
-                        .pb_3()
-                        .text_size(px(22.))
-                        .line_height(px(28.))
-                        .font_semibold(),
+                        column(Label::new(self.subject(row)), panes)
+                            .map(|subject| {
+                                if panes.folders {
+                                    subject.px_8()
+                                } else {
+                                    subject.px_6()
+                                }
+                            })
+                            .pt_5()
+                            .pb_3()
+                            .text_size(px(22.))
+                            .line_height(px(28.))
+                            .font_semibold(),
                     )
                     .children(earlier.into_iter().map(|line| {
                         match line {
                             Line::Message(member) => column(div(), panes)
-                                .child(sheet(cx).child(self.member_line(member, cx)))
+                                .child(sheet(panes, cx).child(self.member_line(member, cx)))
                                 .into_any_element(),
                             Line::Folded(count) => {
                                 column(Self::folded_line(count, cx), panes).into_any_element()
                             }
                         }
                     }))
-                    .child(column(div(), panes).child(sheet(cx).child(self.open_message(row, cx))))
+                    .child(
+                        column(div(), panes)
+                            .child(sheet(panes, cx).child(self.open_message(row, cx))),
+                    )
                     .children(later.into_iter().map(|member| {
                         column(div(), panes)
-                            .child(sheet(cx).child(self.member_line(member, cx)))
+                            .child(sheet(panes, cx).child(self.member_line(member, cx)))
                             .into_any_element()
                     }))
                     .when(!self.answering(cx) && !self.demo, |view| {
-                        view.child(column(div(), panes).pb_4().child(self.answers(cx)))
+                        view.child(
+                            column(div(), panes)
+                                .when(!panes.folders, Styled::px_6)
+                                .pb_4()
+                                .child(self.answers(cx)),
+                        )
                     }),
             )
             .vertical_scrollbar(&self.page)

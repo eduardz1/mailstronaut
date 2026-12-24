@@ -359,8 +359,8 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// Below the list, where there is no room beside it.
-    pub(super) fn choice_bar(&self, cx: &Context<Self>) -> Option<AnyElement> {
+    /// How many conversations are chosen, and what can be done with them.
+    pub(super) fn choice_tools(&self, cx: &Context<Self>) -> Option<Toolbar> {
         let rows = self.chosen(cx);
         if rows.len() < 2 {
             return None;
@@ -368,16 +368,9 @@ impl Workspace {
         let [archive, trash, read, star] = Self::choice_buttons(&rows, false, cx);
         Some(
             Toolbar::new("choice-actions")
-                .flex_none()
-                .w_full()
-                .h(px(48.))
-                .pl_4()
-                .pr_2()
-                .border_t_1()
-                .border_color(cx.theme().border)
                 .with_size(gpui::component::Size::Medium)
                 .content(
-                    div().flex_1().min_w_0().child(
+                    div().flex_1().min_w_0().pr_2().child(
                         Label::new(format!("{} selected", rows.len()))
                             .text_sm()
                             .font_semibold()
@@ -399,8 +392,21 @@ impl Workspace {
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.leave_choice(window, cx);
                         })),
-                )
-                .into_any_element(),
+                ),
+        )
+    }
+
+    /// Below the list, where there is no room beside the search.
+    pub(super) fn choice_bar(&self, cx: &Context<Self>) -> Option<Toolbar> {
+        Some(
+            self.choice_tools(cx)?
+                .flex_none()
+                .w_full()
+                .h(px(48.))
+                .pl_4()
+                .pr_2()
+                .border_t_1()
+                .border_color(cx.theme().border),
         )
     }
 }
