@@ -47,12 +47,6 @@ printf 'SYNTHETIC-SMTP-SECRET-NOT-REAL' | secret-tool store --label='Synthetic i
 # shellcheck source=../wayland-session.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../wayland-session.sh"
 trap session_cleanup EXIT
-# Composer positions measured from captures: the From selector, and the option for the second
-# account in its list.
-from_x=900
-from_y=71
-option_x=760
-option_y=143
 query() { python3 -c 'import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute(sys.argv[2]).fetchone()[0])' "$database" "$1" 2>/dev/null; }
 await() {
   local what=$1 expected=$2 sql=$3
@@ -73,10 +67,10 @@ wtype 'Synthetic identity · Unicode subject' -k Tab -s 100 'Synthetic body that
 sleep 2
 await 'the draft starts under the first account' 1 "$open_drafts"
 await 'the draft is held by the first account' identity-alpha "$open_account"
-click "$from_x" "$from_y"
+press 'Sending identity'
 sleep 1
 capture identity-open
-click "$option_x" "$option_y"
+press beta
 sleep 3
 await 'choosing the second account leaves one open draft' 1 "$open_drafts"
 await 'the open draft moved to the second account' identity-beta "$open_account"

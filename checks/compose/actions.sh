@@ -128,15 +128,9 @@ await_server() {
   return 1
 }
 in_inbox="SELECT count(*) FROM effective_memberships m JOIN folders f ON f.account_id=m.account_id AND f.id=m.folder_id WHERE f.is_inbox=1"
-open_newest() { click 350 110; sleep 1; }
-# The button of the notice at the bottom, once it has slid in.
-undo() { sleep .4; click 771 795; }
-row_menu() {
-  swaymsg seat seat0 cursor set 350 300 > /dev/null
-  swaymsg seat seat0 cursor press button3 > /dev/null
-  swaymsg seat seat0 cursor release button3 > /dev/null
-  sleep .4
-}
+open_message() { press "Synthetic $1" row; sleep 1; }
+undo() { press Undo button; }
+row_menu() { press 'Synthetic bravo' row right; sleep .3; }
 
 start initial
 await 'the inbox was cached' 4 'SELECT count(*) FROM messages'
@@ -145,7 +139,7 @@ sleep 2
 
 if [[ $variant == neither ]]; then
   # With no safe way to move one message, the server's mail must not be touched at all.
-  open_newest
+  open_message delta
   wtype -s 300 -M alt e -m alt -s 600
   await 'the message left the list at once' 3 "$in_inbox"
   capture hidden
@@ -171,7 +165,7 @@ if [[ $variant == neither ]]; then
   await 'the refusal survived restart' 1 "$warning"
   sleep 1
   capture warning-restarted
-  click 563 73
+  press Close button
   await 'the user acknowledged the stored warning' 0 "$warning"
   close_window
   start warning-dismissed
@@ -184,7 +178,7 @@ if [[ $variant == neither ]]; then
 elif [[ $variant == no-move ]]; then
   # Another client has marked a message for deletion. A plain EXPUNGE would destroy it.
   other_client delete-without-expunge marker-alpha
-  open_newest
+  open_message delta
   wtype -s 300 -M alt e -m alt -s 600
   await_server 'COPY and UID EXPUNGE moved the message' Archive marker-delta
   for _ in {1..100}; do server_flags INBOX marker-delta > /dev/null 2>&1 || break; sleep .2; done
@@ -197,19 +191,19 @@ elif [[ $variant == no-move ]]; then
   capture moved
 else
   await 'the searchable destination was discovered' 1 "SELECT count(*) FROM folders WHERE name='$picked_folder'"
-  open_newest
-  click 796 76
+  open_message delta
+  press 'Move to folder' button
   wtype -s 300 'Project' -s 350
   capture move-folder-search
   wtype -k Escape -s 300
   [[ $(query 'SELECT count(*) FROM pending_moves') == 0 ]]
   [[ $(query "$in_inbox") == 4 ]]
   # Changing the account declaration while its popup is open retires its choice.
-  click 796 76
+  press 'Move to folder' button
   wtype -s 300 'Project' -s 300 -M ctrl -M shift r -m shift -m ctrl -s 1000 -k Return -s 300
   [[ $(query 'SELECT count(*) FROM pending_moves') == 0 ]]
-  open_newest
-  click 796 76
+  open_message delta
+  press 'Move to folder' button
   wtype -s 300 'Project' -s 350 -k Down -k Return -s 350
   await 'the searched label queued its exact IMAP wire name' "$picked_folder" 'SELECT destination FROM pending_moves'
   undo
@@ -222,7 +216,7 @@ else
   fi
   printf '%s\n' 'OK: dismissing, reloading and undoing the picker left the server message in its inbox'
   # Keep delta open while using the menu on an unread row, bravo. Moving delta had opened charlie.
-  open_newest
+  open_message delta
   seen="SELECT count(*) FROM effective_memberships WHERE seen=1"
   starred="SELECT m.subject FROM effective_memberships e JOIN messages m ON e.message_id=m.id WHERE e.starred=1"
   await 'only delta and the message after it are seen' 2 "$seen"
@@ -243,15 +237,15 @@ else
   done
   grep -q 'Synthetic body marker-delta.' "$artifacts/open-body.txt"
   row_menu
-  click 388 346
+  press 'Mark read' item
   await 'explicit row-menu Mark read updates bravo' 3 "$seen"
   sleep 1
   row_menu
   capture row-context-read
-  click 388 346
+  press 'Mark unread' item
   await 'explicit row-menu Mark unread restores bravo' 2 "$seen"
   row_menu
-  click 387 401
+  press Archive item
   await 'the row menu archived bravo, leaving delta in view' 'Synthetic bravo' 'SELECT m.subject FROM pending_moves p JOIN messages m ON p.message_id=m.id'
   sleep .8
   capture row-context-undo
@@ -262,7 +256,7 @@ else
   [[ $(server_flags INBOX marker-bravo) != *S* ]]
   printf '%s\n' 'OK: opening, dismissing and acting on the row menu kept bravo unread and delta open'
   # Undo within the grace period: back at once, and the server never hears of it.
-  open_newest
+  open_message delta
   wtype -s 300 -M alt e -m alt -s 600
   await 'Archive hid the message at once' 3 "$in_inbox"
   capture undo-offered
@@ -277,7 +271,7 @@ else
   fi
   printf '%s\n' 'OK: past the grace period, the server never heard of the undone move'
   # Without Undo, the move happens.
-  open_newest
+  open_message delta
   wtype -s 300 -M alt e -m alt -s 600
   await 'Archive hid it again' 3 "$in_inbox"
   await_server 'UID MOVE reached the server' Archive marker-delta
@@ -287,7 +281,7 @@ else
   printf '%s\n' 'OK: the other messages stayed in the inbox'
   # Trash goes to its own folder.
   sleep 2
-  open_newest
+  open_message charlie
   wtype -s 300 -M alt d -m alt -s 600
   await 'Trash hid the next message' 2 "$in_inbox"
   await_server 'it reached the Trash folder' Trash marker-charlie

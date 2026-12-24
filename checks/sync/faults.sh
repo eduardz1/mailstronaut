@@ -170,10 +170,10 @@ if [[ ${MAILSTRONAUT_TEST_ACCOUNT_RETRY:-0} == 1 ]]; then
   [[ $(grep -c '^accept' "$artifacts/attempts.log") == $((before + 1)) ]]
   sleep 2
   capture retry-first-error
-  click 463 120
+  press Close button
   capture retry-second-error
   healthy=$(grep -c '^accept' "$artifacts/resets.log")
-  click 523 166
+  press 'Retry sync for' button
   for _ in {1..100}; do
     [[ $(grep -c '^accept' "$artifacts/attempts.log") -gt $((before + 1)) ]] && break
     kill -0 "$app"; sleep .1

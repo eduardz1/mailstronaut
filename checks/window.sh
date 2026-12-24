@@ -81,14 +81,17 @@ done
 # profile contains only synthetic mail; never capture a real user's message.
 printf 'clipboard observer control' | wl-copy
 [[ $(timeout 5 wl-paste --no-newline) == 'clipboard observer control' ]]
+# The application copies some time after the keys were pressed: wait until what was there is gone.
+copied() {
+  for _ in {1..50}; do
+    timeout 5 wl-paste --no-newline > "$root/$1"
+    grep -q 'observer control' "$root/$1" || return 0
+    sleep .2
+  done
+  printf 'Nothing was copied for %s\n' "$1" >&2; return 1
+}
 wtype -s 400 -M ctrl -M shift t -m shift -m ctrl -s 300 -M ctrl a -m ctrl -M ctrl c -m ctrl -s 300
-# Clipboard ownership changes asynchronously; use the same bounded observer as
-# the mailbox harness rather than treating a virtual-keyboard exit as completion.
-for _ in {1..25}; do
-  timeout 5 wl-paste --no-newline > "$root/reader-all.txt"
-  grep -q 'Synthetic reader line 001' "$root/reader-all.txt" && break
-  sleep .2
-done
+copied reader-all.txt
 timeout 15 grim "$root/reader-selected.png"
 grep -q 'Synthetic reader line 001' "$root/reader-all.txt"
 grep -q 'Synthetic reader line 120' "$root/reader-all.txt"
@@ -97,18 +100,19 @@ grep -q 'Bonjour · Ciao · 世界' "$root/reader-all.txt"
 wtype -s 400 MUTATION -k BackSpace -M ctrl v -m ctrl -s 200
 printf 'edit copy observer control' | wl-copy
 wtype -s 400 -M ctrl a -m ctrl -M ctrl c -m ctrl -s 300
-timeout 5 wl-paste --no-newline > "$root/reader-after-edit.txt"
+copied reader-after-edit.txt
+printf 'end copy observer control' | wl-copy
 cmp "$root/reader-all.txt" "$root/reader-after-edit.txt"
 # Document-end navigation must scroll to, select and copy the final Unicode line.
 wtype -s 400 -M ctrl -k End -m ctrl -M shift -k Home -m shift -M ctrl c -m ctrl -s 300
-timeout 5 wl-paste --no-newline > "$root/reader-end.txt"
+copied reader-end.txt
 [[ $(cat "$root/reader-end.txt") == 'End of synthetic message · fin · 世界.' ]]
 timeout 15 grim "$root/reader-end.png"
 # Theme changes retain reader selection and never reopen a message.
 wtype -s 400 -M ctrl -M shift d -m shift -m ctrl -s 1000
 printf 'theme copy observer control' | wl-copy
 wtype -s 400 -M ctrl c -m ctrl -s 300
-timeout 5 wl-paste --no-newline > "$root/reader-after-theme.txt"
+copied reader-after-theme.txt
 cmp "$root/reader-end.txt" "$root/reader-after-theme.txt"
 # Search deliberately retires an open message, so exercise it after the reader
 # assertions instead of expecting that old HTML to survive a changed query.

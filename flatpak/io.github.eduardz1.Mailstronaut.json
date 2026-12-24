@@ -41,7 +41,7 @@
         {
           "type": "archive",
           "path": "../target/flatpak/app-source.tar.xz",
-          "sha256": "ba24d54e588235f8b7c0946ccdea2a1fd518f37cdce85d741b2089470412081b",
+          "sha256": "4a2d693d5c4301552be011dfb81bc19f8915231962a029fd27c52a4153f5a3e6",
           "strip-components": 0
         },
         {

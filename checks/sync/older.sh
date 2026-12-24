@@ -87,8 +87,7 @@ await 'automatic sync took only the recent mail' 'Synthetic recent-one | Synthet
 sleep 2
 capture before
 
-# The button sits at the right end of the bar below the list.
-click 399 795
+press 'Fetch older mail' button
 await 'asking fetched the older mail, whatever its UIDs' 'Synthetic old-first | Synthetic old-second | Synthetic recent-one | Synthetic recent-two' "$subjects"
 [[ $(query 'SELECT count(*) FROM memberships WHERE seen=1') == 0 ]]
 printf '%s\n' 'OK: fetching left it unread'
@@ -96,20 +95,19 @@ sleep 2
 capture fetched
 
 # This small folder is now fetched back to its beginning, so the button has gone.
-click 399 795
-sleep 2
+press --gone 'Fetch older mail' button
 capture exhausted
 [[ $(query 'SELECT count(*) FROM messages') == 4 ]]
 printf '%s\n' 'OK: with the beginning reached, there is nothing more to fetch'
 
 # A folder asks for its own older mail. Unfold the account to reach its Archive.
-click 179 241
+press 'submenu' button
 sleep 1
 capture folders
-click 93 367
+press Archive place
 sleep 1
 capture archive-empty
-click 399 795
+press 'Fetch older mail' button
 await 'the folder fetched its own older mail' 1 "SELECT count(*) FROM messages WHERE subject='Synthetic old-archived'"
 sleep 2
 capture archive-fetched
@@ -127,7 +125,7 @@ for _ in {1..60}; do
 done
 [[ $(magick "$artifacts/reloaded.png" -format '%[fx:p{400,10}.r < 0.5]' info:) == 1 ]]
 message imported-after-reload '240 days ago' "$mail_root/.Archive"
-click 399 795
+press 'Fetch older mail' button
 await 'reloading permits another history fetch for the same folder' 1 \
   "SELECT count(*) FROM messages WHERE subject='Synthetic imported-after-reload'"
 capture fetched-after-reload
@@ -136,7 +134,7 @@ capture fetched-after-reload
 close_window
 start restarted
 sleep 3
-click 399 795
+press 'Fetch older mail' button
 sleep 3
 capture restarted
 [[ $(query 'SELECT count(*) FROM messages') == 6 ]]

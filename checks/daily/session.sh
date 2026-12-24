@@ -18,12 +18,10 @@ imap_password=SYNTHETIC-DAILY-SECRET-NOT-REAL
 source "$(dirname "${BASH_SOURCE[0]}")/../sync/dovecot.sh"
 cleanup() {
   if declare -F session_cleanup > /dev/null; then session_cleanup; fi
-  for pid in "$smtp_pid" "$registry" "$launcher"; do
-    if [[ -n $pid ]]; then kill "$pid" 2> /dev/null || true; fi
-  done
+  if [[ -n $smtp_pid ]]; then kill "$smtp_pid" 2> /dev/null || true; fi
   dovecot_cleanup
 }
-smtp_pid='' registry='' launcher=''
+smtp_pid=''
 trap cleanup EXIT
 printf 'home:{PLAIN}%s\n' "$imap_password" >> "$dovecot_root/passwd"
 python3 "$(dirname "${BASH_SOURCE[0]}")/corpus.py" "$dovecot_root/mail" "${MAILSTRONAUT_DAILY_BULK:-60}"
@@ -62,15 +60,7 @@ unset FONTCONFIG_FILE
 source "$(dirname "${BASH_SOURCE[0]}")/../wayland-session.sh"
 swaymsg output HEADLESS-1 mode "${MAILSTRONAUT_DAILY_MODE:-1440x900}" scale "${MAILSTRONAUT_DAILY_SCALE:-1}" > /dev/null
 if [[ -n $script ]]; then
-  # What a screen reader talks to. Its settings are kept in memory, away from anybody's own.
-  export GSETTINGS_BACKEND=memory
-  "$MAILSTRONAUT_ATSPI_LIBEXEC/at-spi-bus-launcher" --launch-immediately > "$artifacts/launcher.log" 2>&1 & launcher=$!
-  gdbus wait --session --timeout 10 org.a11y.Bus
   export artifacts config mail_root dovecot_root APP="$binary"
-  A11Y_ADDRESS=$(gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus --method org.a11y.Bus.GetAddress)
-  A11Y_ADDRESS=${A11Y_ADDRESS#*\'} A11Y_ADDRESS=${A11Y_ADDRESS%\'*}
-  export A11Y_ADDRESS
-  AT_SPI_BUS_ADDRESS="$A11Y_ADDRESS" "$MAILSTRONAUT_ATSPI_LIBEXEC/at-spi2-registryd" --use-gnome-session > "$artifacts/registry.log" 2>&1 & registry=$!
   PYTHONPATH="$PWD/checks:$PYTHONPATH" python3 -B "$script" "${@:4}"
   exit
 fi

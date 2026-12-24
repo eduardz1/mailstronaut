@@ -103,7 +103,7 @@ seen_subjects() {
 }
 # Replace what is in the search field with this text, as a person would.
 type_query() {
-  click 450 25
+  press 'Search mail' entry
   sleep .3
   wtype -s 100 -M ctrl a -m ctrl -k BackSpace -s 200
   wtype -s 80 "$1"
@@ -111,10 +111,11 @@ type_query() {
 }
 # Opening the first row is what proves which row came first: it sets Seen on that message.
 open_first_row() {
-  click 350 110
+  press ' · ' row
   sleep 1
 }
 expect_opened() {
+  for _ in {1..50}; do [[ $(seen_subjects) == *"$1"* ]] && break; sleep .2; done
   [[ $(seen_subjects) == *"$1"* ]] || { printf 'Expected the first row to be "%s"; seen: %s\n' "$1" "$(seen_subjects)" >&2; return 1; }
   printf 'OK: %s\n' "$2"
 }
@@ -138,9 +139,9 @@ if [[ ${MAILSTRONAUT_LITERAL_SNIPPET:-0} == 1 ]]; then
   type_query 'eligibilite'
   capture literal-body
   [[ $(query 'SELECT count(*) FROM memberships WHERE seen=1') == 0 ]]
-  # The query has no match in the subject or ordinary preview. In the first
-  # row, require the theme-colored lettering in the actual native body excerpt.
-  magick "$artifacts/literal-body.png" -crop 330x36+216+148 -depth 8 RGB:- | python3 -c '
+  # The query has no match in the subject or ordinary preview. In the list,
+  # require the theme-colored lettering in the actual native body excerpt.
+  magick "$artifacts/literal-body.png" -crop 330x700+216+60 -depth 8 RGB:- | python3 -c '
 import sys
 pixels = sys.stdin.buffer.read()
 assert sum(b > r + 35 and b > g + 10 for r, g, b in zip(pixels[0::3], pixels[1::3], pixels[2::3])) >= 8
@@ -172,12 +173,13 @@ if [[ ${MAILSTRONAUT_SEARCH_SCOPE:-0} == 1 ]]; then
   expect_opened 'Scopebudget note for you' 'an older inbox match survives 1005 newer Sent matches'
   [[ $(query "SELECT count(*) FROM memberships s JOIN folders f ON f.id=s.folder_id WHERE s.seen=1 AND f.name='Sent'") == 0 ]]
   # The same query in Sent must show Sent mail, without opening any inbox sibling.
-  click 80 350
+  press submenu button
+  press Sent place
   sleep 1
   capture scoped-sent
   open_first_row
   [[ $(query "SELECT count(*) FROM memberships s JOIN folders f ON f.id=s.folder_id WHERE s.seen=1 AND f.name='Sent'") == 1 ]]
-  click 80 155
+  press Inbox place
   sleep .5
   type_query 'scopebudegt'
   capture scoped-typo

@@ -175,7 +175,7 @@ MAIL
 fi
 
 # The oldest row carries a file: it is listed, and saving would go through the portal.
-click 350 500
+press 'Synthetic echo with a file' row
 sleep .9
 capture attachment
 # Open the newest row: Seen reaches the real server without any manual sync.
@@ -213,7 +213,7 @@ sleep 1
 capture sent
 
 # Archive moves the real message and it stays gone from the inbox.
-click 350 150
+press 'Synthetic delta' row
 sleep .9
 capture before-archive
 wtype -s 300 -M alt e -m alt -s 600

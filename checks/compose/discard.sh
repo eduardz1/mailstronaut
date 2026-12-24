@@ -31,14 +31,6 @@ cat > "$config" <<NIX
 NIX
 printf 'SYNTHETIC-SMTP-SECRET-NOT-REAL' | secret-tool store --label='Synthetic discard fixture' \
   application "$(cat assets/app-id)" account discard-synthetic reference discard-password purpose password
-# Composer positions measured from captures: the discard button, and the dialog's
-# Cancel and confirm buttons.
-discard_x=1243
-discard_y=811
-cancel_x=731
-cancel_y=180
-confirm_x=810
-confirm_y=180
 # shellcheck source-path=SCRIPTDIR
 # shellcheck source=../wayland-session.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../wayland-session.sh"
@@ -65,15 +57,15 @@ compose() {
 start discard
 compose
 await 'the draft is saved before any discard' 1 "$open_count"
-click "$discard_x" "$discard_y"
+press 'Discard draft' button
 sleep 1
 capture discard-asked
-click "$cancel_x" "$cancel_y"
+press Cancel button
 sleep 1
 await 'cancelling the discard keeps the draft open' 1 "$open_count"
-click "$discard_x" "$discard_y"
+press 'Discard draft' button
 sleep 1
-click "$confirm_x" "$confirm_y"
+press Discard button
 sleep 2
 await 'confirming the discard closes the draft' 0 "$open_count"
 await 'the discarded draft remains as a closed tombstone' 1 "$closed_count"

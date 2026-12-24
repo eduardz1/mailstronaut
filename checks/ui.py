@@ -21,9 +21,10 @@ from jeepney.io.blocking import open_dbus_connection
 
 folder = pathlib.Path(os.environ["artifacts"])
 config = pathlib.Path(os.environ["config"])
-mail = pathlib.Path(os.environ["dovecot_root"]) / "mail"
+# Only where there is a mail server.
+mail = pathlib.Path(os.environ.get("dovecot_root", "none")) / "mail"
 database = pathlib.Path(os.environ["XDG_DATA_HOME"]) / "mailstronaut/mail.sqlite3"
-BUTTON, ENTRY, ROW, PAGE, NOTE = 43, 79, 32, 82, 97
+BUTTON, ENTRY, ROW, PAGE, NOTE, ITEM, NUMBER, PLACE, SWITCH = 43, 79, 32, 82, 97, 35, 52, 91, 62
 FOCUSED = 1 << 12
 
 
@@ -218,10 +219,10 @@ class Node:
     def text(self):
         return self.app.bus.ask([(self.place, "org.a11y.atspi.Text", "GetText", "ii", (0, -1))])[0][0]
 
-    def click(self):
+    def click(self, button="button1"):
         left, top, width, height = self.box
         assert width and height, f"{self.name!r} is not on the screen"
-        self.app.press(left + width // 2, top + height // 2)
+        self.app.press(left + width // 2, top + height // 2, button)
 
     def press_left(self):
         """Click the first of the numbers which make up a time."""
@@ -245,15 +246,19 @@ class App:
         self.log = folder / f"app-{App.count}.log"
         self.keyboard = None
         self.use_keyboard()
-        self.bus, session = Bus(os.environ["A11Y_ADDRESS"]), Bus(os.environ["DBUS_SESSION_BUS_ADDRESS"])
-        reader = ("org.a11y.Bus", "/org/a11y/bus"), "org.freedesktop.DBus.Properties", "Set", "ssv"
-        enable = lambda on: session.ask([(*reader, ("org.a11y.Status", "IsEnabled", ("b", on)))])
-        enable(False)
+        self.bus = Bus(os.environ["A11Y_ADDRESS"])
+        self.listen(False)
         self.process = subprocess.Popen([*under, os.environ["APP"], "--config", str(config)], stdout=self.log.open("w"), stderr=subprocess.STDOUT)
         wait("a window", lambda: self.alive() and "io.github.eduardz1.Mailstronaut" in run("swaymsg", "-t", "get_tree"))
         time.sleep(0.5)
-        enable(True)
+        self.listen(True)
         wait("the names of what is on the screen", lambda: key("Escape") or len(self.nodes()) > 5)
+
+    @staticmethod
+    def listen(on):
+        """Say to the application that a screen reader is there, or that none is."""
+        question = ("org.a11y.Bus", "/org/a11y/bus"), "org.freedesktop.DBus.Properties", "Set", "ssv"
+        Bus(os.environ["DBUS_SESSION_BUS_ADDRESS"]).ask([(*question, ("org.a11y.Status", "IsEnabled", ("b", on)))])
 
     def use_keyboard(self):
         """A keyboard which stays. Without it, a new window gets a key before the layout, and GPUI ends."""
@@ -321,10 +326,10 @@ class App:
     def gone(self, name, role=None, seconds=10):
         wait(f"{name!r} to go away", lambda: not self.has(name, role), seconds)
 
-    def press(self, across, down):
+    def press(self, across, down, button="button1"):
         pointer("set", across, down)
-        pointer("press", "button1")
-        pointer("release", "button1")
+        pointer("press", button)
+        pointer("release", button)
         time.sleep(0.2)
 
     def still(self, name, role=None):
