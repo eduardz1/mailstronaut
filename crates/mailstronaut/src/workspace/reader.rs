@@ -151,6 +151,13 @@ impl Workspace {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let group = if layout.facts {
+            let asked = self.attention(cx).map(|asked| div().px_2().child(asked));
+            let page = div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .children(asked)
+                .child(div().flex_1().min_h_0().child(page));
             h_resizable("reader-answer").child(resizable_panel().child(page))
         } else {
             v_resizable("reader-reply").child(resizable_panel().child(page))

@@ -22,7 +22,7 @@ use super::{
     cells::{Due, HOVERED, row_menu},
     dates::{due_brief, due_label, mailbox_today, short_date},
     shape::{Beside, margin},
-    stage::{glint, line},
+    stage::{SIDE, glint, line},
 };
 use crate::{
     countdown::{self, Nearness},
@@ -142,7 +142,8 @@ impl ListDelegate for Rows {
         let words = self.say(row, Some(index));
         let due = words.due.as_ref().map(|due| due.words.as_str());
         let label = row.accessibility_label(&words.received, priority, due);
-        let wide = self.indent() > px(0.);
+        let indent = self.indent();
+        let wide = indent > px(0.);
         // A heading beside its rows is in the line of the first of them.
         let first = wide && index.row == 0;
         // What is drawn above the list need not be drawn in it, but its buttons can be pressed.
@@ -153,7 +154,10 @@ impl ListDelegate for Rows {
                 .on_show_all
                 .clone()
                 .filter(|_| priority && self.priority.more && index.row == 1);
-            margin(heading, priority, cx).children(show_all.map(show_all_button))
+            margin(heading, priority, cx)
+                .absolute()
+                .left(px(4.) - indent)
+                .children(show_all.map(show_all_button))
         });
         let content = drawn.then(|| words.arrange(row, self.shape, cx));
         let content = div()
@@ -177,7 +181,9 @@ impl ListDelegate for Rows {
                 })
             })
             .relative()
-            .when(first && index.section > 0, |view| view.child(line(cx)))
+            .when(first && index.section > 0, |view| {
+                view.child(line(cx).left(px(12.) - indent))
+            })
             .children(beside)
             .children(content)
             // Kit marks the row that a menu is for, but the menu keeps the click from the list.
@@ -202,11 +208,17 @@ impl ListDelegate for Rows {
                 .h(self.shape.row())
                 .px_0()
                 .py_0()
-                .mx_2()
+                // What is chosen does not cover the heading.
+                .ml(SIDE + indent)
+                .mr(SIDE)
                 .rounded(cx.theme().radius)
                 // Keeps chosen rows apart.
                 .border_y_1()
                 .border_color(cx.theme().background)
+                // Its round corners would cut the line of a section, which parts the rows too.
+                .when(first && index.section > 0, |item| {
+                    item.border_t_0().pt(px(1.))
+                })
                 .accessibility_label(label)
                 .when(chosen, |item| item.child(glint(cx)))
                 .child(content),

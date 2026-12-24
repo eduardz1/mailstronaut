@@ -4,7 +4,7 @@ mod inputs;
 mod model;
 
 use gpui::component::{
-    Disableable as _, IndexPath,
+    Disableable as _, IconName, IndexPath,
     alert::Alert,
     button::{Button, ButtonVariants as _},
     collapsible::Collapsible,
@@ -374,6 +374,11 @@ impl Onboarding {
             .child(
                 Button::new("advanced-account")
                     .ghost()
+                    .icon(if self.advanced {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    })
                     .label(if self.advanced {
                         "Hide advanced settings"
                     } else {

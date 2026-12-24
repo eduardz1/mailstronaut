@@ -33,7 +33,7 @@ goes where there is room to spare, and nothing stands on top of a letter where h
 | No message open | The list has all the room. There is no empty pane. |
 | An open message | Beside the list, if a letter keeps its 620 px; else below it in a window at least 900 px high; else over it, with buttons for the conversation before and after. Alt+Up and Alt+Down do the same everywhere. |
 | Its sender, deadline, files and conversation | In a column beside the letter, if that keeps 760 px, or 620 px in a pane lower than 700 px; else on top of it. The column has what a letter of 900 px leaves, from 264 to 360 px. The subject runs over both columns where there is height enough. |
-| An answer | Takes the place of that column, of which the sender, the subject, the date and the deadline stay as lines over both, and the conversation is listed below the letter. Or it stands below the message, which then covers a list above it. |
+| An answer | Takes the place of that column, of which the sender, the subject and the date stay as a line over both. The deadline is over the letter and the conversation below it. Or it stands below the message, which then covers a list above it. |
 | A row of the list | One line with the headings beside the rows from 840 px, if no message is beside the list; one line without the beginning of the text in a window lower than 700 px; else two lines. |
 
 - The bars are lower in a window lower than 700 px, and when mail was last looked for is only in the

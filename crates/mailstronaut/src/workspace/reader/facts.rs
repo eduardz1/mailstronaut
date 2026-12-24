@@ -81,7 +81,7 @@ impl Workspace {
             .vertical_scrollbar(&self.facts)
     }
 
-    /// What one wants to know of a letter while answering it, where its facts have made way.
+    /// What one wants to know of a letter while answering it, where its facts have made way. What it asks for is over it.
     pub(super) fn in_brief(&self, row: &Row, cx: &Context<Self>) -> impl IntoElement {
         let zone = &self.list.read(cx).delegate().time_zone;
         let quiet = |text: String| {
@@ -129,7 +129,6 @@ impl Workspace {
             .flex_col()
             .gap_2()
             .child(line)
-            .children(self.attention(cx))
     }
 
     /// Everything about the open message, from the sender to the files.
