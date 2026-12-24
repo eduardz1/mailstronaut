@@ -73,9 +73,10 @@ impl Chooser {
         ))
         .map_err(|_| fdo::Error::InvalidArgs("request path".into()))?;
         let (connection, response_path) = (connection.clone(), path.clone());
-        // The client subscribes to the request object after it receives this reply.
+        // The client subscribes to the request object after it receives this reply, which can take
+        // it a while on a busy machine. A person takes longer to choose a file.
         self.1.spawn(async move {
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            tokio::time::sleep(Duration::from_millis(500)).await;
             connection
                 .emit_signal(
                     None::<&str>,
