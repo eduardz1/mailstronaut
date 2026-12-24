@@ -72,7 +72,7 @@ impl Workspace {
             return self.page(layout, problem, cx).into_any_element();
         }
         if self.covers_list(layout, cx) {
-            return self.reader(layout, true, cx);
+            return self.pane(layout, true, window, cx);
         }
         if self.selected.is_none() || layout.opened == Opened::Over {
             return self
@@ -88,7 +88,7 @@ impl Workspace {
                         .fixed()
                         .child(self.message_list(layout, true, window, cx)),
                 )
-                .child(resizable_panel().child(self.reader(layout, false, cx)))
+                .child(resizable_panel().child(self.pane(layout, false, window, cx)))
                 .into_any_element();
         }
         // Each kind of row has a width of its own, which one may change.
@@ -105,7 +105,7 @@ impl Workspace {
                     .fixed()
                     .child(self.message_list(layout, false, window, cx)),
             )
-            .child(resizable_panel().child(self.reader(layout, false, cx)))
+            .child(resizable_panel().child(self.pane(layout, false, window, cx)))
             .into_any_element()
     }
 
@@ -260,7 +260,7 @@ impl Workspace {
         )
     }
 
-    fn message_list(
+    pub(super) fn message_list(
         &self,
         layout: Layout,
         last: bool,
@@ -355,5 +355,6 @@ impl Render for Workspace {
                 }
             }))
             .children(self.status_line(cx))
+            .children(self.parting(window, cx))
     }
 }

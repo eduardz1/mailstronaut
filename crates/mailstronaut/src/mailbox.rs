@@ -24,7 +24,7 @@ use crate::faces::Faces;
 
 use dates::{date_heading, mailbox_today};
 pub use shape::{Shape, reshape};
-pub use stage::{set as set_stage, stage};
+pub use stage::{Seen, set as set_stage, stage};
 
 #[derive(Clone)]
 pub struct Row {

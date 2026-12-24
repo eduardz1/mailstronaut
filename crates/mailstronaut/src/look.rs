@@ -165,6 +165,12 @@ pub fn account(place: usize, cx: &App) -> Hsla {
     oklch(light, 0.13, HUES[place % HUES.len()])
 }
 
+/// Around a sheet that is on its way over another.
+pub fn edge(cx: &App) -> BoxShadow {
+    let strength = if cx.theme().mode.is_dark() { 0.5 } else { 0.14 };
+    BoxShadow::new(px(0.), px(0.), gpui::black().opacity(strength)).blur_radius(px(28.))
+}
+
 /// Behind a deadline. The warning colour itself would be brown there.
 pub fn attention(cx: &App) -> Hsla {
     let theme = cx.theme();
