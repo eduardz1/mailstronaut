@@ -77,6 +77,21 @@ pub fn due_day(date: chrono::NaiveDate, today: chrono::NaiveDate) -> String {
     }
 }
 
+/// A time soon before or after this one, as a person says it.
+pub fn day_and_time(timestamp: i64, zone: &str, now: i64) -> String {
+    let (Some(at), Some(now)) = (civil(timestamp, zone), civil(now, zone)) else {
+        return "Date unavailable".into();
+    };
+    let day = match (at.date_naive() - now.date_naive()).num_days() {
+        -1 => "Yesterday".into(),
+        0 => "Today".into(),
+        1 => "Tomorrow".into(),
+        2..=6 => at.format("%A").to_string(),
+        _ => at.format("%-d %b %Y").to_string(),
+    };
+    format!("{day}, {}", at.format("%H:%M"))
+}
+
 /// A stored deadline, which is an ISO local date with or without a time.
 pub fn due_label(due: &str, today: chrono::NaiveDate) -> String {
     let (date, time) = due

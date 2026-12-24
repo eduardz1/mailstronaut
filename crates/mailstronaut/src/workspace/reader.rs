@@ -20,14 +20,13 @@ use gpui::{
 };
 use mailstronaut_core::reply::Kind;
 
-use super::{ANSWER, Layout, Opened, Workspace};
+use super::{ANSWER, Layout, Opened, Workspace, panes::WIDEST_LETTER};
 use crate::{conversation::Line, mailbox::Row};
 
-/// A message is no wider than this and stays in the middle, so that on a large screen the eye
-/// does not have to travel from the sender to the date.
+/// In the middle of a pane that is wider than a letter.
 fn column<E: Styled>(part: E, layout: Layout) -> E {
     part.w_full()
-        .max_w(px(900.))
+        .max_w(WIDEST_LETTER)
         .mx_auto()
         .px(layout.margin())
         .py_1p5()
@@ -209,7 +208,7 @@ impl Workspace {
             // The facts keep their distance from the sheet by themselves.
             let beside = |part: gpui::Div| {
                 part.w_full()
-                    .max_w(px(900.))
+                    .max_w(WIDEST_LETTER)
                     .when(answering, |part| part.pl(layout.margin()))
                     .pr(layout.margin())
             };
@@ -217,6 +216,13 @@ impl Workspace {
                 self.coming_page("opened-page", self.moving(sheet(cx).child(self.letter(cx)))),
             ))
             .children(answers.map(|answers| beside(div()).pb_4().child(answers)))
+            // An answer has the place where the conversation was listed.
+            .children(
+                answering
+                    .then(|| self.others(row, cx))
+                    .flatten()
+                    .map(|others| beside(div()).pb_4().child(others)),
+            )
         } else {
             let (earlier, later) = self.open.conversation.read(cx).around(row.id);
             let member = |member| {

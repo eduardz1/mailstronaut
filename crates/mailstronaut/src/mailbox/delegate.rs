@@ -13,7 +13,7 @@ use gpui::component::{
     menu::ContextMenuExt as _,
 };
 use gpui::{
-    App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    App, Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Role,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
@@ -180,6 +180,14 @@ impl ListDelegate for Rows {
             .when(first && index.section > 0, |view| view.child(line(cx)))
             .children(beside)
             .children(content)
+            // Kit marks the row that a menu is for, but the menu keeps the click from the list.
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |list, _, window, cx| {
+                    list.set_right_clicked_index(Some(index), window, cx);
+                    cx.notify();
+                }),
+            )
             .context_menu(move |menu, _, _| match &action {
                 Some(action) => row_menu(menu, &target, action),
                 None => menu,
@@ -252,13 +260,13 @@ impl ListDelegate for Rows {
             EmptyHeader::new()
                 .media(EmptyMedia::new().child(scene))
                 .title(EmptyTitle::new().child(if relating || incomplete {
-                    "Still searching"
+                    "Still searching".to_owned()
                 } else if self.searching {
-                    "No matches"
+                    format!("No matches in {}", self.place)
                 } else if self.fetching && self.has_accounts {
-                    "Getting your mail…"
+                    "Getting your mail…".to_owned()
                 } else {
-                    "No mail here"
+                    "No mail here".to_owned()
                 }))
                 .description(EmptyDescription::new().child(if relating {
                     "No mail with these words. Looking for related mail…"

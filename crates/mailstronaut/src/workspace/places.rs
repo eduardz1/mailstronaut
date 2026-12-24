@@ -139,7 +139,12 @@ impl Workspace {
     }
 
     /// The views of all accounts, each with what waits there.
-    fn mail_routes(&self, attention: usize, cx: &Context<Self>) -> [(SidebarMenuItem, usize); 3] {
+    /// Each with its number, and whether that asks for something. Drafts can wait.
+    fn mail_routes(
+        &self,
+        attention: usize,
+        cx: &Context<Self>,
+    ) -> [(SidebarMenuItem, usize, bool); 3] {
         let overdue = self.reminders.read(cx).overdue(cx);
         let unread = self.unread_in(None);
         [
@@ -153,6 +158,7 @@ impl Workspace {
                         this.go_to(Scope::Inbox, window, cx);
                     })),
                 unread,
+                true,
             ),
             (
                 SidebarMenuItem::new("Drafts & outbox")
@@ -164,6 +170,7 @@ impl Workspace {
                         this.show_compose(cx);
                     })),
                 attention,
+                false,
             ),
             (
                 SidebarMenuItem::new("Reminders")
@@ -175,6 +182,7 @@ impl Workspace {
                         this.show_view(View::Reminders, window, cx);
                     })),
                 overdue,
+                true,
             ),
         ]
     }
@@ -292,12 +300,15 @@ impl Workspace {
             (
                 routes
                     .into_iter()
-                    .map(|(item, count)| Entry::counted(item, count))
+                    .map(|(item, count, asks)| {
+                        let entry = Entry::counted(item, count);
+                        if asks { entry } else { entry.calm() }
+                    })
                     .collect(),
                 std::iter::once(Entry::menu(line)).chain(signed).collect(),
             )
         } else {
-            let routes = routes.into_iter().map(|(item, _)| item);
+            let routes = routes.into_iter().map(|(item, ..)| item);
             (
                 vec![Entry::menu(SidebarMenu::new().children(routes))],
                 vec![Entry::menu(SidebarMenu::new().children(items))],

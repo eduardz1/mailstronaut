@@ -225,6 +225,8 @@ pub struct Rows {
     pub opened: Option<Opened>,
     pub home: Option<home::Home>,
     pub searching: bool,
+    /// The name of the mailbox whose mail this is.
+    pub place: String,
     pub indexing_words: bool,
     /// Mail is being fetched, so an empty list is probably only empty for now.
     pub fetching: bool,

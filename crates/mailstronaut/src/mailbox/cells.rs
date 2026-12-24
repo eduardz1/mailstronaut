@@ -7,10 +7,11 @@ use gpui::component::{
     label::Label,
     menu::{PopupMenu, PopupMenuItem},
     tag::Tag,
+    tooltip::Tooltip,
 };
 use gpui::{
     AnyElement, App, HighlightStyle, InteractiveElement as _, IntoElement, ParentElement as _,
-    Styled as _, StyledText, div, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, StyledText, div, prelude::FluentBuilder as _, px,
 };
 use mailstronaut_core::store::folders::FolderRole;
 use mailstronaut_mail::imap::FlagChange;
@@ -94,6 +95,17 @@ pub(super) fn account(row: &Row, name: String, cx: &App) -> gpui::Div {
         .gap_1p5()
         .child(crate::hues::dot(&row.account, cx))
         .child(small("account", name, cx).min_w_0().truncate())
+}
+
+/// Its colour alone, where the name has no room.
+pub(super) fn account_dot(row: &Row, name: String, cx: &App) -> impl IntoElement + use<> {
+    div()
+        .id(("account-dot", row.id.cast_unsigned()))
+        .role(gpui::Role::Image)
+        .aria_label(name.clone())
+        .p_1()
+        .child(crate::hues::dot(&row.account, cx))
+        .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
 }
 
 pub(super) fn subject(row: &Row) -> Label {
