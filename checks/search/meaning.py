@@ -8,7 +8,7 @@ model and a program built for speed, or reading all this mail would take minutes
 import datetime
 import os
 
-from ui import ROW, App, deliver, key, query, say, unread, wait, write
+from ui import App, deliver, key, query, say, unread, wait
 
 months = "janvier février mars avril mai juin juillet août septembre octobre novembre décembre".split()
 soon = datetime.date.today() + datetime.timedelta(days=10)
@@ -20,8 +20,7 @@ deliver("work", "Library <library@example.test>", "Book return", "Your books are
 
 
 def search(words):
-    key("ctrl", "k")
-    write(words, replace=True)
+    app.search(words)
     app.gone("Still searching")
     app.gone("Looking for related mail")
     return app.rows()
@@ -40,8 +39,7 @@ with App() as app:
 
     # None of these words is in the French message.
     for words in ("conference trip", "grocery delivery"):
-        key("ctrl", "k")
-        write(words, replace=True)
+        app.search(words)
     wait("the French message for English words", lambda: any("Réinscription" in row for row in search("reminder about doctoral school re-enrollment")[:2]))
     app.picture("related")
     assert not search('"reminder about doctoral school re-enrollment"')
