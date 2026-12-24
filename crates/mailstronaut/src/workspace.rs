@@ -55,6 +55,7 @@ mod priority;
 mod rail;
 mod reader;
 mod selection;
+mod shift;
 mod sync_view;
 mod translate;
 mod warnings;
@@ -211,6 +212,7 @@ pub struct Workspace {
     query: String,
     query_generation: u64,
     entrance: entrance::Entrance,
+    shift: shift::Shift,
     departures: departure::Departures,
     demo: bool,
     theme_override: Option<ThemeMode>,
@@ -362,6 +364,7 @@ impl Workspace {
             query: String::new(),
             query_generation: 0,
             entrance: entrance::Entrance::new(),
+            shift: shift::Shift::default(),
             departures: departure::Departures::default(),
             demo,
             theme_override: None,

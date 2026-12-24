@@ -12,6 +12,7 @@ use gpui::component::{
     popover::Popover,
     resizable::{h_resizable, resizable_panel, v_resizable},
     separator::Separator,
+    sidebar::COLLAPSED_WIDTH,
 };
 use gpui::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled, Window, div,
@@ -21,6 +22,7 @@ use gpui::{
 use super::{
     Folders, Layout, Opened, View, Workspace,
     panes::{LIST_ABOVE, NAMES},
+    shift::Pane,
 };
 
 impl Workspace {
@@ -28,13 +30,20 @@ impl Workspace {
         let page = match self.view {
             View::Mail => return self.mailbox(layout, window, cx).into_any_element(),
             View::Compose if self.composer.read(cx).has_bars(layout) => {
-                return self.composer.clone().into_any_element();
+                let page = self.composer.clone();
+                let page = self
+                    .shift
+                    .draw(Pane::Page, Some(cx.theme().background.into()), page);
+                return page.into_any_element();
             }
             View::Settings => self.account_settings(cx).into_any_element(),
             View::Compose => self.composer.clone().into_any_element(),
             View::Reminders => self.reminders.clone().into_any_element(),
         };
-        self.page(layout, page, cx).into_any_element()
+        let page = self.page(layout, page, cx);
+        self.shift
+            .draw(Pane::Page, Some(crate::look::sky(cx)), page)
+            .into_any_element()
     }
 
     /// A page that is not the mail, below its own top.
@@ -72,23 +81,32 @@ impl Workspace {
             return self.page(layout, problem, cx).into_any_element();
         }
         if self.covers_list(layout, cx) {
-            return self.pane(layout, true, window, cx);
-        }
-        if self.open.row.is_none() || layout.opened == Opened::Over {
-            return self
-                .message_list(layout, true, window, cx)
+            let list = self.shift.before().and_then(|_| {
+                let list = self.message_list(layout, true, window, cx);
+                self.shift.left(Pane::List, list)
+            });
+            return div()
+                .relative()
+                .size_full()
+                .children(list)
+                .child(self.message_pane(layout, true, window, cx))
                 .into_any_element();
         }
+        if self.open.row.is_none() || layout.opened == Opened::Over {
+            return self.list_pane(layout, true, window, cx).into_any_element();
+        }
         if layout.opened == Opened::Below {
-            return v_resizable("mail-rows")
+            return self
+                .shift
+                .lines(v_resizable("mail-rows"))
                 .child(
                     resizable_panel()
                         .size(LIST_ABOVE)
                         .size_range(px(160.)..px(600.))
                         .fixed()
-                        .child(self.message_list(layout, true, window, cx)),
+                        .child(self.list_pane(layout, true, window, cx)),
                 )
-                .child(resizable_panel().child(self.pane(layout, false, window, cx)))
+                .child(resizable_panel().child(self.message_pane(layout, false, window, cx)))
                 .into_any_element();
         }
         // Each kind of row has a width of its own, which one may change.
@@ -97,16 +115,41 @@ impl Workspace {
         } else {
             ("mail-panes", px(300.))
         };
-        h_resizable(name)
+        self.shift
+            .lines(h_resizable(name))
             .child(
                 resizable_panel()
                     .size(layout.list())
                     .size_range(least..px(720.))
                     .fixed()
-                    .child(self.message_list(layout, false, window, cx)),
+                    .child(self.list_pane(layout, false, window, cx)),
             )
-            .child(resizable_panel().child(self.pane(layout, false, window, cx)))
+            .child(resizable_panel().child(self.message_pane(layout, false, window, cx)))
             .into_any_element()
+    }
+
+    fn list_pane(
+        &self,
+        layout: Layout,
+        last: bool,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let behind = cx.theme().background.into();
+        let rows = self.message_list(layout, last, window, cx);
+        self.shift.draw(Pane::List, Some(behind), rows)
+    }
+
+    fn message_pane(
+        &self,
+        layout: Layout,
+        covering: bool,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let pane = self.pane(layout, covering, window, cx);
+        self.shift
+            .draw(Pane::Page, Some(crate::look::sky(cx)), pane)
     }
 
     fn compose_button(&self, written: bool, cx: &Context<Self>) -> Button {
@@ -233,6 +276,17 @@ impl Workspace {
         })
     }
 
+    fn folders_moving(
+        &self,
+        layout: Layout,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let folders = self.folders_pane(layout, window, cx).into_any_element();
+        self.shift
+            .draw(Pane::Folders, Some(crate::look::sky(cx)), folders)
+    }
+
     /// The folders with what is above them.
     fn folders_pane(
         &self,
@@ -331,6 +385,13 @@ impl Render for Workspace {
         let background = cx.theme().background;
         let foreground = cx.theme().foreground;
         let layout = Layout::of(window);
+        let still = cx.reduce_motion();
+        if self.shift.follow(layout, window.viewport_size(), still) {
+            self.entrance.end();
+        }
+        if self.shift.before().is_some() {
+            window.request_animation_frame();
+        }
         self.shape_rows(layout, window, cx);
         self.let_go(window, cx);
         let page = self.draw_seen(|this| this.shown(layout, window, cx));
@@ -340,6 +401,14 @@ impl Render for Workspace {
         } else {
             layout.folders
         };
+        let gone = self
+            .shift
+            .before()
+            .filter(|_| folders == Folders::Menu && self.view != View::Settings);
+        let gone = gone.and_then(|before| {
+            let folders = self.folders_pane(before, window, cx).into_any_element();
+            self.shift.left(Pane::Folders, folders)
+        });
         Self::with_actions(div(), cx)
             .size_full()
             .key_context("Mailstronaut")
@@ -348,26 +417,39 @@ impl Render for Workspace {
             .flex_col()
             .bg(background)
             .text_color(foreground)
-            .child(div().flex_1().min_h_0().map(|view| {
-                match folders {
-                    Folders::Menu => view.child(page),
-                    Folders::Rail => view
-                        .flex()
-                        .child(self.folders_pane(layout, window, cx))
-                        .child(div().flex_1().min_w_0().h_full().child(page)),
-                    Folders::Names => view.child(
-                        h_resizable("workspace-panes")
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .relative()
+                    .children(gone)
+                    .map(|view| match folders {
+                        Folders::Menu => view.child(page),
+                        Folders::Rail => view
+                            .flex()
                             .child(
-                                resizable_panel()
-                                    .size(NAMES)
-                                    .size_range(px(190.)..px(320.))
-                                    .fixed()
-                                    .child(self.folders_pane(layout, window, cx)),
+                                div()
+                                    .flex_none()
+                                    // With the line beside it.
+                                    .w(COLLAPSED_WIDTH + px(1.))
+                                    .h_full()
+                                    .child(self.folders_moving(layout, window, cx)),
                             )
-                            .child(resizable_panel().child(page)),
-                    ),
-                }
-            }))
+                            .child(div().flex_1().min_w_0().h_full().child(page)),
+                        Folders::Names => view.child(
+                            self.shift
+                                .lines(h_resizable("workspace-panes"))
+                                .child(
+                                    resizable_panel()
+                                        .size(NAMES)
+                                        .size_range(px(190.)..px(320.))
+                                        .fixed()
+                                        .child(self.folders_moving(layout, window, cx)),
+                                )
+                                .child(resizable_panel().child(page)),
+                        ),
+                    }),
+            )
             .children(self.status_line(cx))
             .children(self.parting(window, cx))
             .children(self.departure(cx))

@@ -104,9 +104,15 @@ of what.
   one after another are there at once.
   Until the page of a first message is made, for half a second at most, an empty sheet and the
   buttons below it are not seen, as they would jump when it comes.
+- **A window that takes another shape** (`workspace/shift.rs`), as when another program opens beside it,
+  has its new layout at once, and each pane is drawn on its way there from the part of the window that
+  it had. COSMIC stretches the picture of a window from its old place to the new one, so the first new
+  picture has to be divided as the last was. What is inside a pane is not laid out again on the way: the
+  pane is cut off where it ends for now. A pane that goes is seen until others have covered it. While a
+  window is resized by hand, only panes that get another place do this.
 - **At rest no frame is drawn.** Whatever moves asks for frames only until it ends.
 - **Reduced motion** is a setting of the desktop, which Kit reads. What has a clock of its own, as the
-  rows and the open message, asks `cx.reduce_motion()` by itself.
+  rows, the panes and the open message, asks `cx.reduce_motion()` by itself.
 
 ## Where the components need care
 

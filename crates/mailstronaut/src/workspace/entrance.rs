@@ -76,6 +76,12 @@ impl Entrance {
         self.parting = None;
     }
 
+    /// All that comes and goes is where it ends. In a window of another shape it would begin anew.
+    pub(super) fn end(&mut self) {
+        self.coming = None;
+        self.parting = None;
+    }
+
     /// How much of the way the pane still has to go.
     fn left(&self) -> Option<f32> {
         let gone = self.opened?.elapsed();

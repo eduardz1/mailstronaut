@@ -236,7 +236,9 @@ pub fn reshape(
     let mut offset = list.scroll_handle().offset();
     let height = list.scroll_handle().bounds().size.height;
     let now = std::time::Instant::now();
-    let before = rows.before(offset.y, height, now).all(height);
+    // The window can just have become much taller, and then more rows are seen on their way.
+    let reach = height.max(window.viewport_size().height);
+    let before = rows.before(offset.y, reach, now).all();
     let seen = open.and_then(|open| {
         let (row, y) = rows.positions().find(|(row, _)| row.same_group(open))?;
         let top = y + offset.y;
@@ -259,7 +261,7 @@ pub fn reshape(
         list.scroll_to_item(place, ScrollStrategy::Nearest, window, cx);
     }
     if !cx.reduce_motion() {
-        list.delegate_mut().go_from(before, offset.y, height, now);
+        list.delegate_mut().go_from(before, offset.y, reach, now);
         list.delegate_mut().follow_all();
     }
     cx.notify();

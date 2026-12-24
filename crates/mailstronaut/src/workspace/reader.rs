@@ -174,6 +174,11 @@ impl Workspace {
         )
     }
 
+    /// The sheet of the message stands elsewhere in its pane once its facts are beside it.
+    fn moving(&self, sheet: GroupBox) -> Div {
+        div().child(self.shift.draw(super::shift::Pane::Letter, None, sheet))
+    }
+
     fn shown_subject(&self, row: &Row) -> Label {
         subject(self.open.reading.subject().unwrap_or(&row.subject))
     }
@@ -208,11 +213,9 @@ impl Workspace {
                     .when(answering, |part| part.pl(layout.margin()))
                     .pr(layout.margin())
             };
-            page.child(
-                unseen(beside(div()))
-                    .py_2()
-                    .child(self.coming_page("opened-page", sheet(cx).child(self.letter(cx)))),
-            )
+            page.child(unseen(beside(div())).py_2().child(
+                self.coming_page("opened-page", self.moving(sheet(cx).child(self.letter(cx)))),
+            ))
             .children(answers.map(|answers| beside(div()).pb_4().child(answers)))
         } else {
             let (earlier, later) = self.open.conversation.read(cx).around(row.id);
@@ -240,7 +243,9 @@ impl Workspace {
                 }))
                 .child(column(div(), layout).child(self.coming_page(
                     "opened-page",
-                    sheet(cx).child(div().w_full().child(about).child(self.letter(cx))),
+                    self.moving(
+                        sheet(cx).child(div().w_full().child(about).child(self.letter(cx))),
+                    ),
                 )))
                 .children(later.into_iter().map(member))
                 .children(answers.map(|answers| column(div(), layout).pb_4().child(answers)))
