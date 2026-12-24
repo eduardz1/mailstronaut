@@ -4,6 +4,7 @@ pub mod cells;
 pub mod dates;
 mod delegate;
 mod glide;
+mod home;
 mod shape;
 mod stage;
 
@@ -20,9 +21,10 @@ use mailstronaut_core::store::{analysis::PriorityItem, folders::FolderRole};
 use mailstronaut_mail::imap::FlagChange;
 use mailstronaut_search::excerpt::BodyExcerpt;
 
-use crate::faces::Faces;
+use crate::{faces::Faces, workspace::Opened};
 
 use dates::{date_heading, mailbox_today};
+pub use home::follow_open;
 pub use shape::{Shape, reshape};
 pub use stage::{Seen, set as set_stage, stage};
 
@@ -219,6 +221,9 @@ pub struct Rows {
     pub show_all_priority: bool,
     pub loading: bool,
     pub shape: Shape,
+    /// Where the open message is, which takes room from the list.
+    pub opened: Option<Opened>,
+    pub home: Option<home::Home>,
     pub searching: bool,
     pub indexing_words: bool,
     /// Mail is being fetched, so an empty list is probably only empty for now.
@@ -566,6 +571,8 @@ pub fn replace_with_priority(
         offset.y = y.max(list.delegate().end(height)).min(px(0.));
         list.scroll_handle().set_offset(offset);
     }
+    let scrolled = list.scroll_handle().offset().y;
+    list.delegate_mut().move_home(offset, scrolled, aliases);
     let before = if cx.reduce_motion() {
         glide::Before::default()
     } else {

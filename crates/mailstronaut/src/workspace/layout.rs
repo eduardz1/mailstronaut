@@ -368,14 +368,12 @@ impl Workspace {
     /// The rows follow the room for the list.
     fn shape_rows(&self, layout: Layout, window: &mut Window, cx: &mut Context<Self>) {
         let shape = layout.rows(self.open.row.is_some() && layout.opened == Opened::Beside);
-        if self.list.read(cx).delegate().shape != shape {
-            let open = self.open.row.clone();
-            self.list.update(cx, |list, cx| {
-                crate::mailbox::reshape(list, shape, open.as_ref(), window, cx);
-            });
-        }
-        self.list
-            .update(cx, |list, _| crate::mailbox::set_stage(list, window));
+        let open = self.open.row.as_ref();
+        let opened = open.map(|_| layout.opened);
+        self.list.update(cx, |list, cx| {
+            crate::mailbox::reshape(list, shape, opened, open, window, cx);
+            crate::mailbox::set_stage(list, window);
+        });
     }
 }
 

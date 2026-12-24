@@ -82,6 +82,34 @@ with App() as app:
             if not quickly:
                 shows()
 
+    # An open message far down takes the room of what needs attention only as long as it has to.
+    def seen():
+        return [(row.name, row.box) for row in app.all(role=ROW) if row.name]
+
+    def as_before(rows):
+        wait("the list as it was before", lambda: seen() == rows)
+
+    size("1904x1152")
+    app.rows()
+    alone = seen()
+    app.click(alone[11][0].split(" · ")[1], ROW)
+    app.find("Back to the list")
+    time.sleep(0.5)
+    beside = seen()
+    for mode in ("948x1152", "948x572", "948x1152"):
+        size(mode)
+        app.find("Back to the list")
+    assert seen()[0][0] != beside[0][0], "the open row is not kept in sight"
+    size("1904x1152")
+    as_before(beside)
+    size("948x1152")
+    app.click("Back to the list")
+    app.gone("Back to the list")
+    wait("the beginning of the list", lambda: seen()[0][0] == alone[0][0])
+    size("1904x1152")
+    as_before(alone)
+    say("a list that made way for a message goes back to what it showed")
+
     app.rows()
     through(True, None)
     app.rows()
