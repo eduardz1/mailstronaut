@@ -6,8 +6,8 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationElement, AnimationExt as _, ElementId, IntoElement, Pixels, SpringConfig,
-    SpringState, Styled,
+    Animation, AnimationElement, AnimationExt as _, AnyElement, App, ElementId, IntoElement,
+    Pixels, SpringConfig, SpringState, Styled, Window, px,
 };
 
 /// Something that comes, or goes somewhere else.
@@ -48,4 +48,28 @@ pub fn arrive<E: Styled + IntoElement + 'static>(
     element.with_animation(id, animation, move |element, progress| {
         element.top(from * (1. - progress)).opacity(progress)
     })
+}
+
+/// A number which turns over when it changes: up when there are more, and down when fewer.
+pub fn turning<E: Styled + IntoElement + 'static>(
+    id: String,
+    count: usize,
+    element: E,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    // The number, how often it has changed, and where it comes from.
+    let last = window.use_keyed_state(id, cx, |_, _| (count, 0_usize, px(0.)));
+    let (_, turns, from) = last.update(cx, |last, _| {
+        if last.0 != count {
+            let from = if count > last.0 { px(9.) } else { px(-9.) };
+            *last = (count, last.1 + 1, from);
+        }
+        *last
+    });
+    if turns == 0 {
+        element.into_any_element()
+    } else {
+        arrive(("turn", turns), from, element).into_any_element()
+    }
 }

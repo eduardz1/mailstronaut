@@ -8,7 +8,8 @@ use gpui::component::{
     sidebar::{Sidebar, SidebarGroup, SidebarItem as _, SidebarMenu, SidebarMenuItem},
 };
 use gpui::{
-    App, Context, IntoElement, ParentElement as _, Styled, Window, div, prelude::FluentBuilder as _,
+    AnyElement, App, Context, IntoElement, ParentElement as _, Styled, Window, div,
+    prelude::FluentBuilder as _,
 };
 use mailstronaut_config::Account;
 use mailstronaut_core::{
@@ -21,6 +22,7 @@ use super::{
     Folders, ReaderMode, View, Workspace,
     rail::{self, Entry},
 };
+use crate::motion::turning;
 
 const fn folder_icon(folder: &Folder) -> AssetIcon {
     match folder.role {
@@ -95,16 +97,17 @@ impl Workspace {
     }
 
     /// A quiet number: thousands of unread messages are a fact, not an alarm.
-    fn count_label(count: usize, cx: &App) -> impl IntoElement + use<> {
+    fn count_label(place: &str, count: usize, window: &mut Window, cx: &mut App) -> AnyElement {
         let text = match count {
             0 => String::new(),
             1..10_000 => count.to_string(),
             _ => format!("{}k", count / 1000),
         };
-        Label::new(text)
+        let label = Label::new(text)
             .flex_shrink_0()
             .text_xs()
-            .text_color(cx.theme().muted_foreground)
+            .text_color(cx.theme().muted_foreground);
+        turning(format!("count {place}"), count, label, window, cx)
     }
 
     fn mail_routes(&self, attention: usize, cx: &Context<Self>) -> SidebarMenu {
@@ -120,7 +123,7 @@ impl Workspace {
                 SidebarMenuItem::new("Inbox")
                     .icon(IconName::Inbox)
                     .active(self.view == View::Mail && self.scope == Scope::Inbox)
-                    .suffix(move |_, cx| Self::count_label(unread, cx))
+                    .suffix(move |window, cx| Self::count_label("inbox", unread, window, cx))
                     .on_click(cx.listener(|this, _, window, cx| {
                         Self::hide_places(window, cx);
                         this.go_to(Scope::Inbox, window, cx);
@@ -130,7 +133,7 @@ impl Workspace {
                 SidebarMenuItem::new("Drafts & outbox")
                     .icon(AssetIcon::FilePen)
                     .active(self.view == View::Compose)
-                    .suffix(move |_, cx| Self::count_label(attention, cx))
+                    .suffix(move |window, cx| Self::count_label("drafts", attention, window, cx))
                     .on_click(cx.listener(|this, _, window, cx| {
                         Self::hide_places(window, cx);
                         this.show_compose(cx);
@@ -140,7 +143,7 @@ impl Workspace {
                 SidebarMenuItem::new("Reminders")
                     .icon(AssetIcon::AlarmClock)
                     .active(self.view == View::Reminders)
-                    .suffix(move |_, cx| Self::count_label(overdue, cx))
+                    .suffix(move |window, cx| Self::count_label("reminders", overdue, window, cx))
                     .on_click(cx.listener(|this, _, window, cx| {
                         Self::hide_places(window, cx);
                         this.show_view(View::Reminders, window, cx);
@@ -178,9 +181,10 @@ impl Workspace {
         };
         let wire = folder.name.clone();
         let unread = self.unread_badge(folder);
+        let place = format!("folder {}", folder.id);
         SidebarMenuItem::new(folder.label())
             .icon(folder_icon(folder))
-            .suffix(move |_, cx| Self::count_label(unread, cx))
+            .suffix(move |window, cx| Self::count_label(&place, unread, window, cx))
             .accessibility_label(format!(
                 "{} · {} · {unread} unread",
                 account.display_name,
@@ -206,9 +210,10 @@ impl Workspace {
             .filter(|folder| folder.inbox)
             .map(|folder| self.unread_badge(folder))
             .sum();
+        let place = account.id.clone();
         SidebarMenuItem::new(self.account_label(account))
             .icon(Icon::new(AssetIcon::AtSign).text_color(crate::hues::of(&account.id, cx)))
-            .suffix(move |_, cx| Self::count_label(unread, cx))
+            .suffix(move |window, cx| Self::count_label(&place, unread, window, cx))
             .accessibility_label(format!(
                 "All mail · {} · {}",
                 account.display_name, account.id
