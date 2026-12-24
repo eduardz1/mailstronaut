@@ -45,7 +45,7 @@ impl Nearness {
             .size(size)
             .rounded_full()
             .border(size * 0.17)
-            .border_color(colour.opacity(if part < 1. { 0.3 } else { 1. }))
+            .border_color(colour.opacity(if part < 1. { 0.45 } else { 1. }))
             .child(
                 canvas(
                     |_, _, _| (),

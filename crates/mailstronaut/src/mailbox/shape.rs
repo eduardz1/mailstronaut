@@ -3,16 +3,17 @@
 use gpui::base::StyledExt as _;
 use gpui::component::{ActiveTheme as _, Sizable as _, label::Label, list::ListState, tag::Tag};
 use gpui::{
-    AnyElement, App, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    Pixels, ScrollStrategy, Styled as _, Window, div, prelude::FluentBuilder as _, px, relative,
+    AnyElement, App, BoxShadow, Context, InteractiveElement as _, IntoElement as _,
+    ParentElement as _, Pixels, ScrollStrategy, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px, relative,
 };
 use mailstronaut_search::excerpt::BodyExcerpt;
 
 use super::{
     Dismiss, Row, Rows,
     cells::{
-        Due, HOVERED, account, dismiss_button, due_tag, marks, sender, small, snippet, subject,
-        unread_mark,
+        Due, HOVERED, account, account_dot, dismiss_button, due_tag, marks, sender, small, snippet,
+        subject, unread_mark,
     },
 };
 use crate::{
@@ -79,7 +80,19 @@ impl Beside<'_> {
     }
 
     fn face(&self, row: &Row, size: f32, cx: &App) -> impl gpui::IntoElement + use<> {
-        faces::avatar(self.faces, row.face(), row.address.as_deref(), px(size), cx)
+        // A gap in the colour of the list keeps it apart from what is behind a chosen row.
+        let gap = BoxShadow::new(px(0.), px(0.), cx.theme().background).spread_radius(px(2.));
+        div()
+            .flex_none()
+            .rounded_full()
+            .shadow(vec![gap])
+            .child(faces::avatar(
+                self.faces,
+                row.face(),
+                row.address.as_deref(),
+                px(size),
+                cx,
+            ))
     }
 
     /// Everything in columns, so that the eye can run down one of them.
@@ -133,11 +146,13 @@ impl Beside<'_> {
             .child(written)
             .child(marks(row, count, cx))
             .children(due)
-            .children(
-                self.account
-                    .filter(|_| wide)
-                    .map(|name| account(row, name, cx).w(px(64.))),
-            )
+            .children(self.account.map(|name| {
+                if wide {
+                    account(row, name, cx).w(px(64.)).into_any_element()
+                } else {
+                    account_dot(row, name, cx).into_any_element()
+                }
+            }))
             .child(received.flex_none().w(px(60.)))
             .into_any_element()
     }

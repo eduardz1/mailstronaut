@@ -122,7 +122,7 @@ with App() as app:
     app.find("Dinner on Friday?")
     assert reminders() == kept
     for left in (2, 1, 0):
-        app.click("Cancel", BUTTON)
+        app.click("Remove", BUTTON)
         wait("one less", lambda: sum(row[3] == "pending" for row in reminders()) == left)
     assert query("SELECT (SELECT count(*) FROM drafts) + (SELECT count(*) FROM outbox)") == [(0,)]
     say("reminders survive a restart, and can be cancelled")

@@ -221,6 +221,7 @@ impl Workspace {
                         })
                         .child(
                             Input::new(&self.search)
+                                .aria_label("Search mail")
                                 .cleanable(true)
                                 .prefix(gpui::component::Icon::new(IconName::Search).small()),
                         ),

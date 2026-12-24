@@ -270,7 +270,7 @@ impl Reminders {
         .detach();
     }
 
-    fn row(index: usize, record: &Reminder, cx: &Context<Self>) -> impl IntoElement {
+    fn row(&self, index: usize, record: &Reminder, cx: &Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
         let state = match record.state {
             State::Pending if record.due_at <= now() => Some("Overdue"),
@@ -279,7 +279,7 @@ impl Reminders {
             State::Failed => Some("Notification failed"),
             State::Cancelled => Some("Cancelled"),
         };
-        let when = crate::mailbox::dates::date(record.due_at, &record.time_zone);
+        let when = crate::mailbox::dates::day_and_time(record.due_at, &self.zone, now());
         div()
             .id(("reminder", index))
             .w_full()
@@ -373,7 +373,7 @@ impl Reminders {
                     .label(if record.state == State::Delivered {
                         "Dismiss"
                     } else {
-                        "Cancel"
+                        "Remove"
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.change(&cancel, false, cx);
@@ -426,7 +426,7 @@ impl Render for Reminders {
                 records
                     .iter()
                     .enumerate()
-                    .map(|(index, record)| Self::row(index, record, cx)),
+                    .map(|(index, record)| self.row(index, record, cx)),
             )
     }
 }

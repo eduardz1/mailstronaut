@@ -102,6 +102,9 @@ impl AccountPane {
             "Mail is checked only when you ask."
         }
         .into();
+        for input in [&password, &smtp_password] {
+            cx.observe(input, |_, _, cx| cx.notify()).detach();
+        }
         Self {
             config,
             account,
@@ -267,6 +270,12 @@ impl AccountPane {
 
     fn authentication(&self, outgoing: bool, cx: &Context<Self>) -> impl IntoElement {
         let password = matches!(self.account.auth_for(outgoing), Auth::Password { .. });
+        let input = if outgoing {
+            &self.smtp_password
+        } else {
+            &self.password
+        };
+        let typed = !input.read(cx).value().is_empty();
         div()
             .flex()
             .items_center()
@@ -274,23 +283,20 @@ impl AccountPane {
             .when(password, |view| {
                 view.child(
                     div().flex_1().child(
-                        Input::new(if outgoing {
-                            &self.smtp_password
-                        } else {
-                            &self.password
-                        })
-                        .aria_label(if outgoing {
-                            "Outgoing password"
-                        } else {
-                            "Incoming password"
-                        })
-                        .mask_toggle()
-                        .disabled(self.busy),
+                        Input::new(input)
+                            .aria_label(if outgoing {
+                                "Outgoing password"
+                            } else {
+                                "Incoming password"
+                            })
+                            .mask_toggle()
+                            .disabled(self.busy),
                     ),
                 )
                 .child(
                     Button::new(if outgoing { "save-smtp" } else { "save-imap" })
                         .label("Save password")
+                        .when(typed, gpui::component::button::ButtonVariants::primary)
                         .disabled(self.busy)
                         .on_click(
                             cx.listener(move |this, _, window, cx| this.save(outgoing, window, cx)),
@@ -412,7 +418,7 @@ impl Render for AccountPane {
                     .gap_3()
                     .child(
                         Button::new("sync")
-                            .primary()
+                            .outline()
                             .label("Check for mail")
                             .disabled(self.busy)
                             .on_click(cx.listener(|this, _, _, cx| this.check_mail(cx))),

@@ -142,7 +142,8 @@ with App() as app:
     logs.append(app.log)
     sign_in(app)
     arrives(app, "Réunion décalée")
-    assert provider.asked == ["authorization_code"]
+    # A slow computer needs longer than the first token is good for, and then renews it.
+    assert provider.asked[0] == "authorization_code" and provider.asked.count("authorization_code") == 1
     say("the warning leads to the browser, and then the mail arrives")
 
 with App() as app:

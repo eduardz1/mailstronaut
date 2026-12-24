@@ -15,8 +15,8 @@ use crate::motion::{FOLD, between, folding, part};
 
 #[derive(Default)]
 pub(super) struct Sheet {
-    /// Where it was drawn last, and whether the fields were beside it.
-    place: Rc<Cell<(Bounds<Pixels>, bool)>>,
+    /// Where it was drawn last.
+    place: Rc<Cell<Bounds<Pixels>>>,
     /// When it set out, and what the notice says.
     pub(super) left: Option<(Instant, SharedString)>,
 }
@@ -35,12 +35,12 @@ fn notice_place(window: &Window, cx: &App) -> Bounds<Pixels> {
 
 impl Composer {
     /// The sheet in its place, which is all of what is written on it.
-    pub(super) fn sheet(&self, draft: &Draft, beside: bool, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn sheet(&self, draft: &Draft, cx: &Context<Self>) -> AnyElement {
         let place = self.sheet.place.clone();
         div()
             .size_full()
-            .on_prepaint(move |bounds, _, _| place.set((bounds, beside)))
-            .child(self.letter(draft, beside, cx))
+            .on_prepaint(move |bounds, _, _| place.set(bounds))
+            .child(self.letter(draft, cx))
             .into_any_element()
     }
 
@@ -53,7 +53,7 @@ impl Composer {
         cx: &mut Context<Self>,
     ) {
         self.expected = None;
-        if cx.reduce_motion() || self.sheet.place.get().0.size.height <= px(0.) {
+        if cx.reduce_motion() || self.sheet.place.get().size.height <= px(0.) {
             self.close_editor(window, cx);
             return;
         }
@@ -88,7 +88,7 @@ impl Composer {
             return None;
         }
         let gone = gone.min(1.);
-        let (from, beside) = self.sheet.place.get();
+        let from = self.sheet.place.get();
         let to = notice_place(window, cx);
         let at = between(from, to, folding(gone));
         let theme = cx.theme();
@@ -106,7 +106,7 @@ impl Composer {
                 .w(from.size.width)
                 .h(from.size.height)
                 .opacity(words)
-                .child(self.letter(draft, beside, cx))
+                .child(self.letter(draft, cx))
         });
         let notice = div()
             .absolute()

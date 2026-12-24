@@ -20,7 +20,7 @@ use mailstronaut_core::{
     store::mailbox::Summary,
 };
 
-use super::super::{FACTS, Layout, Workspace};
+use super::super::{Layout, Workspace};
 use crate::{
     conversation::Line,
     faces,
@@ -68,7 +68,7 @@ impl Workspace {
         div()
             .relative()
             .flex_none()
-            .w(FACTS)
+            .w(layout.beside())
             .h_full()
             .child(
                 div()
@@ -337,7 +337,7 @@ impl Workspace {
     }
 
     /// The whole conversation as a list beside the letter, with the open message in its place.
-    fn others(&self, row: &Row, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+    pub(super) fn others(&self, row: &Row, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
         let (earlier, later) = self.open.conversation.read(cx).around(row.id);
         if earlier.is_empty() && later.is_empty() {
             return None;

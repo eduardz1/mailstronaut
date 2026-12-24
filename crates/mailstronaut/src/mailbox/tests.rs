@@ -358,3 +358,28 @@ fn reading_on_goes_through_the_sections_in_their_order() {
     assert_eq!([next(1, false), next(2, false)], [None, Some(1)]);
     assert_eq!(next(9, true), None, "it is no longer listed");
 }
+
+#[test]
+fn a_reminder_says_its_day_in_the_time_zone_of_the_reader() {
+    let at = |text: &str| {
+        chrono::DateTime::parse_from_rfc3339(text)
+            .expect("a time")
+            .timestamp()
+    };
+    let now = at("2026-11-04T22:30:00Z");
+    let said = |text, zone| super::dates::day_and_time(at(text), zone, now);
+    assert_eq!(said("2026-11-04T22:45:00Z", "UTC"), "Today, 22:45");
+    assert_eq!(said("2026-11-04T23:15:00Z", "UTC"), "Today, 23:15");
+    assert_eq!(
+        said("2026-11-04T23:15:00Z", "Europe/Paris"),
+        "Tomorrow, 00:15"
+    );
+    assert_eq!(
+        said("2026-11-09T08:00:00Z", "Europe/Paris"),
+        "Monday, 09:00"
+    );
+    assert_eq!(
+        said("2026-11-20T08:00:00Z", "Europe/Paris"),
+        "20 Nov 2026, 09:00"
+    );
+}

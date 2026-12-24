@@ -32,7 +32,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::conversation::Conversation;
 use crate::mailbox::Rows;
-pub use panes::{ANSWER, FACTS, FIELDS, Folders, Layout, Opened};
+pub use panes::{ANSWER, Folders, Layout, Opened};
 
 mod arrivals;
 mod attachments;

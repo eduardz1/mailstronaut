@@ -14,6 +14,8 @@ use gpui::{App, ElementId, Hsla, IntoElement, ParentElement as _, Styled as _, W
 pub(super) struct Entry {
     menu: SidebarMenu,
     count: usize,
+    /// The number is not of something new.
+    calm: bool,
     sign: Option<(String, Hsla)>,
 }
 
@@ -22,6 +24,7 @@ impl Entry {
         Self {
             menu,
             count: 0,
+            calm: false,
             sign: None,
         }
     }
@@ -31,6 +34,10 @@ impl Entry {
             count,
             ..Self::menu(SidebarMenu::new().child(item))
         }
+    }
+
+    pub(super) fn calm(self) -> Self {
+        Self { calm: true, ..self }
     }
 
     pub(super) fn account(item: SidebarMenuItem, sign: String, colour: Hsla) -> Self {
@@ -60,10 +67,17 @@ impl SidebarItem for Entry {
         window: &mut Window,
         cx: &mut App,
     ) -> impl IntoElement {
-        let (letters, count) = (cx.theme().foreground, cx.theme().primary);
+        let (letters, count) = (
+            cx.theme().foreground,
+            if self.calm {
+                cx.theme().muted_foreground
+            } else {
+                cx.theme().primary
+            },
+        );
         let sign = self.sign.map(|(sign, colour)| {
             div()
-                .size_full()
+                .size(px(22.))
                 .rounded_full()
                 .border_1()
                 .border_color(colour)
@@ -79,7 +93,15 @@ impl SidebarItem for Entry {
         let over = Badge::new()
             .count(self.count)
             .color(count)
-            .child(div().size(px(22.)).children(sign));
+            // Wider than the picture, so that the number covers only its corner.
+            .child(
+                div()
+                    .size(px(30.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .children(sign),
+            );
         let place = div().absolute().inset_0().flex();
         div()
             .relative()

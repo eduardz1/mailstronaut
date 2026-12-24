@@ -146,7 +146,7 @@ impl Onboarding {
         let view = view.clone();
         SettingPage::new("Add account")
             .description(
-                "First how to reach the server, then the password on the page of the account. If Home Manager has a list of accounts, add it there too, or the next switch takes it away.",
+                "First how to reach the server, then the password on the page of the account. If Home Manager has a list of accounts, add it there too, or its next update removes this one.",
             )
             .resettable(false)
             .group(crate::preferences::group().item(

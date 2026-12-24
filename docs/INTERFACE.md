@@ -32,9 +32,8 @@ goes where there is room to spare, and nothing stands on top of a letter where h
 | Folders | With their names, if the list and a letter fit beside them; as icons from 800 px; else in a menu. |
 | No message open | The list has all the room. There is no empty pane. |
 | An open message | Beside the list, if a letter keeps its 620 px; else below it in a window at least 900 px high; else over it, with buttons for the conversation before and after. Alt+Up and Alt+Down do the same everywhere. |
-| Its sender, deadline, files and conversation | In a column beside the letter, if that keeps 760 px, or 620 px in a pane lower than 700 px; else on top of it. The subject runs over both columns where there is height enough. |
-| An answer | Takes the place of that column, of which the sender, the subject, the date and the deadline stay as lines over both. Or it stands below the message, which then covers a list above it. |
-| Recipients of a new message | Beside its text by the same rule, with each person in a line of their own; else on top of it. |
+| Its sender, deadline, files and conversation | In a column beside the letter, if that keeps 760 px, or 620 px in a pane lower than 700 px; else on top of it. The column has what a letter of 900 px leaves, from 264 to 360 px. The subject runs over both columns where there is height enough. |
+| An answer | Takes the place of that column, of which the sender, the subject, the date and the deadline stay as lines over both, and the conversation is listed below the letter. Or it stands below the message, which then covers a list above it. |
 | A row of the list | One line with the headings beside the rows from 840 px, if no message is beside the list; one line without the beginning of the text in a window lower than 700 px; else two lines. |
 
 - The bars are lower in a window lower than 700 px, and when mail was last looked for is only in the
@@ -42,6 +41,7 @@ goes where there is room to spare, and nothing stands on top of a letter where h
 - Much mail is made 600 px wide, so no letter gets less room than that unless the window is narrower.
 - One can always see where one is: the menu button has the name of the place and its unread mail, with
   the account before the name of a folder; the icon of an account is marked for each of its folders.
+- The search says where it looks, before one types and when it finds nothing.
 - What a search found is counted beside the search and not in a line of its own.
 - The open row, or else the first one in sight, stays where it is when the rows change their height.
 - A list that was scrolled only because an open message took its room goes back to what it showed once
@@ -88,9 +88,10 @@ of what.
   behind the list. The main button glows, and a chosen row has a light of its own that goes with the
   choice.
 - **A colour for each account** (`look::account`) stands beside its name, in the folders and in the rows. The
-  letters or the name say the same without it.
+  letters or the name say the same without it. A row in one line beside a message has only the dot, with the
+  name as its tooltip.
 - **Initials** (`faces.rs`) lie on the row like a button: strongly coloured, lit from above and with a
-  shadow, so that they stand out from a chosen row too. A picture is shown as it is.
+  shadow, and in the list a gap around them, so that they stand out from a chosen row too. A picture is shown as it is.
 - **A deadline** (`countdown.rs`) has a ring that closes over its last two weeks, and goes from amber to
   red with its tag. The line above the letter stays grey. The ring is not in the accessibility tree, as
   the words beside it say the same.

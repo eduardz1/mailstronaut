@@ -93,6 +93,7 @@ impl Workspace {
                         .ghost()
                         .small()
                         .icon(IconName::Check)
+                        .label("Done")
                         .accessibility_label("Does not need attention")
                         .tooltip("Does not need attention")
                         .on_click(cx.listener(move |this, _, window, cx| {

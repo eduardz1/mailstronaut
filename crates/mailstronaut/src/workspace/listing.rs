@@ -150,6 +150,7 @@ impl Workspace {
                 self.reset_move_picker(window, cx);
             }
         }
+        self.name_search(window, cx);
         self.unread = unread
             .into_iter()
             .map(|(folder, count)| (folder, count as usize))
@@ -189,11 +190,7 @@ impl Workspace {
             list.delegate_mut().body_excerpt = excerpt;
             list.delegate_mut().more = self.browse.more;
         });
-        self.status = if self.accounts.is_empty() {
-            "Add an account in Settings.".into()
-        } else {
-            String::new()
-        };
+        self.status = String::new();
         self.found = self.count_found(count, cx);
     }
 

@@ -22,10 +22,12 @@ use crate::mailbox::Shape;
 
 /// The folders with their names.
 pub const NAMES: Pixels = px(210.);
-/// The column with the facts of a message.
-pub const FACTS: Pixels = px(264.);
-/// The one with the fields of a message being written, whose text needs less width than a letter.
-pub const FIELDS: Pixels = px(340.);
+/// The least and the most for the column with the facts of a message.
+const FACTS: Pixels = px(264.);
+const WIDE_FACTS: Pixels = px(360.);
+/// A letter gets no wider than this, so that its lines can be read and the eye does not have to
+/// travel from the sender to the date.
+pub const WIDEST_LETTER: Pixels = px(900.);
 /// An answer beside its letter. With less, the buttons over it do not fit.
 pub const ANSWER: Range<Pixels> = px(420.)..px(900.);
 /// The list above an open message.
@@ -131,9 +133,14 @@ impl Layout {
         (self.reader / 2.).clamp(ANSWER.start, px(620.))
     }
 
+    /// How wide the facts beside a letter are: they have what it leaves.
+    pub fn beside(self) -> Pixels {
+        (self.reader - WIDEST_LETTER).clamp(FACTS, WIDE_FACTS)
+    }
+
     /// The space around a message. In a narrow window mail needs the width more.
     pub fn margin(self) -> Pixels {
-        let beside = if self.facts { FACTS } else { px(0.) };
+        let beside = if self.facts { self.beside() } else { px(0.) };
         if self.reader - beside >= px(700.) {
             px(20.)
         } else {
@@ -177,13 +184,19 @@ const fn list_beside(short: bool) -> Pixels {
 impl Workspace {
     /// The name of what is shown, on the button that leads elsewhere.
     pub(super) fn place(&self) -> String {
-        match (&self.view, &self.scope) {
-            (View::Compose, _) => "Drafts & outbox".into(),
-            (View::Reminders, _) => "Reminders".into(),
-            (View::Settings, _) => "Settings".into(),
-            (View::Mail, Scope::Inbox | Scope::Kept) => "Inbox".into(),
-            (View::Mail, Scope::Account(id)) => self.account_name(id),
-            (View::Mail, Scope::Folder { account, folder }) => {
+        match self.view {
+            View::Compose => "Drafts & outbox".into(),
+            View::Reminders => "Reminders".into(),
+            View::Settings => "Settings".into(),
+            View::Mail => self.mailbox_name(),
+        }
+    }
+
+    fn mailbox_name(&self) -> String {
+        match &self.scope {
+            Scope::Inbox | Scope::Kept => "Inbox".into(),
+            Scope::Account(id) => self.account_name(id),
+            Scope::Folder { account, folder } => {
                 let folders = self.folders.iter();
                 let folder = folders.clone().find(|other| other.id == *folder);
                 let folder = folder.map_or_else(String::new, Folder::label);
@@ -195,6 +208,19 @@ impl Workspace {
                 }
             }
         }
+    }
+
+    /// The search says where it looks.
+    pub(super) fn name_search(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.mailbox_name();
+        if self.list.read(cx).delegate().place == name {
+            return;
+        }
+        self.search.update(cx, |search, cx| {
+            search.set_placeholder(format!("Search {name}"), window, cx);
+        });
+        self.list
+            .update(cx, |list, _| list.delegate_mut().place = name);
     }
 
     /// Leads to the folders where they or their names do not fit.
@@ -363,7 +389,12 @@ mod tests {
             for height in (360..1500).step_by(20) {
                 #[expect(clippy::cast_precision_loss, reason = "Both are small.")]
                 let layout = fitting(width as f32, height as f32);
-                let letter = layout.reader - if layout.facts { FACTS } else { px(0.) };
+                let letter = layout.reader
+                    - if layout.facts {
+                        layout.beside()
+                    } else {
+                        px(0.)
+                    };
                 let inside = letter - layout.margin() * 2.;
                 let narrow = width < 620;
                 assert!(narrow || inside >= px(600.), "{width}x{height}: {inside:?}");

@@ -15,15 +15,15 @@ use gpui::component::{
     toolbar::Toolbar,
 };
 use gpui::{
-    AnyElement, Context, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, Context, Focusable as _, IntoElement, ParentElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use mailstronaut_core::store::drafts::Draft;
 
 use super::{Activity, Composer, Event, recipients};
 use crate::{
     scene::Scene,
-    workspace::{FIELDS, Layout, Opened},
+    workspace::{Layout, Opened},
 };
 
 impl Composer {
@@ -65,7 +65,7 @@ impl Composer {
                         .child(self.actions(cx)),
                 )
                 .children(self.problem(cx))
-                .child(rest(self.main(false, cx)))
+                .child(rest(self.main(cx)))
                 .into_any_element();
         }
         let beside = layout.opened == Opened::Beside;
@@ -81,7 +81,7 @@ impl Composer {
                 bar.child(self.actions_beside(!beside, cx))
             }))
             .children(self.problem(cx))
-            .child(rest(self.main(layout.facts, cx)));
+            .child(rest(self.main(cx)));
         if !beside {
             return main.into_any_element();
         }
@@ -114,10 +114,10 @@ impl Composer {
             .child(div().flex_1().min_w_0().child(self.actions(cx)))
     }
 
-    fn main(&self, beside: bool, cx: &Context<Self>) -> AnyElement {
+    fn main(&self, cx: &Context<Self>) -> AnyElement {
         self.draft.as_ref().map_or_else(
             || self.placeholder(cx).into_any_element(),
-            |draft| self.editor(draft, beside, cx).into_any_element(),
+            |draft| self.sheet(draft, cx),
         )
     }
 
@@ -218,7 +218,7 @@ impl Composer {
     pub(super) fn line(
         name: &'static str,
         field: impl IntoElement,
-        end: Option<Button>,
+        end: Option<AnyElement>,
         cx: &Context<Self>,
     ) -> impl IntoElement {
         div()
@@ -252,28 +252,8 @@ impl Composer {
         )
     }
 
-    /// Everybody in a field, below it where it is too narrow to show them all.
-    fn people(&self, field: usize, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
-        let text = [&self.to, &self.cc, &self.bcc][field].read(cx).value();
-        let people = mailstronaut_core::people::listed(&text);
-        (people.len() > 1).then(|| {
-            div()
-                .px_6()
-                .py_2()
-                .border_b_1()
-                .border_color(cx.theme().border)
-                .children(people.into_iter().enumerate().map(|(place, person)| {
-                    Label::new(person.to_owned())
-                        .id(("person", place + 100 * field))
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .truncate()
-                }))
-        })
-    }
-
-    /// Whom it is from and goes to, and what it is about if that is not `beside`.
-    fn fields(&self, beside: bool, cx: &Context<Self>) -> impl IntoElement {
+    /// Whom it is from and goes to, and what it is about.
+    fn fields(&self, cx: &Context<Self>) -> impl IntoElement {
         let busy = self.settled();
         let copies = (!self.copies_open).then(|| {
             Button::new("show-copies")
@@ -295,10 +275,30 @@ impl Composer {
                 busy,
             )
         };
-        let listed = |field| beside.then(|| self.people(field, cx)).flatten();
+        // An answer goes from the account that received the message, which it says where there
+        // are others.
+        let account = self
+            .draft
+            .as_ref()
+            .filter(|draft| {
+                self.inline && self.identities.iter().any(|id| id.account != draft.account)
+            })
+            .map(|draft| {
+                Label::new(format!("from {}", draft.account))
+                    .id("sending-account")
+                    .flex_none()
+                    .px_2()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+            });
+        let end = div()
+            .flex()
+            .items_center()
+            .children(account)
+            .children(copies)
+            .into_any_element();
         div()
             .flex_none()
-            // An answer goes from the account that received the message.
             .when(!self.inline, |view| {
                 view.child(Self::line(
                     "From",
@@ -310,63 +310,20 @@ impl Composer {
                     cx,
                 ))
             })
-            .child(Self::line("To", people(0, "To recipients"), copies, cx))
-            .children(listed(0))
+            .child(Self::line("To", people(0, "To recipients"), Some(end), cx))
             .when(self.copies_open, |view| {
                 view.child(Self::line("Cc", people(1, "Cc recipients"), None, cx))
-                    .children(listed(1))
                     .child(Self::line("Bcc", people(2, "Bcc recipients"), None, cx))
-                    .children(listed(2))
             })
-            .when(!self.inline && !beside, |view| {
-                view.child(self.subject_line(cx))
-            })
-    }
-
-    /// Whom it goes to and what about, over the text or in a column beside it.
-    fn editor(&self, draft: &Draft, beside: bool, cx: &Context<Self>) -> AnyElement {
-        let sheet = self.sheet(draft, beside, cx);
-        if !beside {
-            return sheet;
-        }
-        div()
-            .size_full()
-            .flex()
-            .child(
-                div()
-                    .id("message-fields")
-                    .flex_none()
-                    .w(FIELDS)
-                    .h_full()
-                    .overflow_y_scroll()
-                    .child(self.fields(true, cx))
-                    .children(self.files(draft, cx).map(|files| div().p_4().child(files))),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .pl_1()
-                    .pr_3()
-                    .py_2()
-                    .child(div().size_full().max_w(px(900.)).child(sheet)),
-            )
-            .into_any_element()
+            .when(!self.inline, |view| view.child(self.subject_line(cx)))
     }
 
     fn files(&self, draft: &Draft, cx: &Context<Self>) -> Option<AnyElement> {
         (!draft.attachments.is_empty()).then(|| self.attachments(draft, cx).into_any_element())
     }
 
-    /// The text, on a sheet as a letter is read on, with what it is about. The other fields are
-    /// on it too unless they are `beside`.
-    pub(super) fn letter(
-        &self,
-        draft: &Draft,
-        beside: bool,
-        cx: &Context<Self>,
-    ) -> impl IntoElement + use<> {
+    /// The text, below whom it goes to and what it is about.
+    pub(super) fn letter(&self, draft: &Draft, cx: &Context<Self>) -> impl IntoElement + use<> {
         let quote = (!draft.content.quote.is_empty()).then(|| {
             let unfold = Button::new("unfold-quote")
                 .outline()
@@ -388,23 +345,13 @@ impl Composer {
             .px_3()
             .pt_2()
             .child(self.text_area(cx));
-        let sheet = div()
+        let files = self.files(draft, cx);
+        div()
             .size_full()
             .flex()
             .flex_col()
-            .bg(cx.theme().background);
-        if beside {
-            return sheet
-                .rounded(cx.theme().radius_lg)
-                .border_1()
-                .border_color(cx.theme().border)
-                .child(self.subject_line(cx))
-                .child(text)
-                .children(quote);
-        }
-        let files = self.files(draft, cx);
-        sheet
-            .child(self.fields(false, cx))
+            .bg(cx.theme().background)
+            .child(self.fields(cx))
             .child(text)
             .children(quote)
             .children(files.map(|files| div().flex_none().px_6().py_2().child(files)))

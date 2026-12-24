@@ -175,6 +175,8 @@ impl Look {
             (&mut colors.title_bar_border, self.border),
             (&mut colors.status_bar, self.frame),
             (&mut colors.status_bar_border, self.border),
+            (&mut colors.switch, self.quiet.mix_oklab(self.page, 0.75)),
+            (&mut colors.switch_thumb, self.page),
             (&mut colors.tab_bar_segmented, self.raised),
             (&mut colors.scrollbar_thumb, self.quiet.opacity(0.35)),
             (&mut colors.scrollbar_thumb_hover, self.quiet.opacity(0.6)),
@@ -293,10 +295,11 @@ impl Look {
     /// of the way is in the last days.
     fn nearing(&self, near: f32) -> (Hsla, Hsla) {
         let color = self.inks.red.mix_oklab(self.inks.yellow, near.powi(3));
-        (
-            color,
-            color.mix_oklab(self.page, 0.05f32.mul_add(near, 0.2)),
-        )
+        let behind = color.mix_oklab(self.page, 0.05f32.mul_add(near, 0.2));
+        // A thin line needs more than a surface to be seen.
+        let seen = [0., 0.15, 0.3, 0.45].map(|text| self.text.mix_oklab(color, text));
+        let clear = |line: &&Hsla| contrast(**line, behind) >= 3.;
+        (*seen.iter().find(clear).unwrap_or(&self.text), behind)
     }
 }
 
@@ -413,6 +416,8 @@ mod tests {
             for behind in [look.frame, look.page, look.raised, look.popover] {
                 assert!(contrast(look.quiet, behind) >= 4.5, "{behind:?}");
             }
+            let off = look.quiet.mix_oklab(look.page, 0.75);
+            assert!(contrast(off, look.page) >= 3. && contrast(off, look.raised) >= 3.);
             let main = look.inks.blue;
             assert!(contrast(look.on(main), main) >= 4.5);
             assert!(contrast(look.warning, look.page) >= 4.5);
@@ -421,7 +426,9 @@ mod tests {
                 assert!(contrast(initials, behind) >= 4.5, "{person}");
             }
             for near in [0., 0.5, 1.] {
-                assert!(contrast(look.text, look.nearing(near).1) >= 7., "{near}");
+                let (ring, behind) = look.nearing(near);
+                assert!(contrast(look.text, behind) >= 7., "{near}");
+                assert!(contrast(ring, behind) >= 3., "{near}");
             }
         }
     }
