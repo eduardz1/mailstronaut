@@ -153,9 +153,10 @@ impl Workspace {
                 .update(cx, |list, cx| list.set_selected_index(next, window, cx));
         }
         if open {
-            self.retire_open(window, cx);
-            if let Some(row) = row.filter(|_| moved.len() == 1 && self.view == View::Mail) {
-                self.open(row, window, cx);
+            // The next one takes the place of this one, so the pane does not close between them.
+            match row.filter(|_| moved.len() == 1 && self.view == View::Mail) {
+                Some(row) => self.open(row, window, cx),
+                None => self.retire_open(window, cx),
             }
         }
     }

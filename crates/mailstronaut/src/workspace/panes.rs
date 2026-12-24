@@ -142,11 +142,15 @@ impl Layout {
         }
     }
 
+    pub const fn head(self) -> Pixels {
+        if self.short { px(44.) } else { px(52.) }
+    }
+
     /// The top of a pane. Side by side they are the title bar: each moves the window, and the
     /// last one has the buttons of the window.
     pub fn bar(self, last: bool) -> TitleBar {
         TitleBar::new()
-            .h(if self.short { px(44.) } else { px(52.) })
+            .h(self.head())
             .px_2()
             .rounded_none()
             // What is behind all of the pane shows through.

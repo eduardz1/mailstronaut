@@ -34,6 +34,7 @@ impl Workspace {
     }
 
     pub(super) fn retire_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.part(window, cx);
         self.move_picker = None;
         self.text_reader
             .update(cx, |reader, cx| reader.set_value("", window, cx));
@@ -41,7 +42,7 @@ impl Workspace {
         self.cancel_reader_requests();
         self.reading_generation = self.reading_generation.wrapping_add(1);
         self.html_reader
-            .update(cx, crate::html_reader::HtmlReader::hide);
+            .update(cx, crate::html_reader::HtmlReader::leave);
         self.opened_message = None;
         self.opened_omitted = None;
         self.opened_analysis = None;
@@ -77,13 +78,12 @@ impl Workspace {
         self.cancel_reader_requests();
         self.reading_generation = self.reading_generation.wrapping_add(1);
         let generation = self.reading_generation;
+        self.enter(&row, window, cx);
         let revision = self.declaration.revision();
         self.read_gate.clicked(revision, generation);
         self.selected = Some(row.clone());
         self.reset_move_picker(window, cx);
         self.opened_message = None;
-        self.html_reader
-            .update(cx, crate::html_reader::HtmlReader::leave);
         self.body.clear();
         self.text_reader
             .update(cx, |reader, cx| reader.set_value("", window, cx));

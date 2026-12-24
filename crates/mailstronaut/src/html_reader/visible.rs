@@ -23,7 +23,11 @@ pub(super) struct Shown {
 
 impl Shown {
     pub(super) fn new(page: Bounds<Pixels>, sideways: Pixels, mask: Bounds<Pixels>) -> Self {
-        let bounds = page.intersect(&mask);
+        // A pane on its way in from the side is cut off there. That does not make it narrower.
+        let bounds = page.intersect(&Bounds::new(
+            point(page.origin.x, mask.origin.y),
+            gpui::size(page.size.width, mask.size.height),
+        ));
         Self {
             bounds,
             offset: point(

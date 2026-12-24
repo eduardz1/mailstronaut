@@ -8,11 +8,11 @@ use std::time::Instant;
 
 use gpui::component::{ActiveTheme as _, IndexPath, list::ListState};
 use gpui::{
-    AnyElement, App, Div, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
+    AnyElement, App, Div, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Size,
     Styled as _, Window, div, linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px,
 };
 
-use super::{Rows, Shape, shape::margin};
+use super::{Row, Rows, Shape, shape::margin};
 
 /// The edges of a row, inside of which Kit draws what is chosen.
 const SIDE: Pixels = px(8.);
@@ -189,4 +189,65 @@ pub(super) fn line(cx: &App) -> Div {
         .right_3()
         .h(px(1.))
         .bg(cx.theme().border)
+}
+
+/// The rows in sight at a moment. What comes over the list goes over these, and not over the
+/// empty room that the list has already left to it.
+pub struct Seen {
+    rows: Vec<(Row, IndexPath, Pixels)>,
+    shape: Shape,
+    indent: Pixels,
+    size: Size<Pixels>,
+}
+
+impl Seen {
+    pub fn now(list: &ListState<Rows>) -> Self {
+        let (rows, now) = (list.delegate(), Instant::now());
+        let size = list.scroll_handle().bounds().size;
+        let offset = list.scroll_handle().offset().y;
+        let seen = rows.places().filter_map(|index| {
+            let top = rows.row_now(index, now) + offset;
+            let seen = top > -rows.shape.row() && top < size.height;
+            seen.then(|| Some((rows.row(index)?.clone(), index, top)))?
+        });
+        Self {
+            rows: seen.collect(),
+            shape: rows.shape,
+            indent: rows.indent(),
+            size,
+        }
+    }
+
+    /// The list ended where the window does, so its end is where the end of this place is.
+    pub fn draw(&self, rows: &Rows, cx: &App) -> impl IntoElement + use<> {
+        let drawn = self.rows.iter().map(|(row, index, top)| {
+            let parted = self.indent > px(0.) && index.row == 0 && index.section > 0;
+            div()
+                .absolute()
+                .id(("seen", row.id.cast_unsigned()))
+                .left(SIDE)
+                .right(SIDE)
+                .top(*top)
+                .h(self.shape.row())
+                .when(parted, |place| place.child(line(cx)))
+                .pl(self.indent + px(4.))
+                .pr_3()
+                .flex()
+                .child(rows.say(row, None).arrange(row, self.shape, cx))
+        });
+        let list = div()
+            .id("seen-rows")
+            .absolute()
+            .right_0()
+            .bottom_0()
+            .w(self.size.width)
+            .h(self.size.height)
+            .children(drawn.collect::<Vec<_>>());
+        div()
+            .absolute()
+            .inset_0()
+            .overflow_hidden()
+            .bg(cx.theme().background)
+            .child(list)
+    }
 }

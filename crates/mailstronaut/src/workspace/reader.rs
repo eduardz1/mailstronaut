@@ -77,6 +77,15 @@ pub(super) fn notice(
         )
 }
 
+pub(super) fn subject(words: &str) -> Label {
+    let words = if words.trim().is_empty() {
+        "(no subject)"
+    } else {
+        words
+    };
+    Label::new(words.to_owned()).font_semibold()
+}
+
 /// The mark of a notice that asks for nothing.
 pub(super) fn quiet(icon: AssetIcon, cx: &App) -> Icon {
     let colour = cx.theme().muted_foreground;
@@ -159,12 +168,7 @@ impl Workspace {
     }
 
     fn shown_subject(&self, row: &Row) -> Label {
-        Label::new(match self.reading.subject() {
-            Some(subject) => subject.to_owned(),
-            None if row.subject.trim().is_empty() => "(no subject)".to_owned(),
-            None => row.subject.clone(),
-        })
-        .font_semibold()
+        subject(self.reading.subject().unwrap_or(&row.subject))
     }
 
     /// The whole conversation as one page: its subject, earlier messages as lines, the open
@@ -177,7 +181,8 @@ impl Workspace {
             .overflow_y_scroll()
             .track_scroll(&self.page);
         let answering = self.answering(cx);
-        let answers = (!answering && !self.demo).then(|| self.answers(cx).into_any_element());
+        let answers = (!answering && !self.demo)
+            .then(|| self.coming_page("opened-answers", self.answers(cx)));
         let page = if layout.facts {
             // The facts keep their distance from the sheet by themselves.
             let beside = |part: gpui::Div| {
@@ -190,7 +195,11 @@ impl Workspace {
                 let subject = self.shown_subject(row).truncate().px_4();
                 page.child(beside(div()).pt_3().child(subject))
             })
-            .child(beside(div()).py_2().child(sheet(cx).child(self.letter(cx))))
+            .child(
+                beside(div())
+                    .py_2()
+                    .child(self.coming_page("opened-page", sheet(cx).child(self.letter(cx)))),
+            )
             .children(answers.map(|answers| beside(div()).pb_4().child(answers)))
         } else {
             let (earlier, later) = self.conversation.read(cx).around(row.id);
@@ -207,26 +216,26 @@ impl Workspace {
                 .flex_col()
                 .gap_3()
                 .children(self.about(row, false, cx));
-            page.child(
-                column(self.shown_subject(row), layout)
-                    .px_8()
-                    .pt_5()
-                    .pb_3()
-                    .text_size(px(22.))
-                    .line_height(px(28.)),
-            )
-            .children(earlier.into_iter().map(|line| match line {
-                Line::Message(message) => member(message),
-                Line::Folded(count) => {
-                    column(Self::folded_line(count, cx), layout).into_any_element()
-                }
-            }))
-            .child(
-                column(div(), layout)
-                    .child(sheet(cx).child(div().w_full().child(about).child(self.letter(cx)))),
-            )
-            .children(later.into_iter().map(member))
-            .children(answers.map(|answers| column(div(), layout).pb_4().child(answers)))
+            let about = self.coming("opened-about", about);
+            let subject = column(self.shown_subject(row), layout)
+                .px_8()
+                .pt_5()
+                .pb_3()
+                .text_size(px(22.))
+                .line_height(px(28.));
+            page.child(self.coming("opened-subject", subject))
+                .children(earlier.into_iter().map(|line| match line {
+                    Line::Message(message) => member(message),
+                    Line::Folded(count) => {
+                        column(Self::folded_line(count, cx), layout).into_any_element()
+                    }
+                }))
+                .child(column(div(), layout).child(self.coming_page(
+                    "opened-page",
+                    sheet(cx).child(div().w_full().child(about).child(self.letter(cx))),
+                )))
+                .children(later.into_iter().map(member))
+                .children(answers.map(|answers| column(div(), layout).pb_4().child(answers)))
         };
         div()
             .relative()
@@ -246,7 +255,7 @@ impl Workspace {
     }
 
     /// Ways to answer at the end of the conversation, or to go on with an answer begun before.
-    fn answers(&self, cx: &Context<Self>) -> impl IntoElement {
+    fn answers(&self, cx: &Context<Self>) -> gpui::Div {
         let headers = self.opened_message.as_ref().map(|message| &message.headers);
         let several = headers.is_some_and(|headers| headers.to.len() + headers.cc.len() > 1);
         let unfinished = self

@@ -213,6 +213,28 @@ impl HtmlReader {
         self.held = held;
     }
 
+    /// The page just left: where all of it was in the window, where its picture was, and that.
+    pub fn parting(
+        &self,
+    ) -> Option<(gpui::Bounds<Pixels>, gpui::Bounds<Pixels>, Arc<RenderImage>)> {
+        let (held, shown) = (self.held.as_ref()?, self.shown?);
+        let view = held.tile.view;
+        let visible = Visible {
+            shown: Shown {
+                offset: held.offset,
+                ..shown
+            },
+            window: px(0.),
+            scale: view.scale,
+            dark: view.dark,
+            paper: view.paper,
+            quote: view.quote,
+        };
+        let size = gpui::size(shown.bounds.size.width, held.extent.height);
+        let page = gpui::Bounds::new(shown.bounds.origin + held.offset, size);
+        Some((page, visible.place(&held.tile), held.tile.image.clone()))
+    }
+
     fn release(&mut self) {
         if let Some(held) = self.held.take() {
             self.retired.push(held.tile.image);

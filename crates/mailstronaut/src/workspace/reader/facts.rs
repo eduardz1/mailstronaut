@@ -49,6 +49,21 @@ pub(super) fn recipients(to: &[Mailbox], cc: &[Mailbox]) -> String {
 impl Workspace {
     /// The column beside a letter.
     pub(super) fn facts(&self, row: &Row, cx: &Context<Self>) -> impl IntoElement {
+        let facts = div()
+            .px_4()
+            .pt_2()
+            .pb_4()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                self.shown_subject(row)
+                    .flex_none()
+                    .text_size(px(18.))
+                    .line_height(px(24.)),
+            )
+            .children(self.about(row, true, cx))
+            .children(self.others(row, cx));
         div()
             .relative()
             .flex_none()
@@ -60,20 +75,7 @@ impl Workspace {
                     .size_full()
                     .overflow_y_scroll()
                     .track_scroll(&self.facts)
-                    .px_4()
-                    .pt_2()
-                    .pb_4()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .child(
-                        self.shown_subject(row)
-                            .flex_none()
-                            .text_size(px(18.))
-                            .line_height(px(24.)),
-                    )
-                    .children(self.about(row, true, cx))
-                    .children(self.others(row, cx)),
+                    .child(self.coming("opened-facts", facts)),
             )
             .vertical_scrollbar(&self.facts)
     }

@@ -39,6 +39,7 @@ mod attachments;
 mod configuration;
 mod deadlines;
 mod demo;
+mod entrance;
 mod invitation;
 mod keys;
 mod layout;
@@ -219,6 +220,7 @@ pub struct Workspace {
     query: String,
     query_generation: u64,
     reading_generation: u64,
+    entrance: entrance::Entrance,
     demo: bool,
     theme_override: Option<ThemeMode>,
     sync_session: Entity<crate::mail_sync::Session>,
@@ -385,6 +387,7 @@ impl Workspace {
             query: String::new(),
             query_generation: 0,
             reading_generation: 0,
+            entrance: entrance::Entrance::new(),
             demo,
             theme_override: None,
             sync_session: services.sync,
