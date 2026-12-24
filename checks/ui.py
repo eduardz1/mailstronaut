@@ -279,6 +279,8 @@ class App:
                 self.close()
         finally:
             self.process.kill()
+            # The next one cannot start while this one still has its name on the bus.
+            self.process.wait()
             self.keyboard.kill()
 
     def alive(self):
