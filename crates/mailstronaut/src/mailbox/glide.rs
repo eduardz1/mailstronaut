@@ -97,9 +97,9 @@ pub(super) struct Before {
 }
 
 impl Before {
-    /// Everything in sight goes to its new place, however far that is.
-    pub(super) const fn all(mut self, height: Pixels) -> Self {
-        self.far = height;
+    /// Everything goes to its new place, however far that is.
+    pub(super) const fn all(mut self) -> Self {
+        self.far = Pixels::MAX;
         self
     }
 }
@@ -550,7 +550,7 @@ mod tests {
                 .collect()
         };
         let old = places(&rows, start);
-        let before = rows.before(px(0.), HEIGHT, start).all(HEIGHT);
+        let before = rows.before(px(0.), HEIGHT, start).all();
         rows.shape = Shape::Two;
         let indent = Shape::Wide.indent();
         rows.go_from(before, px(0.), HEIGHT, start);

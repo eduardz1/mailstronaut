@@ -75,7 +75,7 @@ impl Layout {
         Self::fitting(window.viewport_size())
     }
 
-    fn fitting(window: Size<Pixels>) -> Self {
+    pub(super) fn fitting(window: Size<Pixels>) -> Self {
         let short = window.height < SHORT;
         let list = list_beside(short);
         let reader = if short { FACTS + LETTER } else { LETTER };
@@ -112,6 +112,12 @@ impl Layout {
             room,
             reader: reader.width,
         }
+    }
+
+    /// Whether everything stands in the same way in both, if not in the same size.
+    pub fn like(self, other: Self) -> bool {
+        let arranged = |layout: Self| (layout.folders, layout.opened, layout.short, layout.facts);
+        arranged(self) == arranged(other)
     }
 
     /// How wide the list beside an open message is at first.
