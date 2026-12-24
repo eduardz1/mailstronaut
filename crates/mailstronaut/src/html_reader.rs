@@ -227,6 +227,11 @@ impl HtmlReader {
         self.held.is_some()
     }
 
+    /// Whether there is a page to be seen, of this message or the one before.
+    pub const fn drawn(&self) -> bool {
+        self.tile.is_some() || self.held.is_some()
+    }
+
     fn release(&mut self) {
         if let Some(held) = self.held.take() {
             self.retired.push(held.tile.image);

@@ -102,6 +102,8 @@ of what.
 - **An open message** (`workspace/entrance.rs`) is a sheet that slides over the list and off it again. Its
   width is not animated: Blitz would have to lay out the page for every step. Messages opened quickly
   one after another are there at once.
+  Until the page of a first message is made, for half a second at most, an empty sheet and the
+  buttons below it are not seen, as they would jump when it comes.
 - **At rest no frame is drawn.** Whatever moves asks for frames only until it ends.
 - **Reduced motion** is a setting of the desktop, which Kit reads. What has a clock of its own, as the
   rows and the open message, asks `cx.reduce_motion()` by itself.
