@@ -14,8 +14,8 @@ use gpui::component::{
     separator::Separator,
 };
 use gpui::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Window,
-    div, prelude::FluentBuilder as _, px,
+    Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 
 use super::{
@@ -43,6 +43,7 @@ impl Workspace {
             .size_full()
             .flex()
             .flex_col()
+            .bg(crate::look::sky(cx))
             .child(self.page_head(layout, cx))
             .child(div().flex_1().min_h_0().child(page))
     }
@@ -107,13 +108,17 @@ impl Workspace {
     }
 
     fn compose_button(&self, written: bool, cx: &Context<Self>) -> Button {
+        let unready = self.accounts.is_empty() || !self.composer.read(cx).has_store();
         Button::new("compose")
             .primary()
             .icon(AssetIcon::SquarePen)
             .accessibility_label("Compose")
             .when(written, |button| button.label("Compose").flex_1())
             .tooltip("Compose · Ctrl+N")
-            .disabled(self.accounts.is_empty() || !self.composer.read(cx).has_store())
+            .disabled(unready)
+            .when(!unready, |button| {
+                Styled::shadow(button, crate::look::glow(cx))
+            })
             .on_click(cx.listener(|this, _, window, cx| this.compose(window, cx)))
     }
 
@@ -221,8 +226,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let named = layout.folders == Folders::Names;
-        let bar = layout.bar(false).border_color(cx.theme().sidebar);
-        let pane = div().h_full().flex().flex_col().bg(cx.theme().sidebar);
+        let bar = layout.bar(false).border_color(gpui::transparent_black());
+        let pane = div().h_full().flex().flex_col().bg(crate::look::sky(cx));
         if named {
             let commands = div().w_full().flex().items_center().gap_1();
             pane.w_full().child(

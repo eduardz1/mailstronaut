@@ -149,6 +149,8 @@ impl Layout {
             .h(if self.short { px(44.) } else { px(52.) })
             .px_2()
             .rounded_none()
+            // What is behind all of the pane shows through.
+            .bg(gpui::transparent_black())
             .window_controls(last)
     }
 }

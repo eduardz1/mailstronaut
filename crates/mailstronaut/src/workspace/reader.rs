@@ -100,7 +100,7 @@ impl Workspace {
             .flex()
             .flex_col()
             // Around the messages, which lie on it like sheets of paper.
-            .bg(cx.theme().sidebar)
+            .bg(crate::look::sky(cx))
             .child(
                 layout
                     .bar(last)
