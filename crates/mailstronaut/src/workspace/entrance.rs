@@ -12,7 +12,7 @@ use gpui::{
     ParentElement as _, Pixels, Styled, Window, div, prelude::FluentBuilder as _, px, relative,
 };
 
-use super::{Layout, Opened, View, Workspace, open::Open};
+use super::{Layout, Opened, ReaderMode, View, Workspace, open::Open};
 use crate::{
     mailbox::{Row, Seen},
     motion::{LONG, SHORT, arrive, settle},
@@ -178,6 +178,16 @@ impl Workspace {
         }
     }
 
+    /// Whether the message was just opened and its page is not there yet. An empty sheet which
+    /// then grows would push what is below it.
+    pub(super) fn before_page(&self, cx: &App) -> bool {
+        let opened = self.entrance.opened;
+        opened.is_some_and(|opened| opened.elapsed() < LONG * 2)
+            && self.open.mode == ReaderMode::Html
+            && self.open.body.is_empty()
+            && !self.html_reader.read(cx).drawn()
+    }
+
     /// The pane of the open message, on its way over the list if there was none before.
     pub(super) fn pane(
         &self,
@@ -191,6 +201,10 @@ impl Workspace {
             .size_full()
             .on_prepaint(move |bounds, _, _| place.set(bounds))
             .child(self.reader(layout, covering, cx));
+        if self.before_page(cx) {
+            // For the time when it has waited long enough.
+            window.request_animation_frame();
+        }
         let Some(left) = self.entrance.left() else {
             return pane.into_any_element();
         };

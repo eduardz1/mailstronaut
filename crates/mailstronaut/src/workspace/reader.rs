@@ -196,8 +196,10 @@ impl Workspace {
             .overflow_y_scroll()
             .track_scroll(&self.page);
         let answering = self.answering(cx);
+        // Laid out, as the page is only made for a place in the window, but not seen.
+        let unseen = |part: gpui::Div| part.when(self.before_page(cx), |part| part.opacity(0.));
         let answers = (!answering && !self.demo)
-            .then(|| self.coming_page("opened-answers", self.answers(cx)));
+            .then(|| self.coming_page("opened-answers", unseen(self.answers(cx))));
         let page = if layout.facts {
             // The facts keep their distance from the sheet by themselves.
             let beside = |part: gpui::Div| {
@@ -207,7 +209,7 @@ impl Workspace {
                     .pr(layout.margin())
             };
             page.child(
-                beside(div())
+                unseen(beside(div()))
                     .py_2()
                     .child(self.coming_page("opened-page", sheet(cx).child(self.letter(cx)))),
             )
