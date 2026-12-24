@@ -16,6 +16,7 @@ mod conversation;
 mod faces;
 mod html_reader;
 mod html_worker;
+mod hues;
 mod idle;
 mod indexes;
 mod instance;

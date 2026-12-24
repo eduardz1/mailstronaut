@@ -146,6 +146,7 @@ impl Workspace {
     /// Hand a new configuration to everything that depends on it.
     fn apply(&mut self, config: &Arc<Config>, window: &mut Window, cx: &mut Context<Self>) {
         self.accounts = config.account_ids();
+        crate::hues::know(&self.accounts, cx);
         if let Scope::Account(account) | Scope::Folder { account, .. } = &self.scope
             && !self.accounts.contains(account)
         {

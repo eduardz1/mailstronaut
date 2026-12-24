@@ -12,8 +12,11 @@ use std::{
     time::Duration,
 };
 
-use gpui::RenderImage;
-use gpui::component::avatar::Avatar;
+use gpui::component::{Sizable as _, avatar::Avatar};
+use gpui::{
+    IntoElement, ParentElement as _, Pixels, RenderImage, Styled as _, div,
+    prelude::FluentBuilder as _,
+};
 use image::RgbaImage;
 use mailstronaut_mail::{
     faces::{Directory, Unavailable, key},
@@ -197,15 +200,33 @@ impl Faces {
 }
 
 /// Somebody's picture, or their initials while there is none.
-pub fn avatar(faces: Option<&Faces>, name: &str, address: Option<&str>) -> Avatar {
-    let avatar = Avatar::new().name(crate::mailbox::face(name));
-    match faces
+pub fn avatar(
+    faces: Option<&Faces>,
+    name: &str,
+    address: Option<&str>,
+    size: Pixels,
+) -> impl IntoElement + use<> {
+    let avatar = Avatar::new()
+        .name(crate::mailbox::face(name))
+        .with_size(size);
+    let picture = faces
         .zip(address)
-        .and_then(|(faces, address)| faces.picture(address))
-    {
-        Some(picture) => avatar.src(picture),
-        None => avatar,
-    }
+        .and_then(|(faces, address)| faces.picture(address));
+    let drawn = picture.is_none();
+    div()
+        .flex_none()
+        .relative()
+        .size(size)
+        .child(match picture {
+            Some(picture) => avatar.src(picture),
+            None => avatar,
+        })
+        .when(drawn, |view| {
+            view.children(
+                crate::look::sunlit()
+                    .map(|light| div().absolute().inset_0().rounded_full().bg(light)),
+            )
+        })
 }
 
 /// A picture as GPUI wants it: small, and blue first.

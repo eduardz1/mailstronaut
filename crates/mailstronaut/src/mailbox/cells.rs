@@ -84,6 +84,17 @@ pub(super) fn small(id: &'static str, text: String, cx: &App) -> Label {
         .text_color(cx.theme().muted_foreground)
 }
 
+/// The account behind its colour.
+pub(super) fn account(row: &Row, name: String, cx: &App) -> gpui::Div {
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap_1p5()
+        .child(crate::hues::dot(&row.account, cx))
+        .child(small("account", name, cx).min_w_0().truncate())
+}
+
 pub(super) fn subject(row: &Row) -> Label {
     let subject = if row.subject.trim().is_empty() {
         "(no subject)".to_owned()
