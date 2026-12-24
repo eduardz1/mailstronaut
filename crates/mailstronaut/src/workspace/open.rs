@@ -35,11 +35,7 @@ pub(super) struct Open {
 }
 
 impl Open {
-    pub(super) fn new(
-        generation: u64,
-        mode: ReaderMode,
-        conversation: Entity<Conversation>,
-    ) -> Self {
+    pub(super) fn new(generation: u64, conversation: Entity<Conversation>) -> Self {
         Self {
             generation,
             row: None,
@@ -49,7 +45,7 @@ impl Open {
             analysis: None,
             corrected: None,
             meeting: None,
-            mode,
+            mode: ReaderMode::Html,
             unformatted: false,
             body: String::new(),
             reading: Reading::default(),
@@ -63,11 +59,7 @@ impl Workspace {
     /// Put the open message aside, and have none open.
     pub(super) fn put_aside(&mut self, conversation: Entity<Conversation>) -> Open {
         self.cancel_reader_requests();
-        let next = Open::new(
-            self.open.generation.wrapping_add(1),
-            self.open.mode,
-            conversation,
-        );
+        let next = Open::new(self.open.generation.wrapping_add(1), conversation);
         std::mem::replace(&mut self.open, next)
     }
 

@@ -5,7 +5,7 @@
 //! on its way, the list is drawn as [`super::stage`] says.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     hash::Hash,
     time::{Duration, Instant},
 };
@@ -160,6 +160,30 @@ impl Rows {
         })
     }
 
+    /// The rows in sight now and in a window more on both sides, from which others may come. What
+    /// is drawn does not depend on how many are listed.
+    pub(super) fn near(
+        &self,
+        offset: Pixels,
+        height: Pixels,
+        now: Instant,
+    ) -> impl Iterator<Item = IndexPath> {
+        let top = -offset - px(self.glide.whole.off(&(), now).position) - height;
+        let row = self.shape.row();
+        (0..self.sections()).flat_map(move |section| {
+            let first = self.top(IndexPath::new(0).section(section));
+            let count = self.section(section).len();
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "A place in a list, which is none when it is before the first."
+            )]
+            let place = |y: Pixels| (((y - first) / row).max(0.) as usize).min(count);
+            (place(top)..place(top + height * 3. + row))
+                .map(move |row| IndexPath::new(row).section(section))
+        })
+    }
+
     fn off(&self, index: IndexPath, now: Instant) -> SpringState {
         let whole = self.glide.whole.off(&(), now);
         self.row(index).map_or(whole, |row| {
@@ -210,7 +234,7 @@ impl Rows {
         if self.searching {
             return Before::default();
         }
-        let rows = self.places().filter_map(|index| {
+        let rows = self.near(offset, height, now).filter_map(|index| {
             let place = added(self.top(index) + offset, self.off(index, now));
             let row = self.row(index)?;
             Some((row.key(), (row.clone(), place)))
@@ -245,15 +269,16 @@ impl Rows {
         glide.read.retain(|_, read| *read + LONG > now);
         glide.gone.retain(|gone| gone.since + SHORT > now);
         glide.rows = Way::new(now, None);
-        let mut listed = HashSet::new();
-        for index in self.places() {
+        let mut left_over = before.rows;
+        let mut stayed = false;
+        for index in self.near(offset, height, now) {
             let Some(row) = self.row(index) else {
                 continue;
             };
             let key = row.key();
-            listed.insert(key.clone());
-            if let Some((old, place)) = before.rows.get(&key) {
-                if let Some(off) = left(*place, self.top(index) + offset, before.far) {
+            if let Some((old, place)) = left_over.remove(&key) {
+                stayed = true;
+                if let Some(off) = left(place, self.top(index) + offset, before.far) {
                     glide.rows.off.insert(key.clone(), off);
                 }
                 if old.unread > 0 && row.unread == 0 {
@@ -274,21 +299,25 @@ impl Rows {
         glide.across = Way::new(now, across.map(|off| ((), off)));
         let far = before.far;
         let light = before.light;
-        let mut gone: Vec<_> = before
-            .rows
+        left_over.retain(|_, (_, place)| {
+            place.position > -self.shape.row().as_f32() && place.position < height.as_f32()
+        });
+        if !left_over.is_empty() {
+            // Some may only have gone out of sight.
+            for section in 0..self.sections() {
+                for row in self.section(section) {
+                    left_over.remove(&row.key());
+                }
+            }
+        }
+        let mut gone: Vec<_> = left_over
             .into_iter()
-            .filter(|(key, (_, place))| {
-                !listed.contains(key)
-                    && place.position > -self.shape.row().as_f32()
-                    && place.position < height.as_f32()
-            })
             .map(|(_, (row, place))| Gone {
                 row,
                 top: px(place.position),
                 since: now,
             })
             .collect();
-        let stayed = listed.len() > glide.fresh.len();
         if stayed && gone.len() <= FEW {
             glide.gone.append(&mut gone);
         }
@@ -441,6 +470,34 @@ mod tests {
         change(&mut rows, &(20..40).collect::<Vec<_>>(), next + LONG);
         change(&mut rows, &[1], next + LONG);
         assert_eq!(leaving(&rows, next + LONG), []);
+    }
+
+    #[test]
+    fn only_rows_around_the_window_take_part() {
+        let ids: Vec<_> = (0..10_000).collect();
+        let (mut rows, now) = (listed(&ids), Instant::now());
+        let (offset, height) = (px(-ROW * 5000.), px(ROW * 10.));
+        let near: Vec<_> = rows.near(offset, height, now).map(|at| at.row).collect();
+        assert_eq!((near[0], near[near.len() - 1]), (4990, 5020));
+        // One in sight is not gone when others that came before it push it far down.
+        let before = rows.before(offset, height, now);
+        let more: Vec<_> = (20_000..20_100).chain(ids).collect();
+        rows.items = listed(&more).items;
+        rows.go_from(before, offset, height, now);
+        assert_eq!(rows.leaving(now).count(), 0);
+        assert_eq!(rows.glide.rows.off.len(), 0);
+    }
+
+    #[test]
+    fn all_rows_go_with_a_list_that_is_scrolled_to_one_of_them() {
+        let (mut rows, now) = (listed(&(0..100).collect::<Vec<_>>()), Instant::now());
+        rows.follow_all();
+        rows.follow(px(0.), now);
+        rows.follow(px(-100.), now);
+        // In the window each is where it was, and from there it goes on.
+        assert!((seen(&rows, 0, now) - 100.).abs() < 0.1);
+        assert!(rows.is_gliding(now));
+        assert!(seen(&rows, 0, now + LONG).abs() < 0.1);
     }
 
     #[test]

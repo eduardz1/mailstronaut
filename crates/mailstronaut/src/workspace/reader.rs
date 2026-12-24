@@ -20,7 +20,7 @@ use gpui::{
 };
 use mailstronaut_core::reply::Kind;
 
-use super::{Layout, Opened, Workspace};
+use super::{ANSWER, Layout, Opened, Workspace};
 use crate::{conversation::Line, mailbox::Row};
 
 /// A message is no wider than this and stays in the middle, so that on a large screen the eye
@@ -160,7 +160,7 @@ impl Workspace {
             resizable_panel()
                 .map(|panel| {
                     if layout.facts {
-                        panel.size(layout.answer()).size_range(px(420.)..px(900.))
+                        panel.size(layout.answer()).size_range(ANSWER)
                     } else {
                         panel.size(px(340.)).size_range(px(200.)..px(900.))
                     }

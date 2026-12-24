@@ -64,7 +64,7 @@ pub fn stage(list: &ListState<Rows>, window: &Window, cx: &App) -> Option<impl I
     let (height, tall) = (bounds.size.height, rows.shape.row());
     let seen = |top: Pixels| (top > -tall && top < height).then_some(top);
     let shown: Vec<_> = rows
-        .places()
+        .near(offset, height, now)
         .filter_map(|index| Some((index, seen(rows.row_now(index, now) + offset)?)))
         .collect();
 
@@ -227,7 +227,7 @@ impl Seen {
         let (rows, now) = (list.delegate(), Instant::now());
         let size = list.scroll_handle().bounds().size;
         let offset = list.scroll_handle().offset().y;
-        let seen = rows.places().filter_map(|index| {
+        let seen = rows.near(offset, size.height, now).filter_map(|index| {
             let top = rows.row_now(index, now) + offset;
             let seen = top > -rows.shape.row() && top < size.height;
             seen.then(|| Some((rows.row(index)?.clone(), index, top)))?

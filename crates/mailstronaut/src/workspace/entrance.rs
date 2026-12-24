@@ -8,8 +8,8 @@ use std::{cell::Cell, rc::Rc, time::Instant};
 
 use gpui::component::ElementExt as _;
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, IntoElement, ParentElement as _, Pixels, Styled, Window,
-    div, prelude::FluentBuilder as _, px, relative,
+    AnyElement, App, Bounds, Context, Div, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, Styled, Window, div, prelude::FluentBuilder as _, px, relative,
 };
 
 use super::{Layout, Opened, View, Workspace, open::Open};
@@ -212,7 +212,8 @@ impl Workspace {
             .size_full()
             .overflow_hidden()
             .children(list)
-            .child(away(layout, left, cx).child(pane))
+            // The list is drawn below it, and has nothing to do with a click on it.
+            .child(away(layout, left, cx).occlude().child(pane))
             .into_any_element()
     }
 
