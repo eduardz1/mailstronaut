@@ -206,13 +206,16 @@ mod tests {
                 "unsupported or invalid input must be rejected"
             );
         }
-        let expanded = r#"{
+        // The long name is made once, for the size to be what stops this and not the time.
+        let expanded = r#"let
+        name = builtins.concatStringsSep "" (builtins.genList (_: "x") 1000);
+    in {
         schemaVersion = 1;
         accounts = builtins.genList (i: {
             id = "a${builtins.toString i}";
             provider = "icloud";
             address = "person@example.test";
-            displayName = builtins.concatStringsSep "" (builtins.genList (_: "x") 1000);
+            displayName = name;
             userName = "person";
             auth = { kind = "password"; secretRef = "test"; };
         }) 1500;
