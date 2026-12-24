@@ -24,9 +24,9 @@ use super::{
 };
 
 impl Workspace {
-    fn shown(&self, layout: Layout, cx: &Context<Self>) -> gpui::AnyElement {
+    fn shown(&self, layout: Layout, window: &Window, cx: &Context<Self>) -> gpui::AnyElement {
         let page = match self.view {
-            View::Mail => return self.mailbox(layout, cx).into_any_element(),
+            View::Mail => return self.mailbox(layout, window, cx).into_any_element(),
             View::Compose if self.composer.read(cx).has_bars(layout) => {
                 return self.composer.clone().into_any_element();
             }
@@ -48,7 +48,7 @@ impl Workspace {
             .child(div().flex_1().min_h_0().child(page))
     }
 
-    fn mailbox(&self, layout: Layout, cx: &Context<Self>) -> impl IntoElement {
+    fn mailbox(&self, layout: Layout, window: &Window, cx: &Context<Self>) -> impl IntoElement {
         if let Some(error) = &self.startup_error {
             let problem = Empty::new()
                 .size_full()
@@ -75,7 +75,9 @@ impl Workspace {
             return self.reader(layout, true, cx);
         }
         if self.selected.is_none() || layout.opened == Opened::Over {
-            return self.message_list(layout, true, cx).into_any_element();
+            return self
+                .message_list(layout, true, window, cx)
+                .into_any_element();
         }
         if layout.opened == Opened::Below {
             return v_resizable("mail-rows")
@@ -84,7 +86,7 @@ impl Workspace {
                         .size(LIST_ABOVE)
                         .size_range(px(160.)..px(600.))
                         .fixed()
-                        .child(self.message_list(layout, true, cx)),
+                        .child(self.message_list(layout, true, window, cx)),
                 )
                 .child(resizable_panel().child(self.reader(layout, false, cx)))
                 .into_any_element();
@@ -101,7 +103,7 @@ impl Workspace {
                     .size(layout.list())
                     .size_range(least..px(720.))
                     .fixed()
-                    .child(self.message_list(layout, false, cx)),
+                    .child(self.message_list(layout, false, window, cx)),
             )
             .child(resizable_panel().child(self.reader(layout, false, cx)))
             .into_any_element()
@@ -258,7 +260,13 @@ impl Workspace {
         )
     }
 
-    fn message_list(&self, layout: Layout, last: bool, cx: &Context<Self>) -> impl IntoElement {
+    fn message_list(
+        &self,
+        layout: Layout,
+        last: bool,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
         let loading = self.list.read(cx).delegate().loading;
         div()
             .size_full()
@@ -271,8 +279,10 @@ impl Workspace {
                 div()
                     .flex_1()
                     .min_h_0()
+                    .relative()
                     .key_context("MailRows")
-                    .child(List::new(&self.list).size_full()),
+                    .child(List::new(&self.list).size_full())
+                    .children(crate::mailbox::stage(self.list.read(cx), window, cx)),
             )
             .when(!self.browse.more && self.can_fetch_older(), |view| {
                 view.child(
@@ -298,6 +308,8 @@ impl Workspace {
                 crate::mailbox::reshape(list, shape, open.as_ref(), window, cx);
             });
         }
+        self.list
+            .update(cx, |list, _| crate::mailbox::set_stage(list, window));
     }
 }
 
@@ -307,7 +319,7 @@ impl Render for Workspace {
         let foreground = cx.theme().foreground;
         let layout = Layout::of(window);
         self.shape_rows(layout, window, cx);
-        let page = self.shown(layout, cx);
+        let page = self.shown(layout, window, cx);
         // Settings have a list of pages of their own.
         let folders = if self.view == View::Settings && layout.folders == Folders::Names {
             Folders::Menu

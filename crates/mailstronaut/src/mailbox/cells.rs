@@ -55,10 +55,16 @@ pub(super) fn row_menu(mut menu: PopupMenu, row: &Row, action: &RowMenuAction) -
 }
 
 /// A dot beside unread mail, in a column of its own so that every sender lines up.
-pub(super) fn unread_mark(unread: bool, cx: &App) -> impl IntoElement {
-    div().flex_none().w_2().when(unread, |view| {
-        view.child(div().size_2().rounded_full().bg(cx.theme().blue))
-    })
+pub(super) fn unread_mark(shown: f32, cx: &App) -> impl IntoElement + use<> {
+    let melted = px(3. * (1. - shown));
+    let dot = div().absolute().inset(-melted).rounded_full();
+    div()
+        .flex_none()
+        .relative()
+        .size_2()
+        .when(shown > 0., |view| {
+            view.child(dot.bg(cx.theme().blue).opacity(shown))
+        })
 }
 
 pub(super) fn sender(row: &Row) -> Label {

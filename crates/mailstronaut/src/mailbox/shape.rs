@@ -41,6 +41,14 @@ impl Shape {
             Self::Two => px(32.),
         }
     }
+
+    /// How far the headings push the rows aside.
+    pub(super) const fn indent(self) -> Pixels {
+        match self {
+            Self::Wide => px(132.),
+            Self::Line | Self::Two => px(0.),
+        }
+    }
 }
 
 /// What is shown of a row beside what it says itself.
@@ -53,6 +61,8 @@ pub(super) struct Beside<'a> {
     pub(super) dismiss: Option<Dismiss>,
     pub(super) chosen: bool,
     pub(super) index: usize,
+    /// How much of the dot beside unread mail can be seen.
+    pub(super) dot: f32,
 }
 
 impl Beside<'_> {
@@ -83,7 +93,7 @@ impl Beside<'_> {
             .flex()
             .items_center()
             .gap_2p5()
-            .child(unread_mark(row.unread > 0, cx))
+            .child(unread_mark(self.dot, cx))
             .child(face)
             .child(
                 sender(row)
@@ -120,7 +130,7 @@ impl Beside<'_> {
             .flex()
             .items_center()
             .gap_2()
-            .child(unread_mark(row.unread > 0, cx))
+            .child(unread_mark(self.dot, cx))
             .child(face)
             .child(
                 div()
@@ -168,7 +178,8 @@ fn words(row: &Row, excerpt: Option<&BodyExcerpt>, cx: &App) -> AnyElement {
 /// The heading of a section, in a column beside its rows.
 pub(super) fn margin(heading: Option<String>, attention: bool, cx: &App) -> gpui::Div {
     div()
-        .w(px(124.))
+        // With the gap before the rows.
+        .w(Shape::Wide.indent() - px(8.))
         .flex_none()
         .pl_3()
         .children(heading.map(|heading| {
@@ -199,6 +210,8 @@ pub fn reshape(
     let open = open.or(lead);
     let mut offset = list.scroll_handle().offset();
     let height = list.scroll_handle().bounds().size.height;
+    let now = std::time::Instant::now();
+    let before = rows.before(offset.y, height, now).all(height);
     let seen = open.and_then(|open| {
         let (row, y) = rows.positions().find(|(row, _)| row.same_group(open))?;
         let top = y + offset.y;
@@ -219,6 +232,10 @@ pub fn reshape(
     }
     if let Some(place) = place {
         list.scroll_to_item(place, ScrollStrategy::Nearest, window, cx);
+    }
+    if !cx.reduce_motion() {
+        list.delegate_mut().go_from(before, offset.y, height, now);
+        list.delegate_mut().follow_all();
     }
     cx.notify();
 }
