@@ -45,7 +45,7 @@ mail-parser = { version = "=1.0.6", features = ["full_encoding"] }
 mail-threading = "=0.1.5"
 calcard = { version = "=0.3.14", default-features = false }
 mimalloc = { version = "=0.1.52", features = ["no_thp"] }
-rusqlite = { version = "=0.43.0", features = ["bundled"] }
+rusqlite = { version = "=0.43.0", features = ["bundled", "trace"] }
 sha2 = "=0.11.3"
 hex = "=0.4.3"
 tempfile = "=3.27.0"

@@ -264,6 +264,8 @@ fn run(
                     } else {
                         document.clear_selection();
                     }
+                    #[cfg(test)]
+                    crate::counts::add(crate::counts::Count::Page);
                     document
                         .paint(request.view)
                         .map(|mut frame| {

@@ -133,6 +133,8 @@ impl ListDelegate for Rows {
         _: &mut Window,
         cx: &mut Context<ListState<Self>>,
     ) -> Option<Self::Item> {
+        #[cfg(test)]
+        crate::counts::add(crate::counts::Count::Row);
         let row = self.row(index)?;
         let priority = index.section < self.mailbox_section();
         let action = self.on_row_action.clone();

@@ -205,6 +205,8 @@ impl Workspace {
 
     /// The rows that such a message goes over, where the list has already left it their room.
     pub(super) fn rows_before(&self, cx: &App) -> AnyElement {
+        #[cfg(test)]
+        crate::counts::add(crate::counts::Count::Before);
         let seen = self.entrance.list.as_ref();
         let rows = self.list.read(cx).delegate();
         seen.map_or_else(

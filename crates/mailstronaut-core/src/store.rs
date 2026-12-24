@@ -7,6 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use rusqlite::trace::{TraceEvent, TraceEventCodes};
 use rusqlite::{Connection, TransactionBehavior, params};
 
 pub mod analysis;
@@ -129,6 +130,17 @@ impl Store {
         connection.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;")?;
         schema::prepare(&mut connection, root)?;
         Ok(Self { blobs, connection })
+    }
+
+    /// Call `seen` for every statement that begins from now on.
+    ///
+    /// # Errors
+    /// Returns an error if SQLite refuses.
+    pub fn trace(&mut self, seen: fn()) -> Result<(), Error> {
+        let begins = TraceEventCodes::SQLITE_TRACE_STMT;
+        self.connection
+            .trace_v2(begins, Some(move |_: TraceEvent<'_>| seen()))?;
+        Ok(())
     }
 
     /// Ensure an account with this stable configuration ID exists.

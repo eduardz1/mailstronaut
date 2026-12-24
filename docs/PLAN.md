@@ -76,7 +76,8 @@ Good to improve, but no reason to wait:
   ([CLASSIFIER.md](CLASSIFIER.md)).
 - Memory and speed were measured for each part at 100,000 messages, but not for all of them together.
 - Removing an account does not promise that its bytes cannot be recovered from the disk.
-- The checks on GitHub do not open a window. The scripts in `checks` that do are run by hand.
+- Of the checks that open a window, only the one for speed runs on GitHub. The others in `checks` are run by
+  hand.
 
 Left out on purpose: a calendar, encrypted and signed mail, drafts on the server, deleting mail for
 good, and servers that only offer outdated TLS, such as PoliTO's.

@@ -55,6 +55,26 @@
           openssl
           zstd
         ];
+      # A desktop without a graphics card, for a window that nobody sees.
+      desktopFor = pkgs: {
+        environment = {
+          LIBGL_DRIVERS_PATH = "${pkgs.mesa}/lib/dri";
+          __EGL_VENDOR_LIBRARY_FILENAMES = "${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json";
+          MAILSTRONAUT_TEST_VULKAN_ICD = "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.${pkgs.stdenv.hostPlatform.parsed.cpu.name}.json";
+          FONTCONFIG_FILE = "${pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; }}";
+        };
+        programs = [
+          pkgs.sway-unwrapped
+          pkgs.wtype
+          (pkgs.wlrctl.overrideAttrs (old: {
+            # Keep a stable pointer capability for the isolated headless
+            # fixture. The opt-in test tool mode does not patch the app.
+            patches = (old.patches or [ ]) ++ [ ./nix/wlrctl-headless.patch ];
+          }))
+          pkgs.dbus
+          pkgs.gnome-keyring
+        ];
+      };
       packageFor =
         pkgs:
         let
@@ -177,6 +197,11 @@
           common
           // {
             inherit cargoArtifacts;
+            # The compiled tests are for `checks.speed`, which needs the application built for speed.
+            outputs = [
+              "out"
+              "tests"
+            ];
             passthru = {
               inherit
                 cargoDeps
@@ -271,6 +296,7 @@
                 bash checks/private-session.sh bash checks/accounts/credentials.sh $test
               done
               bash checks/private-session.sh bash checks/bus.sh
+              install -Dm755 "$APP_TESTS" "$tests/bin/mailstronaut-tests"
             '';
             meta = {
               description = "Native Wayland email client built with GPUI Kit and Blitz; development prototype";
@@ -331,6 +357,25 @@
         in
         {
           workspace = self.packages.${system}.mailstronaut-without-model;
+          # Apart from the package, which people who build it themselves get without a desktop.
+          speed =
+            let
+              desktop = desktopFor pkgs;
+            in
+            pkgs.runCommand "mailstronaut-speed"
+              (
+                desktop.environment
+                // {
+                  nativeBuildInputs = desktop.programs ++ [ pkgs.python3 ];
+                  APP_TESTS = "${self.checks.${system}.workspace.tests}/bin/mailstronaut-tests";
+                  LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (runtimeLibraries pkgs);
+                }
+              )
+              ''
+                cp -r ${./checks} checks
+                set -o pipefail
+                bash checks/private-session.sh bash checks/speed.sh | tee "$out"
+              '';
           # The real module and the installed binary in a disposable HOME. Home Manager
           # itself supplies only option plumbing here, so it is stubbed, not activated.
           home-manager-module = import ./nix/home-manager-check.nix { inherit self pkgs; };
@@ -381,41 +426,38 @@
           });
           # Optional isolated-window acceptance tools; retain every development
           # toolchain/environment setting without relying on inputsFrom.
-          gui-test = self.devShells.${system}.default.overrideAttrs (old: {
-            LIBGL_DRIVERS_PATH = "${pkgs.mesa}/lib/dri";
-            __EGL_VENDOR_LIBRARY_FILENAMES = "${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json";
-            MAILSTRONAUT_TEST_VULKAN_ICD = "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.${pkgs.stdenv.hostPlatform.parsed.cpu.name}.json";
-            MAILSTRONAUT_ATSPI_LIBEXEC = "${pkgs.at-spi2-core}/libexec";
-            # The desktop portals, their dialogs, and what keeps the key of a sandbox.
-            MAILSTRONAUT_PORTALS = "${pkgs.xdg-desktop-portal} ${pkgs.xdg-desktop-portal-gtk} ${pkgs.gnome-keyring}";
-            # Asks for the password of a keyring.
-            MAILSTRONAUT_PROMPTER = "${pkgs.gcr_3}/libexec/gcr-prompter";
-            # Checks written in Python read the accessibility tree over D-Bus.
-            PYTHONPATH = "${pkgs.python3Packages.jeepney}/${pkgs.python3.sitePackages}";
-            FONTCONFIG_FILE = "${pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; }}";
-            nativeBuildInputs = old.nativeBuildInputs ++ [
-              pkgs.sway-unwrapped
-              pkgs.strace
-              pkgs.grim
-              pkgs.wtype
-              (pkgs.wlrctl.overrideAttrs (old: {
-                # Keep a stable pointer capability for the isolated headless
-                # fixture. The opt-in test tool mode does not patch the app.
-                patches = (old.patches or [ ]) ++ [ ./nix/wlrctl-headless.patch ];
-              }))
-              pkgs.wl-clipboard
-              pkgs.imagemagick
-              pkgs.dbus
-              pkgs.flatpak
-              pkgs.zenity
-              pkgs.gnome-keyring
-              pkgs.libsecret
-              # The AT-SPI bus, registry and status service for accessibility-tree acceptance.
-              pkgs.at-spi2-core
-              # A disposable real IMAP server for sync, flag and move acceptance.
-              pkgs.dovecot
-            ];
-          });
+          gui-test = self.devShells.${system}.default.overrideAttrs (
+            old:
+            let
+              desktop = desktopFor pkgs;
+            in
+            desktop.environment
+            // {
+              MAILSTRONAUT_ATSPI_LIBEXEC = "${pkgs.at-spi2-core}/libexec";
+              # The desktop portals, their dialogs, and what keeps the key of a sandbox.
+              MAILSTRONAUT_PORTALS = "${pkgs.xdg-desktop-portal} ${pkgs.xdg-desktop-portal-gtk} ${pkgs.gnome-keyring}";
+              # Asks for the password of a keyring.
+              MAILSTRONAUT_PROMPTER = "${pkgs.gcr_3}/libexec/gcr-prompter";
+              # Checks written in Python read the accessibility tree over D-Bus.
+              PYTHONPATH = "${pkgs.python3Packages.jeepney}/${pkgs.python3.sitePackages}";
+              nativeBuildInputs =
+                old.nativeBuildInputs
+                ++ desktop.programs
+                ++ [
+                  pkgs.strace
+                  pkgs.grim
+                  pkgs.wl-clipboard
+                  pkgs.imagemagick
+                  pkgs.flatpak
+                  pkgs.zenity
+                  pkgs.libsecret
+                  # The AT-SPI bus, registry and status service for accessibility-tree acceptance.
+                  pkgs.at-spi2-core
+                  # A disposable real IMAP server for sync, flag and move acceptance.
+                  pkgs.dovecot
+                ];
+            }
+          );
           default = pkgs.mkShell {
             LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (runtimeLibraries pkgs);
             LIBCLANG_PATH = "${pkgs.libclang.lib}/lib";

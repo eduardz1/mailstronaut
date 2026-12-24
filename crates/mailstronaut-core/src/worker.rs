@@ -138,6 +138,15 @@ impl Handle {
         .await
     }
 
+    /// Call `seen` for every statement from now on. Only tests do, to count what is asked of the
+    /// database.
+    ///
+    /// # Errors
+    /// Fails when the database is closed.
+    pub async fn trace(&self, seen: fn()) -> Result<(), Error> {
+        self.ask(move |store| store.trace(seen)).await
+    }
+
     async fn request<T>(
         &self,
         job: impl FnOnce(oneshot::Sender<Result<T, Error>>) -> Job + Send,

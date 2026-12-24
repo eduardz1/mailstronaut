@@ -34,12 +34,14 @@ sleep .5
 # What a screen reader talks to. Its settings are kept in memory, away from anybody's own. It
 # has to be there before the application starts, which looks for it only once.
 export GSETTINGS_BACKEND=memory
-"$MAILSTRONAUT_ATSPI_LIBEXEC/at-spi-bus-launcher" --launch-immediately > "$artifacts/launcher.log" 2>&1 & launcher=$!
-gdbus wait --session --timeout 10 org.a11y.Bus
-A11Y_ADDRESS=$(gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus --method org.a11y.Bus.GetAddress)
-A11Y_ADDRESS=${A11Y_ADDRESS#*\'} A11Y_ADDRESS=${A11Y_ADDRESS%\'*}
-export A11Y_ADDRESS
-AT_SPI_BUS_ADDRESS="$A11Y_ADDRESS" "$MAILSTRONAUT_ATSPI_LIBEXEC/at-spi2-registryd" --use-gnome-session > "$artifacts/registry.log" 2>&1 & registry=$!
+if [[ -n ${MAILSTRONAUT_ATSPI_LIBEXEC:-} ]]; then
+  "$MAILSTRONAUT_ATSPI_LIBEXEC/at-spi-bus-launcher" --launch-immediately > "$artifacts/launcher.log" 2>&1 & launcher=$!
+  gdbus wait --session --timeout 10 org.a11y.Bus
+  A11Y_ADDRESS=$(gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus --method org.a11y.Bus.GetAddress)
+  A11Y_ADDRESS=${A11Y_ADDRESS#*\'} A11Y_ADDRESS=${A11Y_ADDRESS%\'*}
+  export A11Y_ADDRESS
+  AT_SPI_BUS_ADDRESS="$A11Y_ADDRESS" "$MAILSTRONAUT_ATSPI_LIBEXEC/at-spi2-registryd" --use-gnome-session > "$artifacts/registry.log" 2>&1 & registry=$!
+fi
 window_open() {
   swaymsg -t get_tree | python3 -c 'import json,sys; t=json.load(sys.stdin); walk=lambda n: n.get("app_id")=="io.github.eduardz1.Mailstronaut" or any(walk(c) for c in n.get("nodes",[])); sys.exit(0 if walk(t) else 1)'
 }
