@@ -2,7 +2,7 @@ use super::{
     Priority, PriorityItem, Row, Rows, Shape,
     cells::display_text,
     cut_group,
-    dates::{date, due_label},
+    dates::{date, due_brief, due_label},
 };
 use gpui::px;
 use std::collections::HashMap;
@@ -317,6 +317,11 @@ fn deadlines_read_as_a_person_says_them() {
     assert_eq!(due_label("2026-11-05T09:00", today), "Due tomorrow, 09:00");
     assert_eq!(due_label("2026-11-03", today), "Was due yesterday");
     assert_eq!(due_label("not a date", today), "Has a deadline");
+    assert_eq!(due_brief("2026-11-04T17:30", today), "Today");
+    assert_eq!(due_brief("2026-11-05", today), "Tomorrow");
+    assert_eq!(due_brief("2026-11-15", today), "15 Nov");
+    assert_eq!(due_brief("2026-11-03", today), "Overdue");
+    assert_eq!(due_brief("not a date", today), "Deadline");
 }
 
 #[test]

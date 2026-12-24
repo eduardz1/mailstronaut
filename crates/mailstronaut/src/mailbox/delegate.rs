@@ -19,12 +19,15 @@ use gpui::{
 
 use super::{
     Row, Rows, Shape,
-    cells::{HOVERED, row_menu},
-    dates::{due_label, mailbox_today, short_date},
+    cells::{Due, HOVERED, row_menu},
+    dates::{due_brief, due_label, mailbox_today, short_date},
     shape::{Beside, margin},
     stage::{glint, line},
 };
-use crate::scene::Scene;
+use crate::{
+    countdown::{self, Nearness},
+    scene::Scene,
+};
 
 fn show_all_button(show_all: super::ShowAll) -> Button {
     Button::new("show-all-priority")
@@ -48,10 +51,13 @@ impl Rows {
             excerpt: self.body_excerpt.as_ref(),
             account: self.account_names.get(&row.account).cloned(),
             received: short_date(row.received_at, &self.time_zone, today),
-            due: self.due(row).map(|due| due_label(due, today)),
+            due: self.due(row).map(|due| Due {
+                words: due_label(due, today),
+                brief: due_brief(due, today),
+                near: countdown::day(due).map(|day| Nearness::of(day, today)),
+            }),
             dismiss: dismiss
                 .filter(|_| place.is_some_and(|place| place.section < self.mailbox_section())),
-            chosen: self.selected.is_some() && self.selected == place,
             index: place.map_or(0, |place| place.row),
             dot: self.dot(row, now),
         }
@@ -134,7 +140,8 @@ impl ListDelegate for Rows {
         let target = row.clone();
         let open = self.on_open.clone().map(|open| (open, row.clone()));
         let words = self.say(row, Some(index));
-        let label = row.accessibility_label(&words.received, priority, words.due.as_deref());
+        let due = words.due.as_ref().map(|due| due.words.as_str());
+        let label = row.accessibility_label(&words.received, priority, due);
         let wide = self.indent() > px(0.);
         // A heading beside its rows is in the line of the first of them.
         let first = wide && index.row == 0;

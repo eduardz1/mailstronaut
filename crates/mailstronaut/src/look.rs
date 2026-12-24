@@ -172,6 +172,29 @@ pub fn attention(cx: &App) -> Hsla {
     theme.yellow_light.opacity(strength)
 }
 
+/// The colour of a deadline and what is behind its words, from 0, far away, to 1, today: from
+/// amber to the red of a low sun. Most of the way is in the last days.
+pub fn nearing(near: f32, cx: &App) -> (Hsla, Hsla) {
+    let near = near.powi(3);
+    let turn = |hue: f32| 48.0f32.mul_add(-near, hue);
+    let chroma = 0.05f32.mul_add(near, 0.13);
+    if cx.theme().mode.is_dark() {
+        (
+            oklch(0.08f32.mul_add(-near, 0.78), chroma, turn(80.)),
+            oklch(0.37, 0.06f32.mul_add(near, 0.045), turn(90.)),
+        )
+    } else {
+        (
+            oklch(0.05f32.mul_add(-near, 0.62), chroma, turn(80.)),
+            oklch(
+                0.03f32.mul_add(-near, 0.94),
+                0.02f32.mul_add(near, 0.06),
+                turn(90.),
+            ),
+        )
+    }
+}
+
 /// Used if it is installed. What GPUI takes by itself on most desktops is `DejaVu Sans`, which is
 /// so wide that a third of each subject does not fit.
 const FONT: &str = "Inter";

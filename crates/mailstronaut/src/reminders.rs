@@ -19,7 +19,6 @@ use gpui::component::{
     date_picker::{DatePicker, DatePickerState, DateTime},
     empty::{Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle},
     label::Label,
-    tag::Tag,
     time_field::TimePrecision,
 };
 use gpui::{
@@ -309,18 +308,7 @@ impl Reminders {
                             .items_center()
                             .gap_2()
                             .when_some(state, |view, state| {
-                                view.child(
-                                    Tag::custom(
-                                        crate::look::attention(cx),
-                                        cx.theme().foreground,
-                                        gpui::transparent_black(),
-                                    )
-                                    .small()
-                                    .rounded_full()
-                                    .text_size(px(11.))
-                                    .font_medium()
-                                    .child(state),
-                                )
+                                view.child(crate::mailbox::cells::due_tag(state.into(), None, cx))
                             })
                             .child(
                                 Label::new(format!("{when} · {}", record.account))

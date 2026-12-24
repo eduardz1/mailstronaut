@@ -9,14 +9,15 @@ use gpui::component::{
     tag::Tag,
 };
 use gpui::{
-    App, HighlightStyle, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _,
-    StyledText, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, HighlightStyle, InteractiveElement as _, IntoElement, ParentElement as _,
+    Styled as _, StyledText, div, prelude::FluentBuilder as _, px,
 };
 use mailstronaut_core::store::folders::FolderRole;
 use mailstronaut_mail::imap::FlagChange;
 use mailstronaut_search::excerpt::BodyExcerpt;
 
 use super::{Dismiss, Row, RowAction, RowMenuAction};
+use crate::countdown::Nearness;
 
 /// What a row shows only while the pointer is on it.
 pub(super) const HOVERED: &str = "mail-row";
@@ -109,21 +110,13 @@ pub(super) fn subject(row: &Row) -> Label {
 }
 
 /// Takes a conversation from the top.
-pub(super) fn dismiss_button(
-    row: &Row,
-    dismiss: Dismiss,
-    chosen: bool,
-    index: usize,
-) -> impl IntoElement + use<> {
+pub(super) fn dismiss_button(row: &Row, dismiss: Dismiss, index: usize) -> gpui::Div {
     let id = row.id;
     // Always there for a screen reader, and out of the way of everybody else.
     div()
         .flex_none()
-        .when(!chosen, |button| {
-            button
-                .opacity(0.)
-                .group_hover(HOVERED, |button| button.opacity(1.))
-        })
+        .opacity(0.)
+        .group_hover(HOVERED, |button| button.opacity(1.))
         .child(
             Button::new(("dismiss-priority", index))
                 .ghost()
@@ -141,20 +134,13 @@ pub(super) fn dismiss_button(
 }
 
 /// How many messages there are, and whether they have files or a star.
-pub(super) fn marks(row: &Row, cx: &App) -> impl IntoElement + use<> {
+pub(super) fn marks(row: &Row, count: AnyElement, cx: &App) -> impl IntoElement + use<> {
     div()
         .flex_none()
         .flex()
         .items_center()
         .gap_2()
-        .when(row.messages > 1, |view| {
-            view.child(
-                Tag::secondary()
-                    .small()
-                    .rounded_full()
-                    .child(row.messages.to_string()),
-            )
-        })
+        .when(row.messages > 1, |view| view.child(count))
         .when(row.files, |view| {
             view.child(
                 Icon::new(gpui::assets::IconName::Paperclip)
@@ -171,19 +157,26 @@ pub(super) fn marks(row: &Row, cx: &App) -> impl IntoElement + use<> {
         })
 }
 
+/// When something has to be done.
+pub(super) struct Due {
+    pub(super) words: String,
+    /// For a row with little room.
+    pub(super) brief: String,
+    pub(super) near: Option<Nearness>,
+}
+
 /// Amber text is too faint on a light row; what is behind it carries the colour.
-pub(super) fn due_tag(due: String, cx: &App) -> Tag {
-    Tag::custom(
-        crate::look::attention(cx),
-        cx.theme().foreground,
-        gpui::transparent_black(),
-    )
-    .small()
-    .rounded_full()
-    .flex_none()
-    .text_size(px(11.))
-    .font_medium()
-    .child(due)
+pub fn due_tag(words: String, near: Option<Nearness>, cx: &App) -> Tag {
+    let behind = near.map_or_else(|| crate::look::attention(cx), |near| near.behind(cx));
+    Tag::custom(behind, cx.theme().foreground, gpui::transparent_black())
+        .small()
+        .rounded_full()
+        .flex_none()
+        .text_size(px(11.))
+        .font_medium()
+        .gap_1()
+        .children(near.map(|near| near.ring(px(10.), cx)))
+        .child(words)
 }
 
 /// How the message begins, or where it has the words searched for.

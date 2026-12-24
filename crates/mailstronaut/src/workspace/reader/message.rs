@@ -20,7 +20,7 @@ use mailstronaut_core::mime::Projection;
 
 use super::{
     super::{ReaderMode, View, WebImages, Workspace},
-    notice,
+    notice, quiet,
 };
 
 /// One file. In a narrow column its name needs the room of the picture.
@@ -214,9 +214,7 @@ impl Workspace {
             && !self.html_reader.read(cx).web_images().is_empty();
         offered.then(|| {
             notice(
-                AssetIcon::Image,
-                cx.theme().muted_foreground,
-                cx.theme().muted,
+                quiet(AssetIcon::Image, cx),
                 Label::new("Pictures from the web were left out.")
                     .id("web-images")
                     .text_sm(),
@@ -235,6 +233,7 @@ impl Workspace {
                             cx.listener(|this, _, window, cx| this.load_web_images(window, cx)),
                         ),
                 ),
+                cx,
             )
         })
     }

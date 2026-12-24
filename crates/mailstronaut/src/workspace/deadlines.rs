@@ -1,8 +1,9 @@
 //! The deadline of the open message, and correcting it.
 use super::Workspace;
+use crate::countdown::Nearness;
 use gpui::assets::IconName as AssetIcon;
 use gpui::component::{
-    ActiveTheme as _, IconName, Sizable as _, StyledExt as _, WindowExt as _,
+    ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     date_picker::{DatePicker, DatePickerState, DateTime},
     label::Label,
@@ -12,7 +13,7 @@ use gpui::component::{
 use gpui::{
     AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _,
+    prelude::FluentBuilder as _, px,
 };
 use mailstronaut_core::store::analysis::CorrectDeadline;
 
@@ -22,26 +23,41 @@ impl Workspace {
     pub(super) fn attention(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
         let row = self.selected.as_ref()?;
         let rows = self.list.read(cx).delegate();
+        let today = crate::mailbox::dates::mailbox_today(&rows.time_zone);
         let note = crate::mail_priority::note(
             self.opened_analysis.as_ref(),
             self.corrected_deadline.as_ref(),
-            crate::mailbox::dates::mailbox_today(&rows.time_zone),
+            today,
         )?;
         let dated = self.corrected_deadline.is_some()
             || self
                 .opened_analysis
                 .as_ref()
                 .is_some_and(|analysis| !analysis.deadlines.is_empty());
+        let day = self
+            .corrected_deadline
+            .as_ref()
+            .map(|saved| saved.date)
+            .or_else(|| {
+                crate::mail_priority::shown_deadline(self.opened_analysis.as_ref()?)
+                    .filter(|shown| shown.ends_at.is_some())
+                    .map(|shown| shown.date)
+            });
+        let warning = |icon| {
+            let icon = Icon::new(icon).small();
+            icon.text_color(cx.theme().warning).into_any_element()
+        };
+        let mark = match day {
+            Some(day) => Nearness::of(day, today)
+                .ring(px(14.), cx)
+                .into_any_element(),
+            None if dated => warning(AssetIcon::AlarmClock),
+            None => warning(AssetIcon::CircleAlert),
+        };
         let message = row.id;
         let reasons = SharedString::from(note.reasons.join("\n"));
         Some(super::reader::notice(
-            if dated {
-                AssetIcon::AlarmClock
-            } else {
-                AssetIcon::CircleAlert
-            },
-            cx.theme().warning,
-            crate::look::attention(cx),
+            mark,
             div()
                 .id("attention")
                 .role(Role::Note)
@@ -81,6 +97,7 @@ impl Workspace {
                             this.dismiss_priority(message, window, cx);
                         })),
                 ),
+            cx,
         ))
     }
 
