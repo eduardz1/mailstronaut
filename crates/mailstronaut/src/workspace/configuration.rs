@@ -170,6 +170,23 @@ impl Workspace {
         }
     }
 
+    /// Go over to a configuration that is in no file.
+    #[cfg(test)]
+    pub(super) fn adopt_made_up(
+        &mut self,
+        config: Config,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let loaded = Loaded {
+            owner: self.owner.clone(),
+            config: Ok(Some(config)),
+            ownership: source::Ownership::Unavailable,
+            looks: None,
+        };
+        self.adopt(loaded, window, cx);
+    }
+
     /// Hand a new configuration to everything that depends on it.
     fn apply(&mut self, config: &Arc<Config>, window: &mut Window, cx: &mut Context<Self>) {
         self.accounts = config.account_ids();

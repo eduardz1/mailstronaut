@@ -14,6 +14,8 @@ mod config_cli;
 mod config_export;
 mod conversation;
 mod countdown;
+#[cfg(test)]
+mod counts;
 mod faces;
 mod html_reader;
 mod html_worker;

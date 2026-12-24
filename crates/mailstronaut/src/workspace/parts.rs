@@ -139,21 +139,29 @@ impl Workspace {
     }
 
     fn draw_folders(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        #[cfg(test)]
+        crate::counts::add(crate::counts::Count::Folders);
         self.folders_pane(Layout::of(window), window, cx)
             .into_any_element()
     }
 
     fn draw_head(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        #[cfg(test)]
+        crate::counts::add(crate::counts::Count::Head);
         let layout = Layout::of(window);
         self.draw_seen(|this| this.list_head(layout, cx).into_any_element())
     }
 
     fn draw_list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        #[cfg(test)]
+        crate::counts::add(crate::counts::Count::List);
         self.stage_rows(window, cx);
         self.draw_seen(|this| this.message_list(window, cx).into_any_element())
     }
 
     fn draw_message(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        #[cfg(test)]
+        crate::counts::add(crate::counts::Count::Message);
         let layout = Layout::of(window);
         self.draw_seen(|this| {
             let covering = this.covers_list(layout, cx);

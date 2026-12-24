@@ -389,6 +389,8 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        crate::counts::add(crate::counts::Count::Frame);
         crate::look::see_through(window, cx);
         let foreground = cx.theme().foreground;
         let layout = Layout::of(window);

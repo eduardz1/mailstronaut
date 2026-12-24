@@ -588,3 +588,5 @@ impl Workspace {
 
 #[cfg(test)]
 mod search_tests;
+#[cfg(test)]
+mod speed;

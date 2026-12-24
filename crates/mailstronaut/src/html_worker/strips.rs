@@ -44,6 +44,8 @@ pub fn cut(frame: &mut Frame, scale: f32, before: &[Strip]) -> Vec<Strip> {
         });
         strips.extend(same.cloned().or_else(|| {
             let lines = u32::try_from(lines).ok()?;
+            #[cfg(test)]
+            crate::counts::add(crate::counts::Count::Strip);
             let strip = image::RgbaImage::from_raw(frame.width, lines, strip.to_vec())?;
             let image = Arc::new(RenderImage::new([image::Frame::new(strip)]));
             Some(Strip { top, image })

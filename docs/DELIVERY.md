@@ -28,6 +28,40 @@ and a correction of GPUI.
 `.github/workflows` runs `ci/nix-check.sh` in the minimal `nixos/nix` container, pinned by its digest. All
 tools come from Nix. It takes about half an hour, and a new push cancels the one before.
 
+### What everything costs
+
+One of these checks, `checks.<system>.speed`, notices when a change makes the application slower. It opens a
+window on a desktop without a graphics card, with 2,000 made-up messages, and starts, scrolls the list and a
+message, goes over rows, opens and closes messages, gives the window another shape, searches, writes, rests
+and reads 180 messages. A slow or busy computer must not make it fail, so it counts: how often the window and
+each of its parts are drawn, the rows made, the pages painted, the strips of them that are new to the graphics
+card, and the statements of the database. At rest there may be no frame, and next to no work. Memory may not
+grow. `workspace/speed/limits.rs` has every limit, what it means and when to change it. Only the tests are
+built with the counting.
+
+```sh
+nix build --print-build-logs .#checks.x86_64-linux.speed    # as on GitHub
+bash checks/run.sh speed                                    # with a debug build
+```
+
+The counts do not show work that is slow but not repeated. For that, the time that the thread of the window
+works is compared with a fixed sum on the same computer, with room for three times as much. So this finds
+something that became several times slower, and not a tenth.
+
+It cannot show whether a frame is ready within the 4 ms that a screen with 240 Hz leaves, because GitHub has
+neither such a screen nor a graphics card. After a change to what is drawn, try that by hand, with the
+released build and nothing else running, more than once, and with the version before for comparison:
+
+```sh
+WAYLAND_DEBUG=client nix run . -- --demo 2>&1 | python3 checks/frames.py
+```
+
+A laptop moves a program that has little to do to its slow cores, where the same frame takes up to twice as
+long. With `taskset -c` and the fast ones, one sees which part of the time is ours.
+
+Neither covers the first copy of mail from a server, the language model, or a screen reader, with which GPUI
+draws everything in each frame.
+
 ## Checks in a window
 
 ```sh
@@ -58,7 +92,7 @@ say how. A real screen reader, Orca, reads a message aloud in its own shell:
 nix develop .#a11y-test --command bash checks/run.sh accessibility/names
 ```
 
-These checks do not run on GitHub, and they cannot show what a real desktop or a real provider
+Except for `speed`, these checks do not run on GitHub, and they cannot show what a real desktop or a real provider
 does. Say which was tried.
 
 ## Home Manager
