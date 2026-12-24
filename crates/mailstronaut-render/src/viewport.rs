@@ -298,11 +298,19 @@ impl Document {
         let (origin, content_width, content_height) = self.arrange(view)?;
         let scale = f64::from(view.scale);
         let paper = Color::from_rgb8(view.paper[0], view.paper[1], view.paper[2]);
-        self.renderer.resize(view.width, view.height);
+        // What is below the end of the page is never seen, but a window is always filled.
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "The content is bounded, and the height of the view is as well."
+        )]
+        let page = (content_height * scale).ceil() as u32;
+        let height = view.height.min(page.max(view.window_height));
+        self.renderer.resize(view.width, height);
         let mut pixels = Vec::new();
         self.renderer.render_to_vec(
             |scene| {
-                let page = Rect::new(0.0, 0.0, view.width.into(), view.height.into());
+                let page = Rect::new(0.0, 0.0, view.width.into(), height.into());
                 scene.fill(
                     Fill::NonZero,
                     Affine::IDENTITY,
@@ -312,7 +320,7 @@ impl Document {
                     AntiAliasing::Disabled,
                 );
                 // The document already lays out at the scale of the window; no further zoom applies.
-                let (dom, width, height) = (&mut self.dom, view.width, view.height);
+                let (dom, width) = (&mut self.dom, view.width);
                 if view.dark {
                     let mut scene = Night::new(scene, scale, paper);
                     blitz_paint::paint_scene(&mut scene, dom, 1.0, width, height, 0, 0);
@@ -324,7 +332,7 @@ impl Document {
         );
         Ok(Frame {
             width: view.width,
-            height: view.height,
+            height,
             pixels,
             origin_x: origin.x,
             origin_y: origin.y,
@@ -380,9 +388,13 @@ impl Document {
             x: view
                 .scroll_x
                 .min((content_width - f64::from(view.width) / scale).max(0.0)),
-            y: view
+            // On whole pixels, so that a page looks the same in every raster of it.
+            y: (view
                 .scroll_y
-                .min((content_height - f64::from(view.height) / scale).max(0.0)),
+                .min((content_height - f64::from(view.height) / scale).max(0.0))
+                * scale)
+                .round()
+                / scale,
         };
         self.dom.set_viewport_scroll(origin);
         self.arranged = Some(view);

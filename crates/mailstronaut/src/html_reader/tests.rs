@@ -102,10 +102,9 @@ fn a_raster_moves_with_the_scroll_position_on_whole_pixels() {
     let tile = Tile {
         view: visible(600., 400., 2.0, 0., -900.).tile().expect("tile"),
         origin: (0.0, 500.0),
-        image: Arc::new(RenderImage::new(Vec::<image::Frame>::new())),
+        strips: Arc::default(),
         has_quote: false,
     };
     let place = visible(600., 400., 2.0, 0., -900.3).place(&tile);
-    assert_eq!(place.origin, point(px(500.), px(-200.5)));
-    assert_eq!(place.size, gpui::size(px(600.), px(1200.)));
+    assert_eq!(place, point(px(500.), px(-200.5)));
 }

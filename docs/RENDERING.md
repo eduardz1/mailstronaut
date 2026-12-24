@@ -9,7 +9,10 @@ side of it is `html_reader.rs` and `html_worker.rs`.
    embedded objects, redirects.
 3. [Blitz](https://github.com/DioxusLabs/blitz) lays it out, and AnyRender paints the part that is visible,
    with some more around it, on the CPU.
-4. The window shows the pixels like any picture, with Kit's scroll bars.
+4. The window shows the pixels like any picture, with Kit's scroll bars. They come in strips of 256 lines
+   (`html_worker/strips.rs`), because GPUI copies a picture to the graphics card in the frame that first
+   shows it, and a page at once takes longer than a frame may. A strip that did not change stays the same
+   picture, so scrolling copies only what is new.
 
 One thread owns the open page and everything Blitz made of it. It is sent the page and what is visible,
 and answers with pixels. Only the latest request counts, and an answer for a message, size or theme that

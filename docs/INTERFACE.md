@@ -127,6 +127,13 @@ of what.
   words fading on it. The mailbox is there at once and can be used. Kit slides a notice in from below,
   so this one is not seen until the letter lies on its place.
 - **At rest no frame is drawn.** Whatever moves asks for frames only until it ends.
+- **Only what changed is drawn again** (`workspace/parts.rs`): at 240 Hz a frame has 4 ms. The folders, the
+  head of the list, its rows and the open message are views of their own, and GPUI takes one that nobody
+  notified from the last frame. So whatever a part shows has to tell it of a change: the workspace does, a
+  view inside it does, and for the rest there is `follow_parts`. They stand beside each other and never in
+  each other, as GPUI draws everything inside a view that it draws. While a screen reader listens, all of
+  the window is drawn each time, because GPUI leaves the names in a part it reuses out of the tree;
+  `checks/mailbox/parts.py` compares the two pictures.
 - **Reduced motion** is a setting of the desktop, which Kit reads. What has a clock of its own, as the
   rows, the panes and the open message, asks `cx.reduce_motion()` by itself.
 

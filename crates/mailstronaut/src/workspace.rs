@@ -49,6 +49,7 @@ mod older;
 mod open;
 mod opening;
 mod panes;
+mod parts;
 mod places;
 mod priority;
 mod rail;
@@ -212,6 +213,8 @@ pub struct Workspace {
     query_generation: u64,
     entrance: entrance::Entrance,
     shift: shift::Shift,
+    parts: parts::Parts,
+    written: parts::Written,
     demo: bool,
     theme_override: Option<ThemeMode>,
     sync_session: Entity<crate::mail_sync::Session>,
@@ -363,6 +366,8 @@ impl Workspace {
             query_generation: 0,
             entrance: entrance::Entrance::new(),
             shift: shift::Shift::default(),
+            parts: parts::Parts::new(cx),
+            written: parts::Written::default(),
             demo,
             theme_override: None,
             sync_session: services.sync,
@@ -381,6 +386,7 @@ impl Workspace {
         };
         let subscriptions = this.subscribe(window, cx);
         this.subscriptions.extend(subscriptions);
+        this.subscriptions.extend(this.follow_parts(cx));
         if demo {
             this.init_demo(window, cx);
         } else {

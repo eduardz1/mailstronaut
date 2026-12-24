@@ -8,7 +8,7 @@ use std::{cell::Cell, rc::Rc, time::Instant};
 
 use gpui::component::ElementExt as _;
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, InteractiveElement as _, IntoElement,
+    AnyElement, App, Bounds, Context, Div, Empty, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, Styled, Window, div, prelude::FluentBuilder as _, px, relative,
 };
 
@@ -50,6 +50,8 @@ pub(super) struct Entrance {
     /// The message before the open one, which is seen until the open one can be.
     held: Option<Open>,
     parting: Option<Parting>,
+    /// How much of the way the pane still has to go in this frame.
+    left: Option<f32>,
     /// Where the open message is in the window.
     pane: Rc<Cell<Bounds<Pixels>>>,
 }
@@ -62,6 +64,7 @@ impl Entrance {
             list: None,
             held: None,
             parting: None,
+            left: None,
             pane: Rc::default(),
         }
     }
@@ -82,11 +85,11 @@ impl Entrance {
         self.parting = None;
     }
 
-    /// How much of the way the pane still has to go.
-    fn left(&self) -> Option<f32> {
-        let gone = self.opened?.elapsed();
+    /// Take down how far the pane is, which all of a frame has to agree on.
+    pub(super) fn follow(&mut self) {
+        let gone = self.opened.map_or(LONG, |opened| opened.elapsed());
         let moving = gone < LONG && matches!(self.coming, Some((_, Way::Pane)));
-        moving.then(|| 1. - settle(gone.as_secs_f32() / LONG.as_secs_f32()))
+        self.left = moving.then(|| 1. - settle(gone.as_secs_f32() / LONG.as_secs_f32()));
     }
 }
 
@@ -112,6 +115,7 @@ impl Workspace {
     pub(super) fn enter(&mut self, way: Way, left: Open, window: &Window, cx: &mut Context<Self>) {
         if way == Way::Pane {
             self.entrance.list = Some(Seen::now(self.list.read(cx)));
+            self.renew_before(cx);
         }
         self.entrance.open(self.open.generation, way, cx);
         self.html_reader
@@ -194,6 +198,21 @@ impl Workspace {
             && !self.html_reader.read(cx).drawn()
     }
 
+    /// Whether the open message is on its way over the list, which is seen below it.
+    pub(super) const fn enters(&self) -> bool {
+        self.entrance.left.is_some()
+    }
+
+    /// The rows that such a message goes over, where the list has already left it their room.
+    pub(super) fn rows_before(&self, cx: &App) -> AnyElement {
+        let seen = self.entrance.list.as_ref();
+        let rows = self.list.read(cx).delegate();
+        seen.map_or_else(
+            || Empty.into_any_element(),
+            |seen| seen.draw(rows, cx).into_any_element(),
+        )
+    }
+
     /// The pane of the open message, on its way over the list if there was none before.
     pub(super) fn pane(
         &self,
@@ -211,27 +230,14 @@ impl Workspace {
             // For the time when it has waited long enough.
             window.request_animation_frame();
         }
-        let Some(left) = self.entrance.left() else {
+        let Some(left) = self.entrance.left else {
             return pane.into_any_element();
         };
         window.request_animation_frame();
-        let list = if covering {
-            Some(
-                self.message_list(layout, true, window, cx)
-                    .into_any_element(),
-            )
-        } else {
-            let seen = self.entrance.list.as_ref();
-            seen.map(|seen| {
-                seen.draw(self.list.read(cx).delegate(), cx)
-                    .into_any_element()
-            })
-        };
         div()
             .relative()
             .size_full()
             .overflow_hidden()
-            .children(list)
             // The list is drawn below it, and has nothing to do with a click on it.
             .child(away(layout, left, cx).occlude().child(pane))
             .into_any_element()

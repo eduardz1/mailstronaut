@@ -16,7 +16,7 @@ use gpui::{
 use mailstronaut_render::{Link, View};
 use tokio::sync::watch;
 
-use crate::html_worker::{Action, Content, Pointer, Reply, Request};
+use crate::html_worker::{Action, Content, Pointer, Reply, Request, Strip};
 use pointer::Drag;
 use visible::{Shown, Visible, same_layout};
 
@@ -52,7 +52,7 @@ pub enum Event {
 struct Tile {
     view: View,
     origin: (f64, f64),
-    image: Arc<RenderImage>,
+    strips: Arc<[Strip]>,
     has_quote: bool,
 }
 
@@ -94,7 +94,7 @@ pub struct HtmlReader {
     // Stays on screen, moved by the scroll position, until a newer raster replaces it.
     tile: Option<Tile>,
     held: Option<Held>,
-    // Tiles no longer painted. GPUI keeps each one's texture in the sprite atlas until it is
+    // Strips no longer painted. GPUI keeps each one's texture in the sprite atlas until it is
     // dropped with a window, so `render` releases them rather than letting every switch grow it.
     retired: Vec<Arc<RenderImage>>,
     ready: bool,
@@ -234,7 +234,7 @@ impl HtmlReader {
 
     fn release(&mut self) {
         if let Some(held) = self.held.take() {
-            self.retired.push(held.tile.image);
+            self.retire(&held.tile);
         }
     }
 
@@ -344,38 +344,34 @@ impl HtmlReader {
         };
         let epoch = self.epoch;
         match result {
-            Ok(frame) => {
+            Ok((frame, strips)) => {
                 self.links = frame.links.clone();
                 self.web_images = frame.remote_images.clone();
                 self.extent = gpui::size(
                     Pixels::from(frame.content_width),
                     Pixels::from(frame.content_height),
                 );
-                if let Some(pixels) =
-                    image::RgbaImage::from_raw(frame.width, frame.height, frame.pixels)
-                {
-                    self.retire_tile();
-                    self.release();
-                    self.tile = Some(Tile {
-                        view,
-                        origin: (frame.origin_x, frame.origin_y),
-                        image: Arc::new(RenderImage::new([image::Frame::new(pixels)])),
-                        has_quote: frame.has_quote,
-                    });
-                    if serial == self.serial {
-                        self.selected_text = selected_text;
-                        if matches!(self.action, Action::Link { .. }) {
-                            self.action = Action::Paint;
-                        }
-                        if std::mem::take(&mut self.copy_pending)
-                            && self.focus.is_focused(window)
-                            && let Some(text) = &self.selected_text
-                        {
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
-                        }
+                let before = self.tile.replace(Tile {
+                    view,
+                    origin: (frame.origin_x, frame.origin_y),
+                    strips: strips.into(),
+                    has_quote: frame.has_quote,
+                });
+                if let Some(before) = before {
+                    self.retire(&before);
+                }
+                self.release();
+                if serial == self.serial {
+                    self.selected_text = selected_text;
+                    if matches!(self.action, Action::Link { .. }) {
+                        self.action = Action::Paint;
                     }
-                } else {
-                    cx.emit(Event::Failed(epoch));
+                    if std::mem::take(&mut self.copy_pending)
+                        && self.focus.is_focused(window)
+                        && let Some(text) = &self.selected_text
+                    {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
+                    }
                 }
             }
             Err(()) => cx.emit(Event::Failed(epoch)),
@@ -425,8 +421,18 @@ impl HtmlReader {
 
     fn retire_tile(&mut self) {
         if let Some(tile) = self.tile.take() {
-            self.retired.push(tile.image);
+            self.retire(&tile);
         }
+    }
+
+    /// Let go of what a tile shows and the one on the screen does not.
+    fn retire(&mut self, tile: &Tile) {
+        let kept = self.tile.as_ref().map_or(&[][..], |tile| &tile.strips);
+        let gone = tile.strips.iter().filter(|gone| {
+            let same = |kept: &Strip| Arc::ptr_eq(&kept.image, &gone.image);
+            !kept.iter().any(same)
+        });
+        self.retired.extend(gone.map(|strip| strip.image.clone()));
     }
 
     fn scroll_page(&self, direction: f32, cx: &mut Context<Self>) {
@@ -539,11 +545,11 @@ impl HtmlReader {
                     if let Some(tile) = held
                         && tile.view.dark == visible.dark
                     {
-                        visible.paint(tile, corner, window);
+                        visible.paint(&tile, corner, window);
                     }
                     return;
                 };
-                if visible.paint(tile, corner, window) && !announced {
+                if visible.paint(&tile, corner, window) && !announced {
                     cx.defer(move |cx| {
                         _ = weak.update(cx, |this, cx| {
                             if this.content.is_some() && !this.ready {

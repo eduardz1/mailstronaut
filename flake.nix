@@ -233,6 +233,7 @@
             '';
             postFixup = ''
               wrapProgram "$out/bin/mailstronaut" --set-default CANDLE_NUM_THREADS 1 \
+                --set-default MIMALLOC_PURGE_DELAY 100 \
                 --prefix LD_LIBRARY_PATH : ${pkgs.lib.makeLibraryPath (runtimeLibraries pkgs)}
             '';
             preCheck = ''
