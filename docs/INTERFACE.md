@@ -12,14 +12,41 @@ that can be shown. Import everything through `gpui_kit`.
 
 | Part | Components |
 | --- | --- |
-| Window | `Root`, `h_resizable` and `Sidebar` with Settings and the light/dark button at its foot. Each pane has a `TitleBar` of its own with what belongs to it: Compose and refresh over the folders, the search over the list, the commands of the message over the message. Only the last one has the buttons of the window. `StatusBar` appears while there is something to say. Below 1120 px the sidebar becomes a `Sheet`; below 900 px the list and the message take turns. |
-| List of mail | `List` with a `ListDelegate`, sections for "Needs attention", dates, "Matches" and "Related"; `Avatar`, `Tag`, `Label`. |
+| Window | `Root`, `h_resizable` and `Sidebar` with Settings and the light/dark button at its foot. Each pane has a `TitleBar` of its own with what belongs to it: Compose and refresh over the folders, the search over the list, the commands of the message over the message. Only the last one has the buttons of the window. `StatusBar` appears while there is something to say. Where the sidebar does not fit it becomes a `Sheet`. What stands beside what is under [Columns](#columns). |
+| List of mail | `List` with a `ListDelegate`, sections for "Needs attention", dates, the matches of a search and "Related"; `Avatar`, `Tag`, `Label`. Where several columns fit, `mailbox/columns.rs` draws the rows of the same delegate side by side, with a horizontal `Scrollbar`. Kit has no such list. |
 | Message | Blitz draws it ([RENDERING.md](RENDERING.md)). Each lies on an outlined `GroupBox`. `Toolbar`, `Separator`, `DropdownMenu`, `Attachment`, `DescriptionList`; `Textarea` for "View as plain text". |
 | Search filters | `Popover` with a `Form` of `Input` and `DatePicker`. |
 | Writing | `Select` for the sender, `Input` with a list for recipients, `Textarea` with decorations for bold, italic and links. Kit has no rich text field, so `mailstronaut-mail/src/rich.rs` keeps the marks beside the text. |
 | Settings | `Settings` with its pages, fields and outlined groups; `Form`, `Combobox`, `TimeField`, `NumberInput`, `Switch`. They take the place of the folders. Save and Discard stay outside the pages, so that a search cannot hide them. |
 | Reminders | `DropdownMenu` for the ready times, `DatePicker` with a time for others. Chrono decides what the time means, not the component. |
 | What went wrong | `Alert` while it lasts, `Notification` for what is over, `Empty` for nothing to show, `AlertDialog` before something that cannot be undone. |
+
+## Columns
+
+A tiling window manager gives the window any shape, and a wide, low one has room for mail only side by
+side. So the list is poured into columns as text is in a newspaper: down one, then on at the top of the
+next. It stays one list, with one order, one selection and one place.
+
+`Panes::fit` in `workspace/panes.rs` decides from the size of the window what stands beside what, and
+`mailbox/pour.rs` what is in a column. Both are plain arithmetic with tests.
+
+| What | When |
+| --- | --- |
+| Folders, 210 px | the window is at least 1174 px wide; else a button opens them |
+| Columns of the list, at least 340 px each | as many as fit where no message is open |
+| An open message, 624 to 900 px | first; the columns that fit beside 900 px stay, or one of 320 px beside 624 px. With less room the message has the window |
+| Subject, sender, deadline and files beside the text, 300 to 420 px | the window is lower than 640 px and 924 px are left beside the folders. An answer then stands beside the message, and in the composer the fields beside the text |
+| Rows of two lines instead of three, heads of 44 px | the window is lower than 640 px |
+
+- A column has a heading, repeated where its section goes on, and rows that share the height, so that
+  none is cut off. A section starts further down a column only with two rows under its heading, or all
+  it has.
+- Only the columns in sight are worked out, from the conversation at the top of the first one. New mail
+  does not move them, and it does not matter how long the list is.
+- The wheel turns a column at a time, and older mail is read before its columns are reached.
+- Up and Down go through the list, Left and Right to the column beside. Right from the last column goes
+  into the open message, Left comes back, and Escape closes the message.
+- One column is Kit's `List`, which scrolls. Going from one to several keeps the place.
 
 ## Rules
 

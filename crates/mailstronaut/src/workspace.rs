@@ -182,6 +182,8 @@ pub struct Workspace {
     query_cancel: CancellationToken,
     read_gate: crate::read_gate::Gate,
     list: Entity<ListState<Rows>>,
+    /// How the list is laid out in the room it has.
+    columns: Entity<crate::mailbox::Columns>,
     conversation: Entity<Conversation>,
     /// The scroll position of the open conversation.
     page: ScrollHandle,
@@ -342,6 +344,7 @@ impl Workspace {
             lifetime,
             query_cancel: CancellationToken::new(),
             read_gate,
+            columns: cx.new(|cx| crate::mailbox::Columns::new(list.clone(), cx)),
             list,
             conversation,
             page,

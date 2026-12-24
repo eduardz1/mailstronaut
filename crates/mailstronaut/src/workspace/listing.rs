@@ -108,18 +108,17 @@ impl Workspace {
     }
 
     fn page_status(&self, count: usize, cx: &App) -> String {
-        let more = if self.browse.more { "+" } else { "" };
         let rows = self.list.read(cx).delegate();
         let related = rows.related.len();
-        if self.query.trim().is_empty() && self.filter.is_empty() {
+        if (self.query.trim().is_empty() && self.filter.is_empty()) || count > 0 {
+            // The heading of the list says how many matches there are.
             String::new()
-        } else if count == 0 && related > 0 {
+        } else if related > 0 {
             format!("No mail with these words, {related} related")
-        } else if count == 0 && rows.relating {
+        } else if rows.relating {
             "Searching…".into()
         } else {
-            let matches = if count == 1 { "match" } else { "matches" };
-            format!("{count}{more} {matches}")
+            String::new()
         }
     }
 
@@ -375,6 +374,7 @@ impl Workspace {
             crate::mailbox::replace(list, Vec::new(), window, cx);
             list.scroll_to_item(IndexPath::new(0), gpui::ScrollStrategy::Top, window, cx);
         });
+        self.columns.update(cx, crate::mailbox::Columns::restart);
     }
 
     pub(super) fn load_more_rows(&mut self, window: &Window, cx: &Context<Self>) {

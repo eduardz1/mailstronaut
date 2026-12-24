@@ -8,7 +8,7 @@ use mailstronaut_mail::imap::FlagChange;
 use std::{fmt::Write as _, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
-use super::{ReaderMode, View, Workspace, invitation, translate};
+use super::{Panes, ReaderMode, View, Workspace, invitation, translate};
 use crate::notices::say;
 
 /// Images on the web that the open message shows.
@@ -59,7 +59,8 @@ impl Workspace {
             let another = self.conversation.update(cx, |conversation, cx| {
                 conversation.show(row.clone(), handle, window, cx)
             });
-            if another {
+            // Beside its subject and the other messages, the page is only this one.
+            if another || Panes::of(window).about.is_some() {
                 self.page.set_offset(gpui::Point::default());
             } else {
                 self.page.scroll_to_top_of_item(self.open_place(row.id, cx));

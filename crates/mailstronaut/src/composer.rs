@@ -52,6 +52,9 @@ gpui::actions!(
     ]
 );
 
+/// A message is written no wider than it is read.
+const SHEET: gpui::Pixels = px(860.);
+
 /// Emitted when the editor closes after an outcome the mailbox should report.
 pub enum Event {
     Closed(SharedString),
@@ -491,10 +494,17 @@ impl Composer {
 
 impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let narrow = Panes::of(window) == Panes::One;
+        let panes = Panes::of(window);
+        let narrow = panes.single();
+        let beside = panes.about.is_some() && !self.inline;
+        // Writing in a short window that is not wide takes the place of the drafts.
+        let lists = panes.list > 0 || self.draft.is_none();
         let main = self.draft.as_ref().map_or_else(
             || self.placeholder(cx).into_any_element(),
             |draft| {
+                if beside {
+                    return self.editor_beside(draft, lists, cx).into_any_element();
+                }
                 let editor = self.editor(draft, cx);
                 if self.inline || narrow {
                     return editor.into_any_element();
@@ -507,7 +517,7 @@ impl Render for Composer {
                     .child(
                         div()
                             .size_full()
-                            .max_w(px(860.))
+                            .max_w(SHEET)
                             .mx_auto()
                             .overflow_hidden()
                             .rounded(cx.theme().radius_lg)
@@ -551,6 +561,8 @@ impl Render for Composer {
                         .flex_col()
                         .child(self.lists_button(cx))
                         .child(div().flex_1().min_h_0().child(main))
+                } else if beside && !lists {
+                    view.child(main)
                 } else {
                     view.child(
                         h_resizable("composer-panes")

@@ -209,7 +209,8 @@ fn rows_are_listed_under_how_long_ago_they_came_except_in_a_search() {
     assert_eq!(offsets, [SECTION_HEIGHT, older, older + ROW_HEIGHT]);
     rows.searching = true;
     rows.set_dates();
-    assert!(!rows.has_headings() && rows.sections() == 1);
+    assert!(rows.has_headings() && rows.sections() == 1);
+    assert_eq!(rows.matches(), format!("{} matches", rows.items.len()));
 }
 
 #[test]

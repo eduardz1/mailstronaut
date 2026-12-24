@@ -68,6 +68,7 @@ A [Flatpak](flatpak/README.md) can be built from this repository. It is not publ
 | Ctrl+Enter | send |
 | Ctrl+B, Ctrl+I, Ctrl+U | bold, italic, underline; "- " and "1. " begin a list |
 | Shift+Up, Shift+Down, Ctrl+A | choose several conversations, as Ctrl and Shift with a click do |
+| Left, Right | the column beside, and into the open message and back |
 | Ctrl+1, Ctrl+2, Ctrl+3 | inbox, drafts, reminders |
 | Ctrl+R | check for mail |
 | Ctrl+Q | quit, also when the window is set to leave it running |

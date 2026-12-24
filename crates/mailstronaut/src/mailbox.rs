@@ -1,8 +1,10 @@
 //! The list of conversations. Selecting one does not mark it as read.
 
 pub mod cells;
+mod columns;
 pub mod dates;
 mod delegate;
+mod pour;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -19,9 +21,12 @@ use mailstronaut_search::excerpt::BodyExcerpt;
 
 use crate::faces::Faces;
 
+pub use columns::{COLUMN, Columns};
 use dates::{date_heading, mailbox_today};
 
 const ROW_HEIGHT: Pixels = px(80.);
+/// Without the first words of the message, where the window is short.
+const COMPACT_ROW_HEIGHT: Pixels = px(54.);
 
 const SECTION_HEIGHT: Pixels = px(36.);
 
@@ -217,6 +222,8 @@ pub struct Rows {
     /// Whether the user asked for every conversation that needs attention.
     pub show_all_priority: bool,
     pub loading: bool,
+    /// Rows leave out the first words of the message.
+    pub compact: bool,
     pub searching: bool,
     pub indexing_words: bool,
     /// Mail is being fetched, so an empty list is probably only empty for now.
@@ -371,20 +378,29 @@ impl Rows {
         !self.related.is_empty() && !self.more
     }
 
+    const fn row_height(&self) -> Pixels {
+        if self.compact {
+            COMPACT_ROW_HEIGHT
+        } else {
+            ROW_HEIGHT
+        }
+    }
+
     fn positions(&self) -> impl Iterator<Item = (&Row, Pixels)> {
         let header = if self.has_headings() {
             SECTION_HEIGHT
         } else {
             px(0.)
         };
+        let height = self.row_height();
         let mut y = px(0.);
         (0..self.sections()).flat_map(move |section| {
             let first = y + header;
             let rows = self.section(section);
-            y = first + ROW_HEIGHT * rows.len();
+            y = first + height * rows.len();
             rows.iter()
                 .enumerate()
-                .map(move |(row, item)| (item, first + ROW_HEIGHT * row))
+                .map(move |(row, item)| (item, first + height * row))
         })
     }
 
@@ -393,7 +409,7 @@ impl Rows {
             return None;
         }
         self.positions()
-            .find(|(_, y)| *y + ROW_HEIGHT > -offset)
+            .find(|(_, y)| *y + self.row_height() > -offset)
             .map(|(row, y)| (row.clone(), -offset - y))
     }
 
@@ -425,7 +441,19 @@ impl Rows {
     /// The list gives every section the first one's header height, so either all of them have
     /// a heading or none does.
     const fn has_headings(&self) -> bool {
-        !self.priority.rows.is_empty() || !self.dates.is_empty() || self.shows_related()
+        !self.priority.rows.is_empty()
+            || !self.dates.is_empty()
+            || self.shows_related()
+            || (self.searching && !self.items.is_empty())
+    }
+
+    /// The heading over what a search found.
+    fn matches(&self) -> String {
+        let more = if self.more { "+" } else { "" };
+        match self.items.len() {
+            1 if !self.more => "1 match".into(),
+            count => format!("{count}{more} matches"),
+        }
     }
 
     pub fn row(&self, index: IndexPath) -> Option<&Row> {
@@ -442,6 +470,11 @@ impl Rows {
         self.dates
             .get(group)
             .map_or(&self.items[..], |(_, rows)| &self.items[rows.clone()])
+    }
+
+    /// How many conversations each section has.
+    fn lengths(&self) -> impl Iterator<Item = usize> {
+        (0..self.sections()).map(|section| self.section(section).len())
     }
 
     /// Where a conversation is listed.
@@ -467,6 +500,24 @@ pub fn cut_group<T>(items: &mut Vec<T>, limit: usize, show_all: bool) -> bool {
         items.truncate(limit);
     }
     more
+}
+
+/// Give rows the height that suits the window, without moving what is in sight.
+fn set_compact(list: &mut ListState<Rows>, compact: bool) {
+    if list.delegate().compact == compact {
+        return;
+    }
+    let mut offset = list.scroll_handle().offset();
+    let anchor = list.delegate().anchor(offset.y);
+    list.delegate_mut().compact = compact;
+    if let Some((row, _)) = anchor
+        && let Some(y) = list
+            .delegate()
+            .anchored_offset((row, px(0.)), &HashMap::new())
+    {
+        offset.y = y;
+        list.scroll_handle().set_offset(offset);
+    }
 }
 
 /// Keep passive selection by group, without scrolling or confirming it.

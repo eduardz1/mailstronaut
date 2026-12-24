@@ -50,41 +50,48 @@ impl Workspace {
                     .role(Role::Note)
                     .aria_label(format!("{}. {reasons}", note.headline))
                     .flex_1()
-                    .min_w_0()
+                    .min_w(super::reader::NOTICE)
                     .child(Label::new(note.headline).truncate().text_sm().font_medium())
                     .tooltip(move |window, cx| Tooltip::new(reasons.clone()).build(window, cx)),
             )
+            // Together, on the next line if need be.
             .child(
-                self.remind_menu(
-                    Button::new("attention-remind")
-                        .ghost()
-                        .small()
-                        .label("Remind me"),
-                    cx,
-                ),
-            )
-            .when(dated, |view| {
-                view.child(
-                    Button::new("correct-deadline")
-                        .ghost()
-                        .small()
-                        .label("Change date")
-                        .accessibility_label("Correct deadline")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.correct_deadline(window, cx);
-                        })),
-                )
-            })
-            .child(
-                Button::new("dismiss-attention")
-                    .ghost()
-                    .small()
-                    .icon(IconName::Check)
-                    .accessibility_label("Does not need attention")
-                    .tooltip("Does not need attention")
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.dismiss_priority(message, window, cx);
-                    })),
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .child(
+                        self.remind_menu(
+                            Button::new("attention-remind")
+                                .ghost()
+                                .small()
+                                .label("Remind me"),
+                            cx,
+                        ),
+                    )
+                    .when(dated, |view| {
+                        view.child(
+                            Button::new("correct-deadline")
+                                .ghost()
+                                .small()
+                                .label("Change date")
+                                .accessibility_label("Correct deadline")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.correct_deadline(window, cx);
+                                })),
+                        )
+                    })
+                    .child(
+                        Button::new("dismiss-attention")
+                            .ghost()
+                            .small()
+                            .icon(IconName::Check)
+                            .accessibility_label("Does not need attention")
+                            .tooltip("Does not need attention")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.dismiss_priority(message, window, cx);
+                            })),
+                    ),
             ),
         )
     }

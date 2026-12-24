@@ -12,12 +12,15 @@ use gpui::component::{
     toolbar::Toolbar,
 };
 use gpui::{
-    Context, Focusable as _, IntoElement, ParentElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    Context, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use mailstronaut_core::store::drafts::Draft;
 
 use super::{Activity, Composer, Event, recipients};
+
+/// Beside everything in a message.
+const MARGIN: gpui::Pixels = px(24.);
 
 impl Composer {
     pub(super) fn toggle_copies(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -120,7 +123,7 @@ impl Composer {
         div()
             .flex()
             .items_center()
-            .px_6()
+            .px(MARGIN)
             .min_h_11()
             .border_b_1()
             .border_color(cx.theme().border)
@@ -190,12 +193,81 @@ impl Composer {
             })
     }
 
+    /// The message with everything about it above its text.
     pub(super) fn editor(&self, draft: &Draft, cx: &Context<Self>) -> impl IntoElement {
         div()
             .size_full()
             .flex()
             .flex_col()
             .child(self.fields(cx))
+            .child(self.writing(draft, cx))
+            .when(!draft.attachments.is_empty(), |view| {
+                view.child(
+                    div()
+                        .flex_none()
+                        .px(MARGIN)
+                        .py_2()
+                        .child(self.attachments(draft, cx)),
+                )
+            })
+            .child(self.foot(cx))
+    }
+
+    /// The same where the window is short: the text has all of the height, as it does when one
+    /// reads.
+    pub(super) fn editor_beside(
+        &self,
+        draft: &Draft,
+        lists: bool,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        div()
+            .size_full()
+            .flex()
+            .child(
+                div()
+                    .id("composer-fields")
+                    .flex_none()
+                    .w(px(330.))
+                    .h_full()
+                    .overflow_y_scroll()
+                    .border_r_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().sidebar)
+                    .when(!lists, |view| view.child(self.lists_button(cx)))
+                    .child(self.fields(cx))
+                    .when(!draft.attachments.is_empty(), |view| {
+                        view.child(div().px(MARGIN).py_3().child(self.attachments(draft, cx)))
+                    }),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .max_w(super::SHEET)
+                            .flex()
+                            .flex_col()
+                            .child(self.writing(draft, cx)),
+                    )
+                    .child(self.foot(cx)),
+            )
+    }
+
+    /// The text, and a way to the earlier message that is sent below it.
+    fn writing(&self, draft: &Draft, cx: &Context<Self>) -> impl IntoElement {
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
             .child(
                 div()
                     .flex_1()
@@ -206,7 +278,7 @@ impl Composer {
             )
             .when(!draft.content.quote.is_empty(), |view| {
                 view.child(
-                    div().flex_none().px_6().py_1().child(
+                    div().flex_none().px(MARGIN).py_1().child(
                         Button::new("unfold-quote")
                             .outline()
                             .xsmall()
@@ -220,24 +292,16 @@ impl Composer {
                     ),
                 )
             })
-            .when(!draft.attachments.is_empty(), |view| {
-                view.child(
-                    div()
-                        .flex_none()
-                        .px_6()
-                        .py_2()
-                        .child(self.attachments(draft, cx)),
-                )
-            })
-            .child(
-                div()
-                    .flex_none()
-                    .px_5()
-                    .py_2()
-                    .border_t_1()
-                    .border_color(cx.theme().border)
-                    .child(self.actions(cx)),
-            )
+    }
+
+    fn foot(&self, cx: &Context<Self>) -> impl IntoElement {
+        div()
+            .flex_none()
+            .px_5()
+            .py_2()
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .child(self.actions(cx))
     }
 
     /// Move the earlier message into the text, where it can be read and answered in pieces.
