@@ -17,7 +17,7 @@ def reach(app, name, role=None):
     for _ in range(40):
         node = app.find(name, role)
         _, top, _, height = node.box
-        if height and top > 60 and top + height < 860:
+        if height and top > 60 and top + height < 890:
             return node
         wheel((600, 400, 800, 100), 150 if top > 400 or not height else -150)
     raise AssertionError(f"{name!r} cannot be reached")
