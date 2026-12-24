@@ -26,6 +26,10 @@ def folder_of(words):
 
 with App() as app:
     app.arrived()
+    # A message found to be urgent goes to the top, away from where a click is meant for it.
+    wait("all unread mail to be judged", lambda: not query(
+        "SELECT 1 FROM effective_memberships s JOIN folders f ON f.id=s.folder_id LEFT JOIN analysis a ON a.message_id=s.message_id "
+        "WHERE f.name='INBOX' AND s.seen=0 AND a.message_id IS NULL"), 30)
     size("948x572")
     app.rows()
     first, second, third = [row for row in app.all(role=ROW) if row.name][1:4]
