@@ -68,6 +68,11 @@ impl Workspace {
         let left = self.put_aside(conversation);
         self.open.row = Some(row.clone());
         self.enter(way, left, window, cx);
+        if self.covers_list(Layout::of(window), cx) && !self.answering(cx) {
+            // The list is out of sight, and what one types is for the message.
+            self.html_reader
+                .update(cx, |reader, cx| reader.focus(window, cx));
+        }
         let generation = self.open.generation;
         let revision = self.declaration.revision();
         self.read_gate.clicked(revision, generation);

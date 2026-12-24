@@ -183,6 +183,10 @@ impl HtmlReader {
         }
     }
 
+    pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+    }
+
     pub fn show(&mut self, content: Arc<Content>, epoch: u64, cx: &mut Context<Self>) {
         self.leave(cx);
         self.content = Some(content);

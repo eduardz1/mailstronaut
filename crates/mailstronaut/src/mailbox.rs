@@ -262,21 +262,15 @@ impl Rows {
 
     /// What to read once `left` have left the list: the next conversation, else the previous.
     pub fn neighbour(&self, left: &[Row]) -> Option<IndexPath> {
-        let places = || {
-            (0..self.sections()).flat_map(|section| {
-                (0..self.section(section).len())
-                    .map(move |row| IndexPath::new(row).section(section))
-            })
-        };
         let gone = |place: &IndexPath| {
             self.row(*place)
                 .is_some_and(|row| left.iter().any(|gone| gone.same_group(row)))
         };
-        let here = places().position(|place| gone(&place))?;
-        places()
+        let here = self.places().position(|place| gone(&place))?;
+        self.places()
             .skip(here)
             .find(|place| !gone(place))
-            .or_else(|| places().take(here).filter(|place| !gone(place)).last())
+            .or_else(|| self.places().take(here).filter(|place| !gone(place)).last())
     }
 
     /// The row before or after this one, as they are listed.

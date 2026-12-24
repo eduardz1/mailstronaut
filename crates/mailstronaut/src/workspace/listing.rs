@@ -270,8 +270,13 @@ impl Workspace {
                         this.find_related(window, cx);
                         this.show_page(page, window, cx);
                     }
-                    Ok(Err(error)) => this.status = error,
-                    Err(_) => this.status = "Local query interrupted.".into(),
+                    failed => {
+                        this.found.clear();
+                        this.status = match failed {
+                            Ok(Err(error)) => error,
+                            _ => "Local query interrupted.".into(),
+                        };
+                    }
                 }
                 cx.notify();
             });

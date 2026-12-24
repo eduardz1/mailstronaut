@@ -4,6 +4,8 @@
 //! it in a tall one, over it where neither fits. In the same way the facts of a message stand
 //! beside its letter where that leaves the letter wide enough, and over it otherwise.
 
+use std::ops::Range;
+
 use gpui::component::{
     Disableable as _, IconName, Placement, Sizable as _, TitleBar, WindowExt as _,
     button::{Button, ButtonVariants as _},
@@ -20,8 +22,12 @@ use crate::mailbox::Shape;
 
 /// The folders with their names.
 pub const NAMES: Pixels = px(210.);
-/// The column with the facts of a message, or with the fields of one being written.
+/// The column with the facts of a message.
 pub const FACTS: Pixels = px(264.);
+/// The one with the fields of a message being written, whose text needs less width than a letter.
+pub const FIELDS: Pixels = px(340.);
+/// An answer beside its letter. With less, the buttons over it do not fit.
+pub const ANSWER: Range<Pixels> = px(420.)..px(900.);
 /// The list above an open message.
 pub const LIST_ABOVE: Pixels = px(300.);
 /// In a narrower window the folders are a menu.
@@ -116,7 +122,7 @@ impl Layout {
     /// How wide an answer beside its letter is at first: half of the room, as long as its lines
     /// do not get too long to read.
     pub fn answer(self) -> Pixels {
-        (self.reader / 2.).clamp(px(420.), px(620.))
+        (self.reader / 2.).clamp(ANSWER.start, px(620.))
     }
 
     /// The space around a message. In a narrow window mail needs the width more.

@@ -32,7 +32,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::conversation::Conversation;
 use crate::mailbox::Rows;
-pub use panes::{FACTS, Folders, Layout, Opened};
+pub use panes::{ANSWER, FACTS, FIELDS, Folders, Layout, Opened};
 
 mod arrivals;
 mod attachments;
@@ -285,11 +285,6 @@ impl Workspace {
         });
         let follow_faces = Self::follow_faces(&services.faces, &list, window, cx);
         let conversation = Self::conversation(&runtime, cx);
-        let mode = if demo {
-            ReaderMode::Html
-        } else {
-            ReaderMode::Text
-        };
         let mut read_gate = crate::read_gate::Gate::default();
         read_gate.visibility(window.is_window_active());
         let lifetime = CancellationToken::new();
@@ -345,7 +340,7 @@ impl Workspace {
             query_cancel: CancellationToken::new(),
             read_gate,
             list,
-            open: open::Open::new(0, mode, conversation),
+            open: open::Open::new(0, conversation),
             page,
             facts: ScrollHandle::new(),
             replying: None,

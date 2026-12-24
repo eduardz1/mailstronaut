@@ -23,7 +23,7 @@ use mailstronaut_core::store::drafts::Draft;
 use super::{Activity, Composer, Event, recipients};
 use crate::{
     scene::Scene,
-    workspace::{Layout, Opened},
+    workspace::{FIELDS, Layout, Opened},
 };
 
 impl Composer {
@@ -354,7 +354,7 @@ impl Composer {
                     div()
                         .id("message-fields")
                         .flex_none()
-                        .w(px(340.))
+                        .w(FIELDS)
                         .h_full()
                         .overflow_y_scroll()
                         .child(self.fields(true, cx))
