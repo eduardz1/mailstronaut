@@ -72,6 +72,11 @@ impl Workspace {
         };
         let revision = self.declaration.revision();
         let generation = self.open.generation;
+        // The list can be read again, and then without them, before all are on their way.
+        let leaving: Vec<_> = requests.iter().map(|(row, ..)| row.clone()).collect();
+        let rows = self.list.read(cx).delegate();
+        let next = rows.neighbour(&leaving);
+        let next = next.and_then(|place| rows.row(place)).cloned();
         // The hold is stored with the move: IDLE can start a sync pass at any moment, and
         // opening a message is usually what makes it happen.
         let not_before = chrono::Utc::now()
@@ -110,7 +115,7 @@ impl Workspace {
                     |(moved, error)| (moved, error.map(|error| error.to_string())),
                 );
                 if !moved.is_empty() {
-                    this.leave_moved(&moved, current, window, cx);
+                    this.leave_moved(&moved, next, current, window, cx);
                     this.after_move(&moved, &label, window, cx);
                 }
                 if let Some(failure) = failure {
@@ -129,6 +134,7 @@ impl Workspace {
     fn leave_moved(
         &mut self,
         moved: &[Row],
+        next: Option<Row>,
         current: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -140,13 +146,13 @@ impl Workspace {
         };
         let list = self.list.read(cx);
         let rows = list.delegate();
-        let next = rows.neighbour(moved);
-        let row = next.and_then(|place| rows.row(place)).cloned();
+        let place = rows.neighbour(moved);
+        let row = place.and_then(|place| rows.row(place)).cloned().or(next);
         let highlighted = self.chosen(cx).iter().any(left);
         let open = current && self.open.row.as_ref().is_some_and(left);
         let next = match &self.open.row {
             Some(still) if moved.len() > 1 && !open => rows.place(still),
-            _ => next,
+            _ => row.as_ref().and_then(|row| rows.place(row)),
         };
         if open || highlighted {
             self.list
