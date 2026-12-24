@@ -113,14 +113,26 @@ for key in ("one", "two"):
 client.logout()
 PY
 
+# One message comes between the first cycle, whose connection has just been closed, and the watcher.
+{
+  python3 - "$dovecot_root/dovecot.log" <<'PY'
+import pathlib, re, sys, time
+end = time.monotonic() + 60
+while not re.search("Disconnected: Connection closed .*body_count=3", pathlib.Path(sys.argv[1]).read_text()):
+    if time.monotonic() > end:
+        sys.exit("the first cycle did not fetch the inbox")
+    time.sleep(0.003)
+PY
+  message between
+} &
 start initial
-await 'first cycle cached the inbox' 60 3 'SELECT count(*) FROM messages'
+await 'mail from before the first IDLE was found' 15 4 'SELECT count(*) FROM messages'
 await 'fetching left the mail unread' 5 0 'SELECT count(*) FROM memberships WHERE seen=1'
 # The watcher connects after the first good cycle; give it time to reach IDLE.
 sleep 2
 
 message delta
-await 'IDLE brought a new delivery' 15 4 'SELECT count(*) FROM messages'
+await 'IDLE brought a new delivery' 15 5 'SELECT count(*) FROM messages'
 [[ $(server_flags INBOX marker-delta) != *S* ]]
 printf '%s\n' 'OK: the IDLE-triggered fetch left the server copy unread'
 # The row is drawn when the cycle finishes, just after the database has it.
@@ -143,7 +155,7 @@ sleep 1
 other_client seen marker-alpha
 await 'IDLE brought a Seen flag set by another client' 15 1 'SELECT count(*) FROM memberships WHERE seen=1'
 other_client expunge marker-bravo
-await 'IDLE brought an expunge by another client' 15 3 "$inbox_count"
+await 'IDLE brought an expunge by another client' 15 4 "$inbox_count"
 
 # One connection is watching and nothing is happening: this must cost almost nothing.
 ticks() { awk '{print $14 + $15}' "/proc/$app/stat"; }
@@ -156,11 +168,11 @@ dovecot_stop
 message echo
 sleep 3
 dovecot_start
-await 'reconnecting found mail delivered during the outage' 120 4 "$inbox_count"
+await 'reconnecting found mail delivered during the outage' 120 5 "$inbox_count"
 # And the new connection is itself watching.
 sleep 2
 message foxtrot
-await 'IDLE resumed after the reconnect' 15 5 "$inbox_count"
+await 'IDLE resumed after the reconnect' 15 6 "$inbox_count"
 sleep 2
 capture reconnected
 close_window

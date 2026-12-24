@@ -255,14 +255,12 @@ const fn failed(
     )
 }
 
-/// Keep an IDLE connection open on the inbox, and reconnect it when it fails. A
-/// reconnect may have missed anything, so it always asks for one cycle.
+/// Keep an IDLE connection open on the inbox, and reconnect it when it fails.
 async fn watch(access: Access, account: Account, wake: Arc<Notify>, cancel: CancellationToken) {
     let mut retry = FIRST_RETRY;
-    let mut reconnected = false;
     loop {
         let began = Instant::now();
-        match watch_connection(&access, &account, &wake, reconnected, &cancel).await {
+        match watch_connection(&access, &account, &wake, &cancel).await {
             Ok(()) => {
                 // No IDLE on this server: polling is the whole story, and this task
                 // stays parked so that the account loop does not start another.
@@ -286,7 +284,6 @@ async fn watch(access: Access, account: Account, wake: Arc<Notify>, cancel: Canc
             () = tokio::time::sleep(retry) => {}
         }
         retry = next_retry(retry);
-        reconnected = true;
     }
 }
 
@@ -295,7 +292,6 @@ async fn watch_connection(
     access: &Access,
     account: &Account,
     wake: &Notify,
-    reconnected: bool,
     cancel: &CancellationToken,
 ) -> Result<(), SyncFailure> {
     let inbox = account.inbox();
@@ -303,18 +299,15 @@ async fn watch_connection(
     if !connection.supports("IDLE") {
         return Ok(());
     }
-    if reconnected {
-        wake.notify_one();
-    }
     let mut last = None;
     loop {
         let position = connection
             .examine(inbox, cancel)
             .await
             .map_err(SyncFailure::from_imap)?;
-        // A change between two IDLE periods produces no notification, but it does
-        // move the folder's position. The first look has nothing to compare with.
-        if last.is_some_and(|last| last != position) {
+        // The server tells of what happens after this look, and a cycle fetches what came
+        // before it. Only a folder which is as it was at the last look needs none.
+        if last != Some(position) {
             wake.notify_one();
         }
         last = Some(position);
@@ -328,8 +321,7 @@ async fn watch_connection(
                 cancel
                     .run_until_cancelled(tokio::time::sleep(COALESCE))
                     .await;
-                wake.notify_one();
-                // The folder is expected to differ now: this change has been reported.
+                // A change of a flag does not show in the position.
                 last = None;
             }
         }
