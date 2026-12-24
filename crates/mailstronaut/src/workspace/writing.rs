@@ -122,7 +122,8 @@ impl Workspace {
         self.replying.as_ref().is_some_and(|reply| {
             self.composer.read(cx).holds(&reply.draft)
                 && self
-                    .selected
+                    .open
+                    .row
                     .as_ref()
                     .is_some_and(|open| open.same_group(&reply.row))
         })
@@ -144,7 +145,7 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(row) = self.selected.clone() else {
+        let Some(row) = self.open.row.clone() else {
             return;
         };
         let account = row.account.clone();
@@ -169,8 +170,8 @@ impl Workspace {
             return;
         }
         let (Some(row), Some(message), Some(config)) = (
-            self.selected.as_ref(),
-            self.opened_message.as_ref(),
+            self.open.row.as_ref(),
+            self.open.message.as_ref(),
             self.declaration.active(),
         ) else {
             return;
@@ -182,7 +183,8 @@ impl Workspace {
             Ok(draft) => {
                 let message = (kind == Kind::Forward).then(|| message.clone());
                 let on_server = self
-                    .opened_omitted
+                    .open
+                    .omitted
                     .as_ref()
                     .map_or(0, |omitted| omitted.attachments.len());
                 self.replying = Some(Replying {

@@ -21,25 +21,27 @@ impl Workspace {
     /// What the message wants, in one line, with what can be done about it beside it. The
     /// reasons quote untrusted mail, so they are plain text and only ever a quotation.
     pub(super) fn attention(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
-        let row = self.selected.as_ref()?;
+        let row = self.open.row.as_ref()?;
         let rows = self.list.read(cx).delegate();
         let today = crate::mailbox::dates::mailbox_today(&rows.time_zone);
         let note = crate::mail_priority::note(
-            self.opened_analysis.as_ref(),
-            self.corrected_deadline.as_ref(),
+            self.open.analysis.as_ref(),
+            self.open.corrected.as_ref(),
             today,
         )?;
-        let dated = self.corrected_deadline.is_some()
+        let dated = self.open.corrected.is_some()
             || self
-                .opened_analysis
+                .open
+                .analysis
                 .as_ref()
                 .is_some_and(|analysis| !analysis.deadlines.is_empty());
         let day = self
-            .corrected_deadline
+            .open
+            .corrected
             .as_ref()
             .map(|saved| saved.date)
             .or_else(|| {
-                crate::mail_priority::shown_deadline(self.opened_analysis.as_ref()?)
+                crate::mail_priority::shown_deadline(self.open.analysis.as_ref()?)
                     .filter(|shown| shown.ends_at.is_some())
                     .map(|shown| shown.date)
             });
@@ -79,7 +81,7 @@ impl Workspace {
                         Button::new("correct-deadline")
                             .ghost()
                             .small()
-                            .label("Change date")
+                            .label("Edit date")
                             .accessibility_label("Correct deadline")
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.correct_deadline(window, cx);
@@ -102,21 +104,22 @@ impl Workspace {
     }
 
     fn correct_deadline(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(row), Some(store)) = (&self.selected, self.handle()) else {
+        let (Some(row), Some(store)) = (&self.open.row, self.handle()) else {
             return;
         };
         let value = self
-            .corrected_deadline
+            .open
+            .corrected
             .as_ref()
             .map(|saved| (saved.date, saved.time))
             .or_else(|| {
-                let analysis = self.opened_analysis.as_ref()?;
+                let analysis = self.open.analysis.as_ref()?;
                 crate::mail_priority::shown_deadline(analysis).map(|shown| (shown.date, shown.time))
             });
         let Some((date, time)) = value else {
             return;
         };
-        let zone = self.corrected_deadline.as_ref().map_or_else(
+        let zone = self.open.corrected.as_ref().map_or_else(
             || self.list.read(cx).delegate().time_zone.clone(),
             |saved| saved.zone.clone(),
         );
@@ -139,7 +142,7 @@ impl Workspace {
             picker.update(cx, |picker, cx| picker.set_date_time(local, window, cx));
         }
 
-        let (generation, revision) = (self.reading_generation, self.declaration.revision());
+        let (generation, revision) = (self.open.generation, self.declaration.revision());
         let (account, message) = (row.account.clone(), row.id);
         let workspace = cx.entity().downgrade();
         window.open_alert_dialog(cx, move |dialog, _, _| {
@@ -187,7 +190,7 @@ impl Workspace {
                         return false;
                     }
                     _ = workspace.update(cx, |workspace, cx| {
-                        if generation == workspace.reading_generation
+                        if generation == workspace.open.generation
                             && revision == workspace.declaration.revision()
                         {
                             workspace.save_deadline(store.clone(), edit, window, cx);
@@ -205,7 +208,7 @@ impl Workspace {
         window: &Window,
         cx: &Context<Self>,
     ) {
-        let (generation, revision) = (self.reading_generation, self.declaration.revision());
+        let (generation, revision) = (self.open.generation, self.declaration.revision());
         let job = self
             .runtime
             .spawn(async move { store.correct_deadline(edit).await });
@@ -214,10 +217,10 @@ impl Workspace {
             _ = this.update_in(cx, |this, window, cx| {
                 match result {
                     Ok(Ok(corrected)) => {
-                        if generation == this.reading_generation
+                        if generation == this.open.generation
                             && revision == this.declaration.revision()
                         {
-                            this.corrected_deadline = Some(corrected);
+                            this.open.corrected = Some(corrected);
                         }
                         this.refresh_rows(window, cx);
                     }

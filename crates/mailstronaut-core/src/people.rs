@@ -102,6 +102,20 @@ pub fn typed(text: &str, cursor: usize) -> Range<usize> {
     from..(from + part.trim().len())
 }
 
+/// Every recipient in a field, as it is written there.
+#[must_use]
+pub fn listed(text: &str) -> Vec<&str> {
+    let (mut found, mut cursor) = (Vec::new(), 0);
+    loop {
+        let range = typed(text, cursor);
+        found.extend(Some(&text[range.clone()]).filter(|person| !person.is_empty()));
+        let Some(comma) = text[range.end..].find(',') else {
+            return found;
+        };
+        cursor = range.end + comma + 1;
+    }
+}
+
 /// The best matches for the recipient being typed, leaving out people the field already names.
 /// `people` is expected in order of preference, which is kept.
 #[must_use]
@@ -161,6 +175,19 @@ mod tests {
 
     fn person(name: &str, address: &str) -> Person {
         Person::new(Some(name), address).expect("valid synthetic person")
+    }
+
+    #[test]
+    fn a_field_is_read_as_the_people_in_it() {
+        assert_eq!(
+            listed(r#""Lovelace, Ada" <ada@example.test>, bob@example.test ,, Cy, "#),
+            [
+                r#""Lovelace, Ada" <ada@example.test>"#,
+                "bob@example.test",
+                "Cy"
+            ]
+        );
+        assert_eq!(listed(" "), [""; 0]);
     }
 
     #[test]

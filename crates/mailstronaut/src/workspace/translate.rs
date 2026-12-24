@@ -72,13 +72,13 @@ enum Progress {
 
 impl Workspace {
     fn translation(&self) -> Option<Arc<Translation>> {
-        (!self.demo && self.reader_mode == ReaderMode::Html && self.body.is_empty())
+        (!self.demo && self.open.mode == ReaderMode::Html && self.open.body.is_empty())
             .then(|| Translation::shared(self.runtime.handle()))
     }
 
     /// The language of the open message, and those it can be read in, the preferred one first.
     pub(super) fn readable_in(&self) -> Option<(&'static str, Vec<String>)> {
-        let from = self.reading.language?;
+        let from = self.open.reading.language?;
         let mut targets = self.translation()?.targets(from);
         let preferred = self
             .declaration
@@ -92,16 +92,17 @@ impl Workspace {
     /// Whether the line about the language of the message is there. Mail in the reader's own
     /// language has none.
     pub(super) fn offers_translation(&self) -> bool {
-        self.reading.translated.is_some()
+        self.open.reading.translated.is_some()
             || self.declaration.active().is_some_and(|config| {
-                self.reading.language != Some(crate::translation::reading_language(config).as_str())
+                self.open.reading.language
+                    != Some(crate::translation::reading_language(config).as_str())
             })
     }
 
     /// One line above the message: which language it is in, and a way to read it in another.
     pub(super) fn translate_line(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
         let (from, targets) = self.readable_in()?;
-        let translated = self.reading.translated.as_ref();
+        let translated = self.open.reading.translated.as_ref();
         if !self.offers_translation() {
             return None;
         }
@@ -173,7 +174,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let translated = self.reading.translated.as_ref();
+        let translated = self.open.reading.translated.as_ref();
         if translated.is_some_and(|translated| translated.shown) {
             self.show_original(cx);
         } else if let Some(to) = translated
@@ -185,7 +186,7 @@ impl Workspace {
     }
 
     fn show_original(&mut self, cx: &mut Context<Self>) {
-        if let Some(translated) = &mut self.reading.translated {
+        if let Some(translated) = &mut self.open.reading.translated {
             translated.shown = false;
         }
         self.show_language(cx);
@@ -194,6 +195,7 @@ impl Workspace {
     /// Bring the page in line with what was asked for.
     pub(super) fn show_language(&self, cx: &mut Context<Self>) {
         let texts = self
+            .open
             .reading
             .translated
             .as_ref()
@@ -205,7 +207,7 @@ impl Workspace {
     }
 
     pub(super) fn translate_to(&mut self, to: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(translated) = &mut self.reading.translated
+        if let Some(translated) = &mut self.open.reading.translated
             && translated.to == to
         {
             translated.shown = true;
@@ -213,15 +215,15 @@ impl Workspace {
             return;
         }
         let (Some(from), Some(models), Some(message), Some(row)) = (
-            self.reading.language,
+            self.open.reading.language,
             self.translation(),
-            self.opened_message.clone(),
-            &self.selected,
+            self.open.message.clone(),
+            &self.open.row,
         ) else {
             return;
         };
         let cancelled = Arc::new(AtomicBool::new(false));
-        self.reading.translated = Some(Translated {
+        self.open.reading.translated = Some(Translated {
             to: to.to_owned(),
             subject: String::new(),
             texts: Arc::default(),
@@ -259,16 +261,16 @@ impl Workspace {
                 _ = sender.send_blocking(end);
             });
         if started.is_err() {
-            self.reading.translated = None;
+            self.open.reading.translated = None;
             self.show_language(cx);
             say("The message could not be translated.", window, cx);
             return;
         }
-        let generation = self.reading_generation;
+        let generation = self.open.generation;
         cx.spawn_in(window, async move |this, cx| {
             while let Ok(step) = progress.recv().await {
                 let known = this.update_in(cx, |this, window, cx| {
-                    generation == this.reading_generation && this.translated(&run, step, window, cx)
+                    generation == this.open.generation && this.translated(&run, step, window, cx)
                 });
                 if !matches!(known, Ok(true)) {
                     break;
@@ -288,6 +290,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> bool {
         let Some(translated) = self
+            .open
             .reading
             .translated
             .as_mut()
@@ -304,7 +307,7 @@ impl Workspace {
                 return false;
             }
             Progress::Failed => {
-                self.reading.translated = None;
+                self.open.reading.translated = None;
                 self.show_language(cx);
                 say("The message could not be translated.", window, cx);
                 return false;

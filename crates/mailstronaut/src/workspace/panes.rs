@@ -21,7 +21,7 @@ use crate::mailbox::Shape;
 /// The folders with their names.
 pub const NAMES: Pixels = px(210.);
 /// The column with the facts of a message, or with the fields of one being written.
-pub const FACTS: Pixels = px(288.);
+pub const FACTS: Pixels = px(264.);
 /// The list above an open message.
 pub const LIST_ABOVE: Pixels = px(300.);
 /// In a narrower window the folders are a menu.
@@ -30,11 +30,9 @@ const RAIL_FROM: Pixels = px(800.);
 const SHORT: Pixels = px(700.);
 /// The list stays above an open message from this height on.
 const TALL: Pixels = px(900.);
-/// Much mail is made 600 px wide.
+/// Much mail is made 600 px wide, and is not cut off with this.
 const LETTER: Pixels = px(620.);
-/// In a short window a letter makes do with this, which leaves it the whole height.
-const SHORT_LETTER: Pixels = px(556.);
-/// In a taller one the facts stand beside it only if it stays this wide.
+/// Where there is height enough for the facts above it, a letter keeps this.
 const WIDE_LETTER: Pixels = px(760.);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -74,7 +72,7 @@ impl Layout {
     fn fitting(window: Size<Pixels>) -> Self {
         let short = window.height < SHORT;
         let list = list_beside(short);
-        let reader = if short { FACTS + SHORT_LETTER } else { LETTER };
+        let reader = if short { FACTS + LETTER } else { LETTER };
         let folders = if window.width >= NAMES + list + reader {
             Folders::Names
         } else if window.width >= RAIL_FROM {
@@ -95,9 +93,8 @@ impl Layout {
         } else {
             (Opened::Over, gpui::size(room, window.height))
         };
-        // Where there is height enough, the letter keeps its width as long as it can use it.
         let letter = if reader.height < SHORT {
-            SHORT_LETTER
+            LETTER
         } else {
             WIDE_LETTER
         };
@@ -124,7 +121,8 @@ impl Layout {
 
     /// The space around a message. In a narrow window mail needs the width more.
     pub fn margin(self) -> Pixels {
-        if self.reader >= px(800.) {
+        let beside = if self.facts { FACTS } else { px(0.) };
+        if self.reader - beside >= px(700.) {
             px(20.)
         } else {
             px(8.)
@@ -172,25 +170,33 @@ impl Workspace {
             (View::Reminders, _) => "Reminders".into(),
             (View::Settings, _) => "Settings".into(),
             (View::Mail, Scope::Inbox | Scope::Kept) => "Inbox".into(),
-            (View::Mail, Scope::Account(id)) => self
-                .declaration
-                .active()
-                .and_then(|config| config.account(id))
-                .map_or_else(|| id.clone(), |account| self.account_label(account)),
-            (View::Mail, Scope::Folder { folder, .. }) => self
-                .folders
-                .iter()
-                .find(|other| other.id == *folder)
-                .map_or_else(String::new, Folder::label),
+            (View::Mail, Scope::Account(id)) => self.account_name(id),
+            (View::Mail, Scope::Folder { account, folder }) => {
+                let folders = self.folders.iter();
+                let folder = folders.clone().find(|other| other.id == *folder);
+                let folder = folder.map_or_else(String::new, Folder::label);
+                if self.accounts.len() > 1 {
+                    // Each account has an inbox, and there is one of all of them.
+                    format!("{} · {folder}", self.account_name(account))
+                } else {
+                    folder
+                }
+            }
         }
     }
 
     /// Leads to the folders where they or their names do not fit.
     pub(super) fn places_button(&self, named: bool, cx: &Context<Self>) -> AnyElement {
+        let unread = self.unread_here();
         Button::new("show-places")
             .ghost()
             .icon(IconName::Menu)
-            .when(named, |button| button.label(self.place()).max_w(px(170.)))
+            .when(named, |button| {
+                button
+                    .label(self.place())
+                    .max_w(px(200.))
+                    .when(unread > 0, |button| button.child(Self::count(unread, cx)))
+            })
             .accessibility_label(format!("{}. Show mailboxes", self.place()))
             .tooltip("Show mailboxes")
             .on_click(cx.listener(|_, _, window, cx| Self::show_places(window, cx)))
@@ -229,7 +235,7 @@ impl Workspace {
             Opened::Below => self.answering(cx),
             Opened::Over => self.chosen(cx).len() < 2,
         };
-        over && self.selected.is_some()
+        over && self.open.row.is_some()
     }
 
     /// The list was asked for, so an open message that covers it makes way.
@@ -254,9 +260,12 @@ impl Workspace {
     }
 
     /// Read the conversation listed before or after the open one.
-    fn step(&mut self, after: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn step(&mut self, after: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.view != View::Mail || self.answering(cx) {
+            return;
+        }
         let rows = self.list.read(cx).delegate();
-        let open = self.selected.as_ref();
+        let open = self.open.row.as_ref();
         let Some(row) = open.and_then(|open| rows.beside(open, after)).cloned() else {
             return;
         };
@@ -269,21 +278,27 @@ impl Workspace {
     /// Where the list is out of sight, these lead on.
     pub(super) fn step_button(&self, after: bool, cx: &Context<Self>) -> Button {
         let rows = self.list.read(cx).delegate();
-        let open = self.selected.as_ref();
-        let (id, icon, name) = if after {
-            ("read-next", IconName::ChevronDown, "Next conversation")
+        let open = self.open.row.as_ref();
+        let (id, icon, name, keys) = if after {
+            (
+                "read-next",
+                IconName::ChevronDown,
+                "Next conversation",
+                "Alt+Down",
+            )
         } else {
             (
                 "read-previous",
                 IconName::ChevronUp,
                 "Previous conversation",
+                "Alt+Up",
             )
         };
         Button::new(id)
             .ghost()
             .icon(icon)
             .accessibility_label(name)
-            .tooltip(name)
+            .tooltip(format!("{name} · {keys}"))
             .disabled(open.and_then(|open| rows.beside(open, after)).is_none())
             .on_click(cx.listener(move |this, _, window, cx| this.step(after, window, cx)))
     }
@@ -337,7 +352,9 @@ mod tests {
                 #[expect(clippy::cast_precision_loss, reason = "Both are small.")]
                 let layout = fitting(width as f32, height as f32);
                 let letter = layout.reader - if layout.facts { FACTS } else { px(0.) };
-                assert!(letter >= SHORT_LETTER, "{width}x{height}: {letter:?}");
+                let inside = letter - layout.margin() * 2.;
+                let narrow = width < 620;
+                assert!(narrow || inside >= px(600.), "{width}x{height}: {inside:?}");
             }
         }
     }

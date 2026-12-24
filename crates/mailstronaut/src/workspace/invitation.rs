@@ -114,7 +114,7 @@ impl Meeting {
 impl Workspace {
     /// The meeting itself above the words about it, with the ways to answer.
     pub(super) fn invitation(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
-        let meeting = self.meeting.as_ref()?;
+        let meeting = self.open.meeting.as_ref()?;
         let account = self.open_account()?;
         let invitation = &meeting.invitation;
         let zone = self.list.read(cx).delegate().time_zone.parse().ok()?;
@@ -205,6 +205,7 @@ impl Workspace {
 
     fn choices(&self, choice: Option<Choice>, cx: &Context<Self>) -> impl IntoElement + use<> {
         let sending = self
+            .open
             .meeting
             .as_ref()
             .and_then(|meeting| meeting.sending)
@@ -241,7 +242,7 @@ impl Workspace {
 
     /// The account the open message came to.
     fn open_account(&self) -> Option<Account> {
-        let row = self.selected.as_ref()?;
+        let row = self.open.row.as_ref()?;
         let config = self.declaration.active()?;
         config.account(&row.account).cloned()
     }
@@ -251,9 +252,9 @@ impl Workspace {
         let (Some(account), Some(store), Some(message), Ok(zone), Some(meeting)) = (
             self.open_account(),
             self.handle(),
-            self.opened_message.clone(),
+            self.open.message.clone(),
             zone,
-            self.meeting.as_mut(),
+            self.open.meeting.as_mut(),
         ) else {
             return;
         };
@@ -284,7 +285,7 @@ impl Workspace {
             let answered = store.answered(account.id, invitation.event).await;
             (sent, answered.ok().flatten())
         });
-        let generation = self.reading_generation;
+        let generation = self.open.generation;
         cx.spawn_in(window, async move |this, cx| {
             let result = job.await;
             _ = this.update_in(cx, |this, window, cx| {
@@ -303,8 +304,8 @@ impl Workspace {
                 say(notice, window, cx);
                 this.composer
                     .update(cx, |composer, cx| composer.refresh_lists(cx));
-                if this.reading_generation == generation
-                    && let Some(meeting) = &mut this.meeting
+                if this.open.generation == generation
+                    && let Some(meeting) = &mut this.open.meeting
                 {
                     meeting.sending = None;
                     meeting.answered = answered;

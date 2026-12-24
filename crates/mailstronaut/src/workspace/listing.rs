@@ -159,14 +159,15 @@ impl Workspace {
         self.browse.after = rows.last().map(|row| row.latest.cursor());
         self.browse.loaded = count;
         let rows = rows.into_iter().map(Row::from).collect::<Vec<_>>();
-        if let Some(open) = self.selected.as_ref().filter(|_| self.shows_priority()) {
+        if let Some(open) = self.open.row.as_ref().filter(|_| self.shows_priority()) {
             self.list
                 .read(cx)
                 .delegate()
                 .keep_open(open, &mut group, &rows);
         }
         // Newer mail may belong to the conversation being read.
-        self.conversation
+        self.open
+            .conversation
             .update(cx, |conversation, cx| conversation.refresh(window, cx));
         self.watch_priority_expiry(&group.items, window, cx);
         let excerpt = BodyExcerpt::for_words(&self.query);

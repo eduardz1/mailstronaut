@@ -1,6 +1,5 @@
 //! Opening a message and showing its body, and links and pictures in it.
 
-use crate::conversation::Conversation;
 use crate::mailbox::Row;
 use gpui::{Context, Window};
 use mailstronaut_core::mailto::Mailto;
@@ -8,7 +7,7 @@ use mailstronaut_mail::imap::FlagChange;
 use std::{fmt::Write as _, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
-use super::{Layout, ReaderMode, View, Workspace, invitation, translate};
+use super::{Layout, ReaderMode, View, Workspace, entrance::Way, invitation, translate};
 use crate::notices::say;
 
 /// Images on the web that the open message shows.
@@ -21,9 +20,9 @@ pub(super) enum WebImages {
 
 impl Workspace {
     pub(super) fn focus_reader(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.selected.is_some() && self.view == View::Mail {
-            self.cancel_reader_requests();
-            self.reader_mode = ReaderMode::Text;
+        if self.open.row.is_some() && self.view == View::Mail {
+            self.forget_page();
+            self.open.mode = ReaderMode::Text;
             self.html_reader
                 .update(cx, crate::html_reader::HtmlReader::hide);
             self.mark_loaded(window, cx);
@@ -33,41 +32,21 @@ impl Workspace {
         }
     }
 
+    /// Have no message open.
     pub(super) fn retire_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.part(window, cx);
+        let covered = self.covers_list(Layout::of(window), cx);
         self.move_picker = None;
         self.text_reader
             .update(cx, |reader, cx| reader.set_value("", window, cx));
-        self.conversation.update(cx, Conversation::clear);
-        self.cancel_reader_requests();
-        self.reading_generation = self.reading_generation.wrapping_add(1);
+        let conversation = Self::conversation(&self.runtime, cx);
+        let left = self.put_aside(conversation);
+        self.read_gate.suppress();
         self.html_reader
             .update(cx, crate::html_reader::HtmlReader::leave);
-        self.opened_message = None;
-        self.opened_omitted = None;
-        self.opened_analysis = None;
-        self.meeting = None;
-        self.corrected_deadline = None;
-        self.headers_open = false;
-        self.read_gate.suppress();
-        self.selected = None;
-        self.body.clear();
+        self.part(left, covered, window, cx);
     }
 
     pub(super) fn open(&mut self, row: Row, window: &mut Window, cx: &mut Context<Self>) {
-        self.headers_open = false;
-        if let Some(handle) = self.handle() {
-            let another = self.conversation.update(cx, |conversation, cx| {
-                conversation.show(row.clone(), handle, window, cx)
-            });
-            if another {
-                self.page.set_offset(gpui::Point::default());
-                self.facts.set_offset(gpui::Point::default());
-            } else {
-                let place = self.open_place(row.id, Layout::of(window), cx);
-                self.page.scroll_to_top_of_item(place);
-            }
-        }
         // The list may become smaller for the message, and its row stays in sight.
         self.list.update(cx, |list, cx| {
             if let Some(place) = list.delegate().place(&row) {
@@ -75,16 +54,24 @@ impl Workspace {
             }
         });
         self.composer.update(cx, |composer, cx| composer.flush(cx));
-        self.cancel_reader_requests();
-        self.reading_generation = self.reading_generation.wrapping_add(1);
-        let generation = self.reading_generation;
-        self.enter(&row, window, cx);
+        let way = self.way(&row, window, cx);
+        let conversation = if way == Way::Within {
+            self.open.conversation.clone()
+        } else {
+            Self::conversation(&self.runtime, cx)
+        };
+        if let Some(handle) = self.handle() {
+            conversation.update(cx, |conversation, cx| {
+                conversation.show(row.clone(), handle, window, cx);
+            });
+        }
+        let left = self.put_aside(conversation);
+        self.open.row = Some(row.clone());
+        self.enter(way, left, window, cx);
+        let generation = self.open.generation;
         let revision = self.declaration.revision();
         self.read_gate.clicked(revision, generation);
-        self.selected = Some(row.clone());
         self.reset_move_picker(window, cx);
-        self.opened_message = None;
-        self.body.clear();
         self.text_reader
             .update(cx, |reader, cx| reader.set_value("", window, cx));
         if self.demo {
@@ -99,7 +86,6 @@ impl Workspace {
             text.push_str("\nEnd of synthetic message · fin · 世界.");
             self.text_reader
                 .update(cx, |reader, cx| reader.set_value(text, window, cx));
-            self.body.clear();
             self.present_html(cx);
         } else if let Some(handle) = self.handle() {
             let job = self.runtime.spawn(async move {
@@ -121,28 +107,26 @@ impl Workspace {
             cx.spawn_in(window, async move |this, cx| {
                 let result = job.await;
                 _ = this.update_in(cx, |this, window, cx| {
-                    if generation != this.reading_generation
-                        || revision != this.declaration.revision()
+                    if generation != this.open.generation || revision != this.declaration.revision()
                     {
                         return;
                     }
                     match result {
                         Ok(Ok((message, omitted, analysis, corrected, meeting))) => {
-                            this.meeting = meeting;
-                            this.opened_omitted = omitted;
-                            this.opened_analysis = analysis;
-                            this.corrected_deadline = corrected;
+                            this.open.meeting = meeting;
+                            this.open.omitted = omitted;
+                            this.open.analysis = analysis;
+                            this.open.corrected = corrected;
                             let text = message.readable_text().unwrap_or_default();
                             let text = crate::mailbox::cells::display_text(&text);
-                            this.reading = translate::Reading::of(&text);
+                            this.open.reading = translate::Reading::of(&text);
                             this.text_reader
                                 .update(cx, |reader, cx| reader.set_value(text, window, cx));
-                            this.body.clear();
-                            this.opened_message = Some(Arc::new(message));
+                            this.open.message = Some(Arc::new(message));
                             this.show_body(window, cx);
                         }
-                        Ok(Err(error)) => this.body = error.to_string(),
-                        Err(_) => this.body = "Message load interrupted.".into(),
+                        Ok(Err(error)) => this.say_instead(error.to_string(), cx),
+                        Err(_) => this.say_instead("Message load interrupted.".into(), cx),
                     }
                     cx.notify();
                 });
@@ -159,37 +143,45 @@ impl Workspace {
             self.present_html(cx);
             return;
         }
-        self.reader_mode = ReaderMode::Text;
-        self.body = if self
-            .opened_message
+        let encrypted = self
+            .open
+            .message
             .as_ref()
-            .is_some_and(|message| message.status.encrypted_unsupported)
-        {
+            .is_some_and(|message| message.status.encrypted_unsupported);
+        let why = if encrypted {
             "This message is encrypted, and Mailstronaut cannot decrypt it."
         } else {
             "This message has no text."
-        }
-        .into();
+        };
+        self.say_instead(why.into(), cx);
         self.mark_loaded(window, cx);
     }
 
+    /// Words of our own in the place of the message.
+    fn say_instead(&mut self, words: String, cx: &mut Context<Self>) {
+        self.open.mode = ReaderMode::Text;
+        self.open.body = words;
+        self.html_reader
+            .update(cx, crate::html_reader::HtmlReader::hide);
+    }
+
     pub(super) fn present_html(&mut self, cx: &mut Context<Self>) {
-        if self.selected.is_none() || !self.has_page() || self.view != View::Mail {
+        if self.open.row.is_none() || !self.has_page() || self.view != View::Mail {
             return;
         }
-        self.reader_mode = ReaderMode::Html;
+        self.open.mode = ReaderMode::Html;
         let content = if self.demo {
             Arc::new(crate::html_worker::Content::Demo)
-        } else if let WebImages::Loaded(content) = &self.web_images {
+        } else if let WebImages::Loaded(content) = &self.open.web_images {
             content.clone()
         } else {
-            let Some(message) = self.opened_message.clone() else {
+            let Some(message) = self.open.message.clone() else {
                 return;
             };
             Arc::new(crate::html_worker::Content::Mail(message))
         };
         self.html_reader.update(cx, |reader, cx| {
-            reader.show(content, self.reading_generation, cx);
+            reader.show(content, self.open.generation, cx);
         });
         self.show_language(cx);
     }
@@ -209,15 +201,15 @@ impl Workspace {
         else {
             return;
         };
-        if *epoch != self.reading_generation
-            || self.reader_mode == ReaderMode::Text
+        if *epoch != self.open.generation
+            || self.open.mode == ReaderMode::Text
             || self.view != View::Mail
         {
             return;
         }
         if matches!(event, crate::html_reader::Event::Failed(_)) {
-            self.reader_mode = ReaderMode::Text;
-            self.unformatted = Some(self.reading_generation);
+            self.open.mode = ReaderMode::Text;
+            self.open.unformatted = true;
             self.html_reader
                 .update(cx, crate::html_reader::HtmlReader::hide);
         }
@@ -232,25 +224,33 @@ impl Workspace {
         if let Some(cancel) = self.link_cancel.take() {
             cancel.cancel();
         }
-        if let WebImages::Loading(cancel) = &self.web_images {
+        if let WebImages::Loading(cancel) = &self.open.web_images {
             cancel.cancel();
+            self.open.web_images = WebImages::Left;
         }
-        self.web_images = WebImages::Left;
-        self.reading = translate::Reading::default();
+    }
+
+    /// Another page of the same message starts without its translation and its images.
+    pub(super) fn forget_page(&mut self) {
+        self.cancel_reader_requests();
+        self.open.web_images = WebImages::Left;
+        self.open.reading = translate::Reading::default();
     }
 
     /// Fetch the images this message shows from the web. Only a click leads here.
     pub(super) fn load_web_images(&mut self, window: &Window, cx: &mut Context<Self>) {
         let urls = self.html_reader.read(cx).web_images();
-        let Some(message) = self.opened_message.clone() else {
+        let Some(message) = self.open.message.clone() else {
             return;
         };
-        if urls.is_empty() || !matches!(self.web_images, WebImages::Left) {
+        // Until its page is there, those of the message before are the ones on the screen.
+        let early = self.html_reader.read(cx).holding();
+        if early || urls.is_empty() || !matches!(self.open.web_images, WebImages::Left) {
             return;
         }
         let cancel = self.lifetime.child_token();
-        self.web_images = WebImages::Loading(cancel.clone());
-        let epoch = self.reading_generation;
+        self.open.web_images = WebImages::Loading(cancel.clone());
+        let epoch = self.open.generation;
         let job = self
             .runtime
             .spawn(cancel.run_until_cancelled_owned(async move {
@@ -259,17 +259,17 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             let images = job.await.ok().flatten().unwrap_or_default();
             _ = this.update_in(cx, |this, window, cx| {
-                if epoch != this.reading_generation {
+                if epoch != this.open.generation {
                     return;
                 }
                 if images.is_empty() {
-                    this.web_images = WebImages::Left;
+                    this.open.web_images = WebImages::Left;
                     say("The images could not be loaded.", window, cx);
                 } else {
                     let content =
                         Arc::new(crate::html_worker::Content::WithWebImages(message, images));
-                    this.web_images = WebImages::Loaded(content.clone());
-                    if this.reader_mode == ReaderMode::Html && this.view == View::Mail {
+                    this.open.web_images = WebImages::Loaded(content.clone());
+                    if this.open.mode == ReaderMode::Html && this.view == View::Mail {
                         this.html_reader
                             .update(cx, |reader, cx| reader.complete(content, cx));
                     }
@@ -288,16 +288,16 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if epoch != self.reading_generation
+        if epoch != self.open.generation
             || self.view != View::Mail
-            || self.reader_mode != ReaderMode::Html
+            || self.open.mode != ReaderMode::Html
             || self.link_cancel.is_some()
-            || self.selected.is_none()
+            || self.open.row.is_none()
         {
             return;
         }
         if link.is_mail() {
-            let account = self.selected.as_ref().map(|row| row.account.clone());
+            let account = self.open.row.as_ref().map(|row| row.account.clone());
             if let Some(link) = Mailto::parse(link.as_str()) {
                 self.compose_link(link, account.as_deref(), window, cx);
             } else {
@@ -316,7 +316,7 @@ impl Workspace {
             let result = job.await;
             _ = this.update_in(cx, |this, window, cx| {
                 if cancel.is_cancelled()
-                    || epoch != this.reading_generation
+                    || epoch != this.open.generation
                     || revision != this.declaration.revision()
                 {
                     return;
@@ -336,14 +336,14 @@ impl Workspace {
 
     pub(super) fn mark_loaded(&mut self, window: &Window, cx: &Context<Self>) {
         let eligible = self
-            .opened_message
+            .open
+            .message
             .as_ref()
             .is_some_and(|message| message.readable_text().is_some());
-        if self.read_gate.take(
-            self.declaration.revision(),
-            self.reading_generation,
-            eligible,
-        ) {
+        if self
+            .read_gate
+            .take(self.declaration.revision(), self.open.generation, eligible)
+        {
             self.mark_opened(window, cx);
         }
     }

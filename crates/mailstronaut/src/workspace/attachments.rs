@@ -60,10 +60,10 @@ impl Workspace {
         String,
         impl Future<Output = Result<Vec<u8>, String>> + use<>,
     )> {
-        let kept = (!remote).then(|| self.opened_message.clone()).flatten();
+        let kept = (!remote).then(|| self.open.message.clone()).flatten();
         let left = if remote {
-            let part = self.opened_omitted.as_ref()?.attachments.get(index)?;
-            let row = self.selected.as_ref()?;
+            let part = self.open.omitted.as_ref()?.attachments.get(index)?;
+            let row = self.open.row.as_ref()?;
             let account = self.declaration.active()?.account(&row.account)?;
             Some((part.clone(), account.clone(), row.id, self.handle()?))
         } else {
@@ -159,7 +159,7 @@ impl Workspace {
                 .await
                 .map_err(str::to_owned)
         });
-        let epoch = self.reading_generation;
+        let epoch = self.open.generation;
         let revision = self.declaration.revision();
         self.preview_cancel = Some(cancel.clone());
         progress("Preparing the attachment…", window, cx);
@@ -171,7 +171,7 @@ impl Workspace {
                     quiet(window, cx);
                 }
                 if cancel.is_cancelled()
-                    || this.reading_generation != epoch
+                    || this.open.generation != epoch
                     || this.declaration.revision() != revision
                 {
                     return;

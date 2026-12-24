@@ -212,6 +212,8 @@ pub fn init(cx: &mut App) {
         .iter()
         .any(|name| name == FONT);
     Theme::update(cx, |theme| {
+        // The bars have no one height, so what slides in begins at the top of the window.
+        theme.sheet.margin_top = px(0.);
         theme.light_theme = LIGHT.apply(&theme.light_theme);
         theme.dark_theme = DARK.apply(&theme.dark_theme);
         for theme in [&mut theme.light_theme, &mut theme.dark_theme] {

@@ -19,7 +19,7 @@ use gpui::{
 use mailstronaut_core::mime::Projection;
 
 use super::{
-    super::{ReaderMode, View, WebImages, Workspace},
+    super::{ReaderMode, View, Workspace, opening::WebImages},
     notice, quiet,
 };
 
@@ -36,21 +36,21 @@ impl Workspace {
     /// The text of the open message.
     pub(super) fn letter(&self, cx: &Context<Self>) -> gpui::Div {
         let muted = cx.theme().muted_foreground;
-        let quote = (self.reader_mode == ReaderMode::Html)
+        let quote = (self.open.mode == ReaderMode::Html)
             .then(|| self.html_reader.read(cx).quote())
             .flatten();
         div()
             .w_full()
             .pb_2()
             .map(|view| {
-                if !self.body.is_empty() {
+                if !self.open.body.is_empty() {
                     view.child(
-                        Label::new(self.body.clone())
+                        Label::new(self.open.body.clone())
                             .px_6()
                             .py_4()
                             .text_color(muted),
                     )
-                } else if self.reader_mode == ReaderMode::Html {
+                } else if self.open.mode == ReaderMode::Html {
                     // The page is a picture. This is what a screen reader says of it.
                     view.child(
                         div()
@@ -124,7 +124,7 @@ impl Workspace {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         // The data of a meeting shown above is no file to anybody, unless the sender named it.
-        let shown = self.meeting.as_ref().map(|meeting| meeting.attachment);
+        let shown = self.open.meeting.as_ref().map(|meeting| meeting.attachment);
         let mut listed = message.listed_attachments();
         listed.retain(|(index, part)| Some(*index) != shown || part.name.is_some());
         let busy = self.preview_cancel.is_some();
@@ -157,7 +157,7 @@ impl Workspace {
         narrow: bool,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
-        let omitted = self.opened_omitted.as_ref()?;
+        let omitted = self.open.omitted.as_ref()?;
         let busy = self.preview_cancel.is_some();
         let label = |size: u64| {
             crate::composer::files::size_label(usize::try_from(size).unwrap_or(usize::MAX))
@@ -207,10 +207,10 @@ impl Workspace {
 
     /// Shown only for a message with images that were left out.
     pub(super) fn web_images_line(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
-        let loading = matches!(self.web_images, WebImages::Loading(_));
-        let offered = self.reader_mode == ReaderMode::Html
+        let loading = matches!(self.open.web_images, WebImages::Loading(_));
+        let offered = self.open.mode == ReaderMode::Html
             && !self.demo
-            && !matches!(self.web_images, WebImages::Loaded(_))
+            && !matches!(self.open.web_images, WebImages::Loaded(_))
             && !self.html_reader.read(cx).web_images().is_empty();
         offered.then(|| {
             notice(
@@ -240,10 +240,10 @@ impl Workspace {
 
     pub(super) fn link_menu(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
         let links = self.html_reader.read(cx).links();
-        if links.is_empty() || self.reader_mode != ReaderMode::Html {
+        if links.is_empty() || self.open.mode != ReaderMode::Html {
             return None;
         }
-        let epoch = self.reading_generation;
+        let epoch = self.open.generation;
         let workspace = cx.entity().downgrade();
         let restore_focus = workspace.clone();
         let menu = Button::new("reader-web-links")
@@ -274,9 +274,9 @@ impl Workspace {
                     // the Button's public focus handle after menu dismissal.
                     window.defer(cx, move |window, cx| {
                         _ = workspace.update(cx, |this, cx| {
-                            if epoch == this.reading_generation
+                            if epoch == this.open.generation
                                 && this.view == View::Mail
-                                && this.reader_mode == ReaderMode::Html
+                                && this.open.mode == ReaderMode::Html
                                 && this.link_cancel.is_none()
                             {
                                 window.focus(&this.link_focus, cx);

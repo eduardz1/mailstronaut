@@ -61,8 +61,8 @@ pub fn stage(list: &ListState<Rows>, window: &Window, cx: &App) -> Option<impl I
     let now = Instant::now();
     let bounds = list.scroll_handle().bounds();
     let offset = list.scroll_handle().offset().y;
-    let (height, row) = (bounds.size.height, rows.shape.row());
-    let seen = |top: Pixels| (top > -row && top < height).then_some(top);
+    let (height, tall) = (bounds.size.height, rows.shape.row());
+    let seen = |top: Pixels| (top > -tall && top < height).then_some(top);
     let shown: Vec<_> = rows
         .places()
         .filter_map(|index| Some((index, seen(rows.row_now(index, now) + offset)?)))
@@ -70,16 +70,7 @@ pub fn stage(list: &ListState<Rows>, window: &Window, cx: &App) -> Option<impl I
 
     let selected = list.selected_indices(cx);
     let chosen = rows.selected.filter(|lead| selected.contains(lead));
-    let slot = |top: Pixels| {
-        // The same as Kit's row, with the line that keeps chosen rows apart.
-        div()
-            .absolute()
-            .left(SIDE)
-            .right(SIDE)
-            .top(top)
-            .h(row)
-            .rounded(cx.theme().radius)
-    };
+    let slot = |top| slot(top, tall, cx);
     let tint = |top: Pixels| {
         let edge = cx.theme().background;
         let behind = cx.theme().list_active;
@@ -98,7 +89,7 @@ pub fn stage(list: &ListState<Rows>, window: &Window, cx: &App) -> Option<impl I
     let mouse = window.mouse_position();
     let pointed = shown.iter().find(|(index, _)| {
         let top = rows.top(*index) + offset + bounds.top();
-        bounds.contains(&mouse) && mouse.y >= top && mouse.y < top + row
+        bounds.contains(&mouse) && mouse.y >= top && mouse.y < top + tall
     });
     let pointed = pointed
         .filter(|(index, _)| !selected.contains(index))
@@ -125,21 +116,7 @@ pub fn stage(list: &ListState<Rows>, window: &Window, cx: &App) -> Option<impl I
         .iter()
         .filter(|(index, _)| Some(*index) != chosen && selected.contains(index))
         .map(|(_, top)| tint(*top));
-    let across = rows.across_now(now);
-    let written = shown.iter().filter_map(|(index, top)| {
-        let row = rows.row(*index)?;
-        let line = slot(*top)
-            .left(SIDE + across)
-            .right(SIDE - across)
-            .opacity(rows.presence(row, now))
-            .pl(rows.indent() + px(4.))
-            .pr_3()
-            .flex()
-            // The words of each row need a name of their own.
-            .id(("gliding", row.id.cast_unsigned()))
-            .child(rows.say(row, Some(*index)).arrange(row, rows.shape, cx));
-        Some(line.into_any_element())
-    });
+    let written = written(rows, &shown, now, cx);
     Some(
         div()
             .id("gliding-rows")
@@ -155,6 +132,51 @@ pub fn stage(list: &ListState<Rows>, window: &Window, cx: &App) -> Option<impl I
             .children(headings(rows, offset, now, cx))
             .children(written),
     )
+}
+
+/// The place of a row: the same as Kit's, with the line that keeps chosen rows apart.
+fn slot(top: Pixels, height: Pixels, cx: &App) -> Div {
+    div()
+        .absolute()
+        .left(SIDE)
+        .right(SIDE)
+        .top(top)
+        .h(height)
+        .rounded(cx.theme().radius)
+}
+
+/// What the rows say.
+fn written(rows: &Rows, shown: &[(IndexPath, Pixels)], now: Instant, cx: &App) -> Vec<AnyElement> {
+    let tall = rows.shape.row();
+    let across = rows.across_now(now);
+    let next = shown.iter().skip(1).map(|(_, top)| Some(*top));
+    let written = shown.iter().zip(next.chain([None]));
+    let written = written.filter_map(|((index, top), next)| {
+        // Rows with more lines than before are still close together. Each shows as much of
+        // itself as there is room for, and never lies on the next.
+        let room = next.map(|next| next - *top);
+        let room = room.filter(|room| *room > px(0.) && *room < tall);
+        let row = rows.row(*index)?;
+        let line = slot(*top, tall, cx)
+            .when_some(room, |line, room| line.h(room).overflow_hidden())
+            .left(SIDE + across)
+            .right(SIDE - across)
+            .opacity(rows.presence(row, now))
+            .pl(rows.indent() + px(4.))
+            .pr_3()
+            .flex()
+            // The words of each row need a name of their own.
+            .id(("gliding", row.id.cast_unsigned()))
+            .child(
+                div()
+                    .w_full()
+                    .h(tall)
+                    .flex()
+                    .child(rows.say(row, Some(*index)).arrange(row, rows.shape, cx)),
+            );
+        Some(line.into_any_element())
+    });
+    written.collect()
 }
 
 /// The headings, each at its row or over it.

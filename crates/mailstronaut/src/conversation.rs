@@ -81,34 +81,11 @@ impl Conversation {
         }
     }
 
-    /// Show the conversation of a message. Returns whether it is another one than before.
-    pub fn show(
-        &mut self,
-        open: Row,
-        handle: Handle,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let another = self
-            .group
-            .as_ref()
-            .is_none_or(|group| !group.same_group(&open));
-        if another {
-            self.clear(cx);
-        }
+    /// Show the conversation of a message.
+    pub fn show(&mut self, open: Row, handle: Handle, window: &Window, cx: &Context<Self>) {
         self.group = Some(open);
         self.handle = Some(handle);
         self.refresh(window, cx);
-        another
-    }
-
-    pub fn clear(&mut self, cx: &mut Context<Self>) {
-        self.generation = self.generation.wrapping_add(1);
-        self.handle = None;
-        self.group = None;
-        self.members.clear();
-        self.expanded = false;
-        cx.notify();
     }
 
     pub fn unfold(&mut self, cx: &mut Context<Self>) {

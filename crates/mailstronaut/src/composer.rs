@@ -353,6 +353,10 @@ impl Composer {
         self.focus.contains_focused(window, cx)
     }
 
+    pub const fn has_draft(&self) -> bool {
+        self.draft.is_some()
+    }
+
     pub const fn has_store(&self) -> bool {
         self.store.is_some()
     }

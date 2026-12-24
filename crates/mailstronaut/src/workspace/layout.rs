@@ -74,7 +74,7 @@ impl Workspace {
         if self.covers_list(layout, cx) {
             return self.pane(layout, true, window, cx);
         }
-        if self.selected.is_none() || layout.opened == Opened::Over {
+        if self.open.row.is_none() || layout.opened == Opened::Over {
             return self
                 .message_list(layout, true, window, cx)
                 .into_any_element();
@@ -111,14 +111,27 @@ impl Workspace {
 
     fn compose_button(&self, written: bool, cx: &Context<Self>) -> Button {
         let unready = self.accounts.is_empty() || !self.composer.read(cx).has_store();
+        // Only one button matters most, and while something is written that is Send.
+        let main = match self.view {
+            View::Mail => !self.answering(cx),
+            View::Compose => !self.composer.read(cx).has_draft(),
+            View::Settings => false,
+            View::Reminders => true,
+        };
         Button::new("compose")
-            .primary()
+            .map(|button| {
+                if main {
+                    button.primary()
+                } else {
+                    button.outline()
+                }
+            })
             .icon(AssetIcon::SquarePen)
             .accessibility_label("Compose")
             .when(written, |button| button.label("Compose").flex_1())
             .tooltip("Compose · Ctrl+N")
             .disabled(unready)
-            .when(!unready, |button| {
+            .when(main && !unready, |button| {
                 Styled::shadow(button, crate::look::glow(cx))
             })
             .on_click(cx.listener(|this, _, window, cx| this.compose(window, cx)))
@@ -301,9 +314,9 @@ impl Workspace {
 impl Workspace {
     /// The rows follow the room for the list.
     fn shape_rows(&self, layout: Layout, window: &mut Window, cx: &mut Context<Self>) {
-        let shape = layout.rows(self.selected.is_some() && layout.opened == Opened::Beside);
+        let shape = layout.rows(self.open.row.is_some() && layout.opened == Opened::Beside);
         if self.list.read(cx).delegate().shape != shape {
-            let open = self.selected.clone();
+            let open = self.open.row.clone();
             self.list.update(cx, |list, cx| {
                 crate::mailbox::reshape(list, shape, open.as_ref(), window, cx);
             });
@@ -319,7 +332,8 @@ impl Render for Workspace {
         let foreground = cx.theme().foreground;
         let layout = Layout::of(window);
         self.shape_rows(layout, window, cx);
-        let page = self.shown(layout, window, cx);
+        self.let_go(window, cx);
+        let page = self.draw_seen(|this| this.shown(layout, window, cx));
         // Settings have a list of pages of their own.
         let folders = if self.view == View::Settings && layout.folders == Folders::Names {
             Folders::Menu

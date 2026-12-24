@@ -4,7 +4,7 @@
 mod pointer;
 mod visible;
 
-use std::{rc::Rc, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 
 use gpui::component::{ActiveTheme as _, scroll::ScrollableElement as _};
 use gpui::{
@@ -60,12 +60,14 @@ struct Tile {
 /// sooner, and an empty page in between would be seen as a flash.
 const HOLD: Duration = Duration::from_millis(250);
 
-/// The page of the message just left, where it was. It cannot be scrolled, selected or
-/// followed, and showing it never counts as showing the new message.
+/// The page of the message just left. It cannot be selected or followed, and showing it never
+/// counts as showing the new message.
 struct Held {
     tile: Tile,
-    offset: gpui::Point<Pixels>,
     extent: gpui::Size<Pixels>,
+    quote: Option<bool>,
+    links: Arc<[Link]>,
+    web_images: Arc<[String]>,
     _expiry: Task<()>,
 }
 
@@ -196,10 +198,13 @@ impl HtmlReader {
     /// Stop showing this message because another is about to take its place.
     pub fn leave(&mut self, cx: &mut Context<Self>) {
         let held = self.held.take().or_else(|| {
+            let quote = self.quote();
             Some(Held {
                 tile: self.tile.take()?,
-                offset: self.shown?.offset,
                 extent: self.extent,
+                quote,
+                links: self.links.clone(),
+                web_images: self.web_images.clone(),
                 _expiry: cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(HOLD).await;
                     _ = this.update(cx, |this, cx| {
@@ -213,26 +218,9 @@ impl HtmlReader {
         self.held = held;
     }
 
-    /// The page just left: where all of it was in the window, where its picture was, and that.
-    pub fn parting(
-        &self,
-    ) -> Option<(gpui::Bounds<Pixels>, gpui::Bounds<Pixels>, Arc<RenderImage>)> {
-        let (held, shown) = (self.held.as_ref()?, self.shown?);
-        let view = held.tile.view;
-        let visible = Visible {
-            shown: Shown {
-                offset: held.offset,
-                ..shown
-            },
-            window: px(0.),
-            scale: view.scale,
-            dark: view.dark,
-            paper: view.paper,
-            quote: view.quote,
-        };
-        let size = gpui::size(shown.bounds.size.width, held.extent.height);
-        let page = gpui::Bounds::new(shown.bounds.origin + held.offset, size);
-        Some((page, visible.place(&held.tile), held.tile.image.clone()))
+    /// Whether the page on the screen is that of the message before.
+    pub const fn holding(&self) -> bool {
+        self.held.is_some()
     }
 
     fn release(&mut self) {
@@ -404,11 +392,15 @@ impl HtmlReader {
 
     /// Addresses of images on the web that this message shows and that were left out.
     pub fn web_images(&self) -> Arc<[String]> {
-        self.web_images.clone()
+        let held = self.held.as_ref().map(|held| &held.web_images);
+        held.unwrap_or(&self.web_images).clone()
     }
 
     /// Whether the message quotes earlier mail, and whether that is unfolded.
     pub fn quote(&self) -> Option<bool> {
+        if let Some(held) = &self.held {
+            return held.quote;
+        }
         self.tile.as_ref()?.has_quote.then_some(self.quote)
     }
 
@@ -418,7 +410,8 @@ impl HtmlReader {
     }
 
     pub fn links(&self) -> Arc<[Link]> {
-        self.links.clone()
+        let held = self.held.as_ref().map(|held| &held.links);
+        held.unwrap_or(&self.links).clone()
     }
 
     fn retire_tile(&mut self) {
@@ -498,18 +491,18 @@ impl HtmlReader {
         let (page, scroll) = (self.page.clone(), self.scroll.clone());
         let weak = cx.entity().downgrade();
         let tile = self.tile.clone();
-        let held = self
-            .held
-            .as_ref()
-            .map(|held| (held.tile.clone(), held.offset));
+        let held = self.held.as_ref().map(|held| held.tile.clone());
         let announced = self.ready;
         let dark = cx.theme().mode.is_dark();
         let paper = paper(cx);
         let scale = window.scale_factor();
         let quote = self.quote;
+        let waiting = self.held.is_some();
+        // Inside the line around the sheet that it lies on.
+        let corner = cx.theme().radius_lg - px(1.);
         canvas(
             move |_, window, cx| {
-                let visible = Rc::new(Visible {
+                let visible = Visible {
                     shown: Shown::new(
                         scroll.bounds(),
                         scroll.offset().x,
@@ -520,26 +513,28 @@ impl HtmlReader {
                     dark,
                     paper,
                     quote,
-                });
+                };
                 let size = visible.shown.bounds.size;
                 if size.width > px(0.) && size.height > px(0.) {
-                    let (weak, visible) = (weak.clone(), visible.clone());
+                    // The next message starts at its top, wherever the one before is.
+                    let wanted = if waiting { visible.at_top() } else { visible };
+                    let weak = weak.clone();
                     cx.defer(move |cx| {
-                        _ = weak.update(cx, |this, cx| this.show_part(&visible, cx));
+                        _ = weak.update(cx, |this, cx| this.show_part(&wanted, cx));
                     });
                 }
                 (visible, weak)
             },
             move |_, (visible, weak), window, cx| {
                 let Some(tile) = tile else {
-                    if let Some((tile, offset)) = held
+                    if let Some(tile) = held
                         && tile.view.dark == visible.dark
                     {
-                        visible.at(offset).paint(tile, window);
+                        visible.paint(tile, corner, window);
                     }
                     return;
                 };
-                if visible.paint(tile, window) && !announced {
+                if visible.paint(tile, corner, window) && !announced {
                     cx.defer(move |cx| {
                         _ = weak.update(cx, |this, cx| {
                             if this.content.is_some() && !this.ready {

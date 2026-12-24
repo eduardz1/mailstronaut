@@ -143,7 +143,10 @@ impl Composer {
             self.activity,
             Activity::SendingDraft | Activity::SubmittingQueued
         );
+        // Where it is narrow, the words about the draft give way and no button does.
         Toolbar::new("composer-actions")
+            .w_full()
+            .gap_1()
             // `content` keeps the primary style; a toolbar child is restyled as ghost.
             .content(
                 Button::new("send-message")
@@ -237,7 +240,40 @@ impl Composer {
             .children(end)
     }
 
-    fn fields(&self, cx: &Context<Self>) -> impl IntoElement {
+    fn subject_line(&self, cx: &Context<Self>) -> impl IntoElement {
+        Self::line(
+            "Subject",
+            Input::new(&self.subject)
+                .appearance(false)
+                .aria_label("Subject")
+                .disabled(self.busy()),
+            None,
+            cx,
+        )
+    }
+
+    /// Everybody in a field, below it where it is too narrow to show them all.
+    fn people(&self, field: usize, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+        let text = [&self.to, &self.cc, &self.bcc][field].read(cx).value();
+        let people = mailstronaut_core::people::listed(&text);
+        (people.len() > 1).then(|| {
+            div()
+                .px_6()
+                .py_2()
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .children(people.into_iter().enumerate().map(|(place, person)| {
+                    Label::new(person.to_owned())
+                        .id(("person", place + 100 * field))
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .truncate()
+                }))
+        })
+    }
+
+    /// Whom it is from and goes to, and what it is about if that is not `beside`.
+    fn fields(&self, beside: bool, cx: &Context<Self>) -> impl IntoElement {
         let busy = self.busy();
         let copies = (!self.copies_open).then(|| {
             Button::new("show-copies")
@@ -259,6 +295,7 @@ impl Composer {
                 busy,
             )
         };
+        let listed = |field| beside.then(|| self.people(field, cx)).flatten();
         div()
             .flex_none()
             // An answer goes from the account that received the message.
@@ -274,20 +311,15 @@ impl Composer {
                 ))
             })
             .child(Self::line("To", people(0, "To recipients"), copies, cx))
+            .children(listed(0))
             .when(self.copies_open, |view| {
                 view.child(Self::line("Cc", people(1, "Cc recipients"), None, cx))
+                    .children(listed(1))
                     .child(Self::line("Bcc", people(2, "Bcc recipients"), None, cx))
+                    .children(listed(2))
             })
-            .when(!self.inline, |view| {
-                view.child(Self::line(
-                    "Subject",
-                    Input::new(&self.subject)
-                        .appearance(false)
-                        .aria_label("Subject")
-                        .disabled(busy),
-                    None,
-                    cx,
-                ))
+            .when(!self.inline && !beside, |view| {
+                view.child(self.subject_line(cx))
             })
     }
 
@@ -325,7 +357,7 @@ impl Composer {
                         .w(px(340.))
                         .h_full()
                         .overflow_y_scroll()
-                        .child(self.fields(cx))
+                        .child(self.fields(true, cx))
                         .children(files.map(|files| div().p_4().child(files))),
                 )
                 .child(
@@ -347,6 +379,7 @@ impl Composer {
                                 .border_1()
                                 .border_color(cx.theme().border)
                                 .bg(cx.theme().background)
+                                .child(self.subject_line(cx))
                                 .child(text)
                                 .children(quote.map(|quote| div().px_6().py_1().child(quote))),
                         ),
@@ -357,7 +390,7 @@ impl Composer {
             .flex()
             .flex_col()
             .bg(cx.theme().background)
-            .child(self.fields(cx))
+            .child(self.fields(false, cx))
             .child(text)
             .children(quote.map(|quote| div().flex_none().px_6().py_1().child(quote)))
             .children(files.map(|files| div().flex_none().px_6().py_2().child(files)))

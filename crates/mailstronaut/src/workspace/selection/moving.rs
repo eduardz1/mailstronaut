@@ -71,7 +71,7 @@ impl Workspace {
             Scope::Account(_) | Scope::Kept => Source::Anywhere,
         };
         let revision = self.declaration.revision();
-        let generation = self.reading_generation;
+        let generation = self.open.generation;
         // The hold is stored with the move: IDLE can start a sync pass at any moment, and
         // opening a message is usually what makes it happen.
         let not_before = chrono::Utc::now()
@@ -104,7 +104,7 @@ impl Workspace {
                 if revision != this.declaration.revision() {
                     return;
                 }
-                let current = generation == this.reading_generation;
+                let current = generation == this.open.generation;
                 let (moved, failure) = result.map_or_else(
                     |_| (Vec::new(), Some("Unable to move this mail.".to_owned())),
                     |(moved, error)| (moved, error.map(|error| error.to_string())),
@@ -143,8 +143,8 @@ impl Workspace {
         let next = rows.neighbour(moved);
         let row = next.and_then(|place| rows.row(place)).cloned();
         let highlighted = self.chosen(cx).iter().any(left);
-        let open = current && self.selected.as_ref().is_some_and(left);
-        let next = match &self.selected {
+        let open = current && self.open.row.as_ref().is_some_and(left);
+        let next = match &self.open.row {
             Some(still) if moved.len() > 1 && !open => rows.place(still),
             _ => next,
         };

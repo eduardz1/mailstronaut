@@ -185,7 +185,7 @@ impl Workspace {
         cx.notify();
     }
 
-    fn account_name(&self, account: &str) -> String {
+    pub(super) fn account_name(&self, account: &str) -> String {
         self.declaration
             .active()
             .and_then(|config| config.account(account))
