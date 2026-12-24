@@ -114,7 +114,7 @@ await 'the replacement worker drained two batches without another delivery' 65 "
 [[ $(query 'SELECT count(*) FROM effective_memberships WHERE seen=1') == 0 ]]
 
 # Dismissing does not open or read the message, and it stays gone.
-click 564 199
+press 'Dismiss priority for Domanda veloce' button
 await 'dismissing took one message out of the group' 1 "$live"
 [[ $(query 'SELECT count(*) FROM effective_memberships WHERE seen=1') == 0 ]]
 printf '%s\n' 'OK: dismissing did not read the message'
@@ -122,7 +122,7 @@ sleep 1
 capture dismissed
 
 # Opening the remaining one ends its priority, and marking it unread does not restore it.
-click 350 110
+press Réinscription row
 await 'opening took the last message out of the group' 0 "$live"
 sleep 1
 capture opened
@@ -150,33 +150,33 @@ sleep 2
 capture restarted
 
 # Opening a message says why it was flagged, quoting the words a deadline came from.
-click 350 110
+press 'Expense report' row
 sleep 1.5
 capture explained
 # A date that cannot be read with certainty is shown for the reader, and decided nothing.
-click 450 25
+press 'Search mail' entry
 sleep .3
 wtype -s 80 'Unclear form'
 sleep 1.5
-click 350 110
+press 'Unclear form' row
 sleep 1.5
 capture uncertain
 [[ $(query "SELECT a.expires_at IS NULL FROM analysis a JOIN messages m ON m.id=a.message_id WHERE m.subject='Unclear form'") == 1 ]]
 printf '%s\n' 'OK: an uncertain date gave the message no priority'
 if [[ ${MAILSTRONAUT_DEADLINE_CORRECTION:-0} == 1 ]]; then
   correction="SELECT c.due FROM deadline_corrections c JOIN messages m ON m.id=c.message_id WHERE m.subject='Unclear form'"
-  click 1168 244
+  press 'Correct deadline' button
   capture correction-dialog
   wtype -k Escape -s 500
   [[ $(query 'SELECT count(*) FROM deadline_corrections') == 0 ]]
-  click 1168 244
-  click 640 194
+  press 'Correct deadline' button
+  press Date
   capture correction-calendar
   # GPUI Kit opens April 2030 from the detected date. The 15th falls
   # in the second column of the third week in this Sunday-first calendar.
-  click 493 374
+  click 493 338
   capture correction-selected
-  click 787 242
+  press 'Save deadline' button
   await 'the selected deadline persisted on the exact original' '2030-04-15' "$correction"
   # A date the reader chose keeps the message in view until it passes.
   [[ $(query "SELECT count(*) FROM deadline_corrections WHERE priority_until=json_extract(data,'\$.ends_at')") == 1 ]]
@@ -185,10 +185,10 @@ if [[ ${MAILSTRONAUT_DEADLINE_CORRECTION:-0} == 1 ]]; then
   capture corrected
   close_window
   start correction-restart
-  click 450 25
+  press 'Search mail' entry
   wtype -s 80 'Unclear form'
   sleep 1.5
-  click 350 110
+  press 'Unclear form' row
   sleep 1.5
   await 'the correction survived reopening the original' '2030-04-15' "$correction"
   capture corrected-after-restart
@@ -202,10 +202,10 @@ done
 wtype -M ctrl r -m ctrl
 await 'every bulk form was analyzed' 21 "SELECT count(*) FROM analysis a JOIN messages m ON m.id=a.message_id WHERE m.subject LIKE 'Form %' AND a.expires_at IS NOT NULL"
 # The group belongs to the unfiltered inbox, so the search left from above is cleared first.
-click 450 25
+press 'Search mail' entry
 wtype -M ctrl a -m ctrl -k BackSpace -s 1500
 capture busy-group
-click 543 67
+press 'Show all' button
 sleep 1.5
 capture show-all
 [[ $(query "SELECT count(*) FROM analysis a JOIN messages m ON m.id=a.message_id WHERE m.subject LIKE 'Form %' AND a.expires_at>strftime('%s','now') AND a.dismissed=0 AND m.read_cleared=0") == 21 ]]
@@ -214,19 +214,19 @@ if [[ ${MAILSTRONAUT_DEADLINE_CORRECTION:-0} == 1 ]]; then
   message timed-correction 'Registrar' 'Timed correction sample' 'The questionnaire is due 15 April 2030 at 10:30.'
   wtype -M ctrl r -m ctrl
   await 'a timed original was analyzed' 1 "SELECT count(*) FROM analysis a JOIN messages m ON m.id=a.message_id WHERE m.subject='Timed correction sample' AND a.expires_at IS NOT NULL"
-  click 450 25
+  press 'Search mail' entry
   wtype -s 80 'Timed correction sample' -s 1200
-  click 350 110
+  press 'Timed correction sample' row
   capture timed-original
-  click 1168 244
+  press 'Correct deadline' button
   capture timed-dialog
-  click 640 172
+  press Date
   capture timed-picker
   # Edit the embedded clock using the same time field as custom reminders.
   click 618 470
   wtype -s 200 '1142' -s 300 -k Escape -s 300
   capture timed-selected
-  click 790 220
+  press 'Save deadline' button
   await 'the timed deadline persisted with the new time' '2030-04-15T11:42' "SELECT c.due FROM deadline_corrections c JOIN messages m ON m.id=c.message_id WHERE m.subject='Timed correction sample'"
   [[ $(query "SELECT json_extract(c.data,'\$.ends_at') FROM deadline_corrections c JOIN messages m ON m.id=c.message_id WHERE m.subject='Timed correction sample'") == "$(date -d '2030-04-15T09:42:00Z' +%s)" ]]
   capture timed-corrected
@@ -240,9 +240,9 @@ if [[ ${MAILSTRONAUT_DEADLINE_CONTEXT:-0} == 1 ]]; then
   await 'the current obligation survived the copied clause' 1 "SELECT count(*) FROM analysis a JOIN messages m ON m.id=a.message_id WHERE m.subject='Context current form' AND a.expires_at IS NOT NULL AND json_array_length(a.data,'\$.deadlines')=1"
   await 'quoted and copied obligations gave neither priority nor deadlines' 2 "SELECT count(*) FROM analysis a JOIN messages m ON m.id=a.message_id WHERE m.subject IN ('Context grammar example','Context old form') AND a.expires_at IS NULL AND json_array_length(a.data,'\$.deadlines')=0"
   await 'the contextual checks did not mark any original read' 0 "SELECT count(*) FROM effective_memberships s JOIN messages m ON m.id=s.message_id WHERE m.subject LIKE 'Context %' AND s.seen=1"
-  click 450 25
+  press 'Search mail' entry
   wtype -M ctrl a -m ctrl -k BackSpace -s 300 'Context current form' -s 1200
-  click 350 110
+  press 'Context current form' row
   capture context-current-deadline
 fi
 close_window

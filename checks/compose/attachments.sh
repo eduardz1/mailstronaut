@@ -45,14 +45,6 @@ trap cleanup EXIT
 MAILSTRONAUT_PORTAL_ROOT=$artifacts "$chooser_fixture" portal_fixture::serve_portals --ignored --exact > "$artifacts/chooser.log" 2>&1 & chooser=$!
 for _ in {1..100}; do [[ -f "$artifacts/portal-ready" ]] && break; kill -0 "$chooser"; sleep .1; done
 [[ -f "$artifacts/portal-ready" ]]
-# Composer positions measured from captures: the attach button, the card's body (which
-# reveals the remove control on hover), and the 20-pixel remove disc riding its upper corner.
-attach_x=630
-attach_y=811
-hover_x=620
-hover_y=745
-remove_x=756
-remove_y=718
 query() { python3 -c 'import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute(sys.argv[2]).fetchone()[0])' "$database" "$1" 2>/dev/null; }
 await() {
   local what=$1 expected=$2 sql=$3
@@ -79,10 +71,10 @@ await 'the draft is saved before attaching' 1 "$open_drafts"
 # Stop the private chooser before it can answer. The pending keystroke lands
 # within the autosave delay, and must reach the database while the dialog is open.
 printf '%s\n' cancel > "$artifacts/chooser-answer"
-click 750 440
+press 'Message body' entry
 kill -STOP "$chooser"
 wtype ' Pending before chooser.'
-click "$attach_x" "$attach_y"
+press 'Attach files' button
 pending="SELECT count(*) FROM drafts WHERE closed=0 AND instr(json_extract(content,'$.body'),'Pending before chooser.')>0"
 await 'the last edit reached SQLite while the file chooser was held' 1 "$pending"
 kill -CONT "$chooser"
@@ -93,23 +85,24 @@ sleep .5
 capture chooser-cancelled
 # Losing access before import leaves the same editable draft and its saved text.
 printf 'file://%s/missing-file.txt\n' "$artifacts" > "$artifacts/chooser-answer"
-click "$attach_x" "$attach_y"
+press 'Attach files' button
 sleep .7
 [[ $(query "$pending") == 1 && $(query "$attachments") == 0 ]]
 capture unreadable-file
-click 1240 85 # Dismiss the persistent alert before retrying Attach.
+# The notice stays until it is dismissed.
+press Close button
 python3 -c 'import pathlib,sys; print(pathlib.Path(sys.argv[1]).as_uri())' "$attachment" > "$artifacts/chooser-answer"
-click "$attach_x" "$attach_y"
+press 'Attach files' button
 await 'the file chooser attached one file' 1 "$attachments"
 # Attaching kept a private copy, so the original can go away before the removal.
 rm "$attachment"
 sleep 1
 capture attached
 # The remove control is visible only while its card is hovered.
-swaymsg seat seat0 cursor set "$hover_x" "$hover_y" > /dev/null
+press --hover Remove button
 sleep .5
 capture attached-hover
-click "$remove_x" "$remove_y"
+press Remove button
 sleep 2
 await 'removing the attachment drops its reference' 0 "$attachments"
 await 'the draft stays open after removing its attachment' 1 "$open_drafts"
@@ -123,15 +116,15 @@ capture removed
 # the first body also has to survive closing before the normal debounce expires.
 wtype -M ctrl n -m ctrl -s 600
 await 'a new message leaves no draft before anything is typed' 1 "$open_drafts"
-click 750 440
+press 'Message body' entry
 wtype 'Independent second draft.'
 await 'a distinct second draft exists' 2 "$open_drafts"
 await 'the second body belongs to a different draft' 1 "SELECT count(*) FROM drafts WHERE json_extract(content,'$.body')='Independent second draft.'"
 capture before-switch
-click 350 171
+press 'Synthetic attachment'
 sleep .5
 capture switched-editor
-click 750 440
+press 'Message body' entry
 wtype -k End ' Saved at close.'
 close_window
 

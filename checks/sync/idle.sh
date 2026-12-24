@@ -129,15 +129,15 @@ capture delivered
 
 # Opening a folder by its readable name fetches it by its exact wire name. The account's
 # folders are folded, and roles come first, so these two follow Trash.
-click 179 241
+press submenu button
 sleep 1
 capture unfolded
-click 85 431
+press Études place
 await 'the folder shown as Études was fetched by its wire name' 15 2 \
   "SELECT count(*) FROM effective_memberships m JOIN folders f ON f.account_id=m.account_id AND f.id=m.folder_id WHERE f.name='&AMk-tudes'"
 sleep 2
 capture folders
-click 85 109
+press Inbox place
 sleep 1
 
 other_client seen marker-alpha

@@ -132,14 +132,14 @@ if [[ ${MAILSTRONAUT_TEST_RETENTION:-0} == 1 ]]; then
   [[ -f "$XDG_DATA_HOME/mailstronaut/blobs/$removed_hash" ]]
   start retention
   wtype -M ctrl , -m ctrl -s 500
-  click 300 203
+  press dovecot-synthetic place
   capture retention-before
-  click 680 794
+  press 'Remove cached mail' button
   capture retention-confirm
-  click 653 225
+  press Cancel button
   [[ $(query "$old_subjects") == 3 ]]
-  click 680 794
-  click 758 225
+  press 'Remove cached mail' button
+  press 'Remove local copies' button
   await 'only old, unprotected mail was removed' 2 'SELECT count(*) FROM messages'
   [[ $(query "SELECT count(*) FROM messages WHERE subject IN ('Synthetic old-read','Synthetic recent-one')") == 2 ]]
   [[ $(query 'SELECT count(*) FROM memberships WHERE seen=1 AND starred=1') == 1 ]]
@@ -260,9 +260,10 @@ if [[ ${MAILSTRONAUT_TEST_FETCH_CANCEL:-0} == 1 ]]; then
   start cancel
   await 'a history window committed before cancellation' 1 \
     "SELECT EXISTS(SELECT 1 FROM backfill WHERE reviewed>=256 AND finished_at IS NULL)"
+  press --hover 'Pause downloading older mail' button
   kill -STOP "$proxy"
   capture cancel-before
-  click 880 817
+  press 'Pause downloading older mail' button
   capture cancel-after
   cancelled_at=$(query "$inbox_pass")
   cached=$(query 'SELECT count(*) FROM messages')

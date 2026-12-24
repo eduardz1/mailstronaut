@@ -7,9 +7,9 @@ unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET SWAYSOCK
 export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=sway
 export VK_DRIVER_FILES="${MAILSTRONAUT_TEST_VULKAN_ICD:?pinned software Vulkan driver}"
 export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
-app='' keyboard='' pointer='' compositor=''
+app='' keyboard='' pointer='' compositor='' launcher='' registry=''
 session_cleanup() {
-  for pid in "$app" "$keyboard" "$pointer" "$compositor"; do
+  for pid in "$app" "$keyboard" "$pointer" "$registry" "$launcher" "$compositor"; do
     if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
   done
 }
@@ -31,6 +31,15 @@ done
 export WAYLAND_DISPLAY="$socket" SWAYSOCK="$sway_socket"
 WLRCTL_TEST_KEEP_POINTER=1 wlrctl pointer move 0 0 > "$artifacts/pointer.log" 2>&1 & pointer=$!
 sleep .5
+# What a screen reader talks to. Its settings are kept in memory, away from anybody's own. It
+# has to be there before the application starts, which looks for it only once.
+export GSETTINGS_BACKEND=memory
+"$MAILSTRONAUT_ATSPI_LIBEXEC/at-spi-bus-launcher" --launch-immediately > "$artifacts/launcher.log" 2>&1 & launcher=$!
+gdbus wait --session --timeout 10 org.a11y.Bus
+A11Y_ADDRESS=$(gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus --method org.a11y.Bus.GetAddress)
+A11Y_ADDRESS=${A11Y_ADDRESS#*\'} A11Y_ADDRESS=${A11Y_ADDRESS%\'*}
+export A11Y_ADDRESS
+AT_SPI_BUS_ADDRESS="$A11Y_ADDRESS" "$MAILSTRONAUT_ATSPI_LIBEXEC/at-spi2-registryd" --use-gnome-session > "$artifacts/registry.log" 2>&1 & registry=$!
 window_open() {
   swaymsg -t get_tree | python3 -c 'import json,sys; t=json.load(sys.stdin); walk=lambda n: n.get("app_id")=="io.github.eduardz1.Mailstronaut" or any(walk(c) for c in n.get("nodes",[])); sys.exit(0 if walk(t) else 1)'
 }
@@ -60,6 +69,12 @@ close_window() {
   wait "$app"; app=''
 }
 capture() { timeout 15 grim "$artifacts/$1.png"; }
+# Click what a screen reader calls NAME, wherever it is: press NAME [button|row|item|entry|number|place|switch] [right] [last].
+# `press --gone NAME [KIND]` waits until there is no such thing, `press --hover NAME` only points at it.
+press() {
+  artifacts="$artifacts" config="$config" PYTHONPATH="$PWD/checks:$PYTHONPATH" \
+    python3 -B "$(dirname "${BASH_SOURCE[0]}")/press.py" "$@"
+}
 click() {
   swaymsg seat seat0 cursor set "$1" "$2" > /dev/null
   swaymsg seat seat0 cursor press button1 > /dev/null

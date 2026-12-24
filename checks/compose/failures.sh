@@ -40,15 +40,6 @@ NIX
 }
 printf 'SYNTHETIC-SMTP-SECRET-NOT-REAL' | secret-tool store --label='Synthetic failure fixture' \
   application "$(cat assets/app-id)" account failure-synthetic reference failure-password purpose password
-# Outbox positions measured from captures of this layout: a failed row's Retry button, and the
-# composer's Cancel while a send is in flight.
-retry_x=259
-retry_y=346
-cancel_x=655
-cancel_y=811
-# The queued row's Cancel after a restart: its row shows Send, then Cancel, under "Waiting to send".
-queued_cancel_x=325
-queued_cancel_y=234
 # shellcheck source-path=SCRIPTDIR
 # shellcheck source=../wayland-session.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../wayland-session.sh"
@@ -148,7 +139,7 @@ PY
 holder=$!
 for _ in {1..30}; do [[ -f $artifacts/recovery-held ]] && break; sleep .05; done
 [[ -f $artifacts/recovery-held ]]
-click 362 327
+press 'Edit as new draft' button
 replace_account
 touch "$artifacts/release-recovery"
 wait "$holder"
@@ -176,7 +167,7 @@ sleep 1
 capture signin-refused
 stop_server
 serve
-click "$retry_x" "$retry_y"
+press Retry button
 await_attempt
 await_state 'retrying after the sign-in is accepted' accepted:0
 sleep 1
@@ -191,7 +182,8 @@ start cancel
 compose
 sleep 3
 capture cancel-sending
-click "$cancel_x" "$cancel_y"
+# The one of the message, and not the one in the outbox.
+press Cancel button last
 sleep 2
 await_state 'cancelling an in-flight send leaves it cancelled' cancelled:0
 kill -0 "$server"
@@ -229,7 +221,7 @@ compose
 await_state 'original login is refused before Retry' failed:0
 stop_server
 serve MAILSTRONAUT_SMTP_STALL=1
-click "$retry_x" "$retry_y"
+press Retry button
 await_state 'Retry reaches a pending SMTP attempt' pending:0
 replace_account
 await_state 'account replacement cancels the outbox retry' cancelled:0
@@ -262,7 +254,7 @@ kill -0 "$server"
 printf '%s\n' 'OK: restarting neither sent the queued message nor contacted the server'
 sleep 1
 capture queued-restarted
-click "$queued_cancel_x" "$queued_cancel_y"
+press Cancel button
 sleep 2
 await_state 'cancelling the restarted queued message leaves it cancelled' cancelled:0
 kill -0 "$server"
