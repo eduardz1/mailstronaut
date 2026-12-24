@@ -334,7 +334,6 @@ impl Workspace {
         window: &Window,
         cx: &Context<Self>,
     ) -> impl IntoElement {
-        let loading = self.list.read(cx).delegate().loading;
         div()
             .size_full()
             .flex()
@@ -357,7 +356,7 @@ impl Workspace {
                         .ghost()
                         .label("Fetch older mail")
                         .loading(self.older_fetch.is_some())
-                        .disabled(loading || self.older_fetch.is_some())
+                        .disabled(self.older_fetch.is_some())
                         .on_click(cx.listener(|this, _, window, cx| this.fetch_older(window, cx))),
                 )
             })
