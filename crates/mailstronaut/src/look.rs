@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use gpui::component::{ActiveTheme as _, Theme, ThemeConfig};
+use gpui::component::{ActiveTheme as _, Theme, ThemeConfig, oklch};
 use gpui::{App, Background, BoxShadow, Hsla, linear_color_stop, linear_gradient, px, rgb};
 
 /// Text on each of these keeps a contrast of at least 4.5 in both modes.
@@ -135,6 +135,34 @@ pub fn sky(cx: &App) -> Background {
 /// The light that the main button gives off.
 pub fn glow(cx: &App) -> Vec<BoxShadow> {
     vec![BoxShadow::new(px(0.), px(3.), cx.theme().primary.opacity(0.35)).blur_radius(px(12.))]
+}
+
+/// Light on the upper side of something round and shade on the lower. The middle, where the
+/// letters are, has neither.
+pub fn sunlit() -> [Background; 2] {
+    let fall = |angle, color: Hsla| {
+        linear_gradient(
+            angle,
+            linear_color_stop(color, 0.),
+            linear_color_stop(color.opacity(0.), 0.4),
+        )
+    };
+    [
+        fall(160., gpui::white().opacity(0.25)),
+        fall(340., gpui::black().opacity(0.09)),
+    ]
+}
+
+/// The colour of the account that stands at this place in the configuration. They are far from each
+/// other, from the blue of what is chosen and from the colours of deadlines.
+pub fn account(place: usize, cx: &App) -> Hsla {
+    const HUES: [f32; 5] = [195., 345., 150., 305., 50.];
+    let light = if cx.theme().mode.is_dark() {
+        0.76
+    } else {
+        0.58
+    };
+    oklch(light, 0.13, HUES[place % HUES.len()])
 }
 
 /// Behind a deadline. The warning colour itself would be brown there.

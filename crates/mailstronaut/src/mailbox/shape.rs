@@ -1,7 +1,7 @@
 //! How much of a row goes into one line, which the room for the list decides.
 
 use gpui::base::StyledExt as _;
-use gpui::component::{ActiveTheme as _, Sizable as _, label::Label, list::ListState};
+use gpui::component::{ActiveTheme as _, label::Label, list::ListState};
 use gpui::{
     AnyElement, App, Context, IntoElement as _, ParentElement as _, Pixels, ScrollStrategy,
     Styled as _, Window, div, prelude::FluentBuilder as _, px, relative,
@@ -10,7 +10,9 @@ use mailstronaut_search::excerpt::BodyExcerpt;
 
 use super::{
     Dismiss, Row, Rows,
-    cells::{dismiss_button, due_tag, marks, sender, small, snippet, subject, unread_mark},
+    cells::{
+        account, dismiss_button, due_tag, marks, sender, small, snippet, subject, unread_mark,
+    },
 };
 use crate::faces::{self, Faces};
 
@@ -74,7 +76,7 @@ impl Beside<'_> {
     }
 
     fn face(&self, row: &Row, size: f32) -> impl gpui::IntoElement + use<> {
-        faces::avatar(self.faces, row.face(), row.address.as_deref()).with_size(px(size))
+        faces::avatar(self.faces, row.face(), row.address.as_deref(), px(size))
     }
 
     /// Everything in columns, so that the eye can run down one of them.
@@ -112,7 +114,7 @@ impl Beside<'_> {
             .children(
                 self.account
                     .filter(|_| wide)
-                    .map(|account| small("account", account, cx).w(px(56.)).truncate()),
+                    .map(|name| account(row, name, cx).w(px(64.))),
             )
             .child(small("received", self.received, cx).w(px(60.)).text_right())
             .into_any_element()
@@ -141,7 +143,7 @@ impl Beside<'_> {
                             .h(px(22.))
                             .child(sender(row).flex_1())
                             .children(self.due.map(|due| due_tag(due, cx)))
-                            .children(self.account.map(|account| small("account", account, cx)))
+                            .children(self.account.map(|name| account(row, name, cx)))
                             .child(small("received", self.received, cx)),
                     )
                     .child(

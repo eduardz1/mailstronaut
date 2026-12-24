@@ -49,6 +49,7 @@ mod opening;
 mod panes;
 mod places;
 mod priority;
+mod rail;
 mod reader;
 mod selection;
 mod sync_view;

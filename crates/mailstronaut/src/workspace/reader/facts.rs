@@ -129,10 +129,12 @@ impl Workspace {
                     .flex()
                     .when(!narrow, gpui::Styled::items_center)
                     .gap_3()
-                    .child(
-                        faces::avatar(Some(&self.faces), &row.sender, row.address.as_deref())
-                            .with_size(px(38.)),
-                    )
+                    .child(faces::avatar(
+                        Some(&self.faces),
+                        &row.sender,
+                        row.address.as_deref(),
+                        px(38.),
+                    ))
                     .child(
                         div()
                             .flex_1()
@@ -217,14 +219,16 @@ impl Workspace {
                     .text_sm()
                     .child(
                         // In a line with the larger picture of the open message.
-                        div().w(px(38.)).flex().justify_center().child(
-                            faces::avatar(
+                        div()
+                            .w(px(38.))
+                            .flex()
+                            .justify_center()
+                            .child(faces::avatar(
                                 Some(&self.faces),
                                 &member.sender,
                                 member.address.as_deref(),
-                            )
-                            .small(),
-                        ),
+                                px(24.),
+                            )),
                     )
                     .child(
                         Label::new(member.sender.clone())
@@ -359,7 +363,7 @@ impl Workspace {
             .flex()
             .items_center()
             .gap_2()
-            .child(faces::avatar(Some(&self.faces), sender, address).with_size(px(24.)))
+            .child(faces::avatar(Some(&self.faces), sender, address, px(24.)))
             .child(
                 div()
                     .flex_1()

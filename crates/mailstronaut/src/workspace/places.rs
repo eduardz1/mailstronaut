@@ -2,7 +2,7 @@
 
 use gpui::assets::IconName as AssetIcon;
 use gpui::component::{
-    ActiveTheme as _, IconName, Sizable as _,
+    ActiveTheme as _, Icon, IconName, Sizable as _,
     button::{Button, ButtonVariants as _},
     label::Label,
     sidebar::{Sidebar, SidebarGroup, SidebarItem as _, SidebarMenu, SidebarMenuItem},
@@ -17,7 +17,10 @@ use mailstronaut_core::{
 };
 use std::collections::HashSet;
 
-use super::{Folders, ReaderMode, View, Workspace};
+use super::{
+    Folders, ReaderMode, View, Workspace,
+    rail::{self, Entry},
+};
 
 const fn folder_icon(folder: &Folder) -> AssetIcon {
     match folder.role {
@@ -204,7 +207,7 @@ impl Workspace {
             .map(|folder| self.unread_badge(folder))
             .sum();
         SidebarMenuItem::new(self.account_label(account))
-            .icon(AssetIcon::AtSign)
+            .icon(Icon::new(AssetIcon::AtSign).text_color(crate::hues::of(&account.id, cx)))
             .suffix(move |_, cx| Self::count_label(unread, cx))
             .accessibility_label(format!(
                 "All mail · {} · {}",
@@ -232,21 +235,31 @@ impl Workspace {
     ) -> impl IntoElement + use<> {
         let attention = self.composer.read(cx).attention();
         let rail = shown == Folders::Rail;
-        let mut accounts = SidebarMenu::new().children(
-            self.declaration
-                .active()
-                .into_iter()
-                .flat_map(|config| &config.accounts)
-                .map(|account| self.account_item(account, cx)),
-        );
-        if rail {
+        let config = self.declaration.active();
+        let accounts = config.map_or(&[][..], |config| &config.accounts);
+        let items = accounts
+            .iter()
+            .map(|account| self.account_item(account, cx));
+        let accounts: Vec<_> = if rail {
+            let names: Vec<_> = accounts
+                .iter()
+                .map(|account| self.account_label(account))
+                .collect();
+            let colours = accounts
+                .iter()
+                .map(|account| crate::hues::of(&account.id, cx));
             // A line stands for the heading, which has no room.
-            accounts = accounts
+            let line = SidebarMenu::new()
                 .mt_2()
                 .pt_2()
                 .border_t_1()
                 .border_color(cx.theme().sidebar_border);
-        }
+            let signed = items.zip(rail::signs(&names).into_iter().zip(colours));
+            let signed = signed.map(|(item, (sign, colour))| Entry::account(item, sign, colour));
+            std::iter::once(Entry::menu(line)).chain(signed).collect()
+        } else {
+            vec![Entry::menu(SidebarMenu::new().children(items))]
+        };
         // Whatever it is in draws the line beside it.
         Sidebar::new("mail-sidebar")
             .border_r_0()
@@ -259,8 +272,8 @@ impl Workspace {
                     bar.w_full().collapsible(false)
                 }
             })
-            .child(SidebarGroup::new("Mail").child(self.mail_routes(attention, cx)))
-            .child(SidebarGroup::new("Accounts").child(accounts))
+            .child(SidebarGroup::new("Mail").child(Entry::menu(self.mail_routes(attention, cx))))
+            .child(SidebarGroup::new("Accounts").children(accounts))
             .footer(self.sidebar_footer(rail, window, cx))
     }
 
