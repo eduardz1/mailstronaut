@@ -15,7 +15,7 @@ use gpui::component::{
     scroll::ScrollableElement as _,
 };
 use gpui::{
-    AnyElement, App, Context, Div, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
+    AnyElement, App, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, StyleRefinement, Styled, div, prelude::FluentBuilder as _, px,
 };
 use mailstronaut_core::reply::Kind;
@@ -46,13 +46,12 @@ fn sheet(cx: &App) -> GroupBox {
 }
 
 /// One line about the open message, with what can be done about it at its end, or below it in a
-/// narrow column.
+/// narrow column. It is as calm as what is around it, and only the mark before it has a colour.
 pub(super) fn notice(
-    icon: AssetIcon,
-    colour: Hsla,
-    behind: Hsla,
+    mark: impl IntoElement,
     words: impl IntoElement,
     commands: Div,
+    cx: &App,
 ) -> Div {
     div()
         .flex_none()
@@ -62,15 +61,8 @@ pub(super) fn notice(
         .flex()
         .gap_2()
         .rounded_md()
-        .bg(behind)
-        .child(
-            div()
-                .flex_none()
-                .h_6()
-                .flex()
-                .items_center()
-                .child(Icon::new(icon).small().text_color(colour)),
-        )
+        .bg(cx.theme().foreground.opacity(0.045))
+        .child(div().flex_none().h_6().flex().items_center().child(mark))
         .child(
             div()
                 .flex_1()
@@ -83,6 +75,12 @@ pub(super) fn notice(
                 // The names of the commands begin where the words do.
                 .child(commands.flex().flex_wrap().items_center().ml(px(-8.))),
         )
+}
+
+/// The mark of a notice that asks for nothing.
+pub(super) fn quiet(icon: AssetIcon, cx: &App) -> Icon {
+    let colour = cx.theme().muted_foreground;
+    Icon::new(icon).small().text_color(colour)
 }
 
 impl Workspace {

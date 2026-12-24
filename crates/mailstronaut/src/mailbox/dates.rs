@@ -93,6 +93,17 @@ pub fn due_label(due: &str, today: chrono::NaiveDate) -> String {
     )
 }
 
+/// The same in one word, beside a ring that says what it is.
+pub fn due_brief(due: &str, today: chrono::NaiveDate) -> String {
+    match crate::countdown::day(due) {
+        None => "Deadline".into(),
+        Some(date) if date < today => "Overdue".into(),
+        Some(date) if date == today => "Today".into(),
+        Some(date) if Some(date) == today.succ_opt() => "Tomorrow".into(),
+        Some(date) => due_day(date, today),
+    }
+}
+
 pub fn mailbox_today(zone: &str) -> chrono::NaiveDate {
     let zone = zone.parse::<chrono_tz::Tz>().unwrap_or(chrono_tz::UTC);
     chrono::Utc::now().with_timezone(&zone).date_naive()

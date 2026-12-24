@@ -1,17 +1,18 @@
 //! How much of a row goes into one line, which the room for the list decides.
 
 use gpui::base::StyledExt as _;
-use gpui::component::{ActiveTheme as _, label::Label, list::ListState};
+use gpui::component::{ActiveTheme as _, Sizable as _, label::Label, list::ListState, tag::Tag};
 use gpui::{
-    AnyElement, App, Context, IntoElement as _, ParentElement as _, Pixels, ScrollStrategy,
-    Styled as _, Window, div, prelude::FluentBuilder as _, px, relative,
+    AnyElement, App, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    Pixels, ScrollStrategy, Styled as _, Window, div, prelude::FluentBuilder as _, px, relative,
 };
 use mailstronaut_search::excerpt::BodyExcerpt;
 
 use super::{
     Dismiss, Row, Rows,
     cells::{
-        account, dismiss_button, due_tag, marks, sender, small, snippet, subject, unread_mark,
+        Due, HOVERED, account, dismiss_button, due_tag, marks, sender, small, snippet, subject,
+        unread_mark,
     },
 };
 use crate::faces::{self, Faces};
@@ -59,9 +60,8 @@ pub(super) struct Beside<'a> {
     pub(super) excerpt: Option<&'a BodyExcerpt>,
     pub(super) account: Option<String>,
     pub(super) received: String,
-    pub(super) due: Option<String>,
+    pub(super) due: Option<Due>,
     pub(super) dismiss: Option<Dismiss>,
-    pub(super) chosen: bool,
     pub(super) index: usize,
     /// How much of the dot beside unread mail can be seen.
     pub(super) dot: f32,
@@ -82,41 +82,60 @@ impl Beside<'_> {
     /// Everything in columns, so that the eye can run down one of them.
     fn line(self, row: &Row, wide: bool, cx: &App) -> AnyElement {
         let face = self.face(row, 24.);
-        let written = if wide {
-            words(row, self.excerpt, cx)
-        } else {
-            subject(row).flex_1().into_any_element()
-        };
         let index = self.index;
-        let chosen = self.chosen;
+        let count = small("messages", row.messages.to_string(), cx).into_any_element();
+        // Beside an open message the subject needs all the room there is.
+        let (least, written) = if wide {
+            (px(124.), words(row, self.excerpt, cx))
+        } else {
+            (px(104.), subject(row).flex_1().into_any_element())
+        };
+        let due = self.due.map(|due| {
+            let words = if wide { due.words } else { due.brief };
+            due_tag(words, due.near, cx)
+        });
+        let received = small("received", self.received, cx).text_right();
+        let received = match self.dismiss {
+            // Under the pointer the button takes the place of the date.
+            Some(dismiss) => div()
+                .relative()
+                .child(
+                    div()
+                        .group_hover(HOVERED, |date| date.opacity(0.))
+                        .child(received),
+                )
+                .child(
+                    dismiss_button(row, dismiss, index)
+                        .absolute()
+                        .top(px(-2.))
+                        .right(px(-4.)),
+                ),
+            None => div().child(received),
+        };
         div()
             .flex_1()
             .min_w_0()
             .flex()
             .items_center()
-            .gap_2p5()
+            .map(|line| if wide { line.gap_2p5() } else { line.gap_2() })
             .child(unread_mark(self.dot, cx))
             .child(face)
             .child(
                 sender(row)
                     .flex_none()
                     .w(relative(0.16))
-                    .min_w(px(124.))
+                    .min_w(least)
                     .max_w(px(200.)),
             )
             .child(written)
-            .children(
-                self.dismiss
-                    .map(|dismiss| dismiss_button(row, dismiss, chosen, index)),
-            )
-            .child(marks(row, cx))
-            .children(self.due.map(|due| due_tag(due, cx)))
+            .child(marks(row, count, cx))
+            .children(due)
             .children(
                 self.account
                     .filter(|_| wide)
                     .map(|name| account(row, name, cx).w(px(64.))),
             )
-            .child(small("received", self.received, cx).w(px(60.)).text_right())
+            .child(received.flex_none().w(px(60.)))
             .into_any_element()
     }
 
@@ -125,7 +144,11 @@ impl Beside<'_> {
         let line = || div().flex().items_center().gap_2();
         let face = self.face(row, 34.);
         let index = self.index;
-        let chosen = self.chosen;
+        let count = Tag::secondary()
+            .small()
+            .rounded_full()
+            .child(row.messages.to_string())
+            .into_any_element();
         div()
             .flex_1()
             .min_w_0()
@@ -142,7 +165,7 @@ impl Beside<'_> {
                         line()
                             .h(px(22.))
                             .child(sender(row).flex_1())
-                            .children(self.due.map(|due| due_tag(due, cx)))
+                            .children(self.due.map(|due| due_tag(due.words, due.near, cx)))
                             .children(self.account.map(|name| account(row, name, cx)))
                             .child(small("received", self.received, cx)),
                     )
@@ -152,9 +175,9 @@ impl Beside<'_> {
                             .child(words(row, self.excerpt, cx))
                             .children(
                                 self.dismiss
-                                    .map(|dismiss| dismiss_button(row, dismiss, chosen, index)),
+                                    .map(|dismiss| dismiss_button(row, dismiss, index)),
                             )
-                            .child(marks(row, cx)),
+                            .child(marks(row, count, cx)),
                     ),
             )
             .into_any_element()

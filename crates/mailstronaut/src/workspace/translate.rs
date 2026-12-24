@@ -7,7 +7,7 @@ use std::sync::{
 
 use gpui::assets::IconName as AssetIcon;
 use gpui::component::{
-    ActiveTheme as _, Sizable as _, StyledExt as _,
+    Sizable as _, StyledExt as _,
     button::{Button, ButtonVariants as _},
     label::Label,
     menu::{DropdownMenu as _, PopupMenuItem},
@@ -132,9 +132,7 @@ impl Workspace {
         };
         let workspace = cx.entity().downgrade();
         Some(super::reader::notice(
-            AssetIcon::Languages,
-            cx.theme().muted_foreground,
-            cx.theme().muted,
+            super::reader::quiet(AssetIcon::Languages, cx),
             div()
                 .id("message-language")
                 .role(Role::Note)
@@ -164,6 +162,7 @@ impl Workspace {
                             }),
                     )
                 }),
+            cx,
         ))
     }
 
