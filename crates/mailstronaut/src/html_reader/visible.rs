@@ -1,6 +1,6 @@
 //! What part of a page the window shows, and the raster that covers it.
 
-use gpui::{Bounds, Corners, Pixels, Window, point};
+use gpui::{Bounds, Corners, Pixels, Window, point, px};
 use mailstronaut_render::View;
 
 use super::Tile;
@@ -66,21 +66,34 @@ impl Visible {
         }
     }
 
-    pub(super) fn paint(&self, tile: Tile, corner: Pixels, window: &mut Window) -> bool {
-        let place = self.place(&tile);
-        // A page begins where the sheet under it does, or below other parts of the message.
-        let corners = if tile.origin.1 <= 0. {
-            Corners {
-                top_left: corner,
-                top_right: corner,
-                ..Corners::default()
+    /// Paint the strips that are seen. The others wait until they are, as painting one copies it
+    /// to the graphics card.
+    pub(super) fn paint(&self, tile: &Tile, corner: Pixels, window: &mut Window) -> bool {
+        let place = self.place(tile);
+        let first = tile.strips.first().map_or(0, |strip| strip.top);
+        let seen = window.content_mask().bounds;
+        tile.strips.iter().all(|strip| {
+            let size = strip.image.size(0).to_pixels(tile.view.scale);
+            let below = gpui::size(gpui::DevicePixels(0), (strip.top - first).into());
+            let below = below.to_pixels(tile.view.scale).height;
+            let place = Bounds::new(place + point(px(0.), below), size);
+            if !place.intersects(&seen) {
+                return true;
             }
-        } else {
-            Corners::default()
-        };
-        window
-            .paint_image(place, place, corners, tile.image, 0, false)
-            .is_ok()
+            // A page begins where the sheet under it does, or below other parts of the message.
+            let corners = if strip.top == 0 {
+                Corners {
+                    top_left: corner,
+                    top_right: corner,
+                    ..Corners::default()
+                }
+            } else {
+                Corners::default()
+            };
+            window
+                .paint_image(place, place, corners, strip.image.clone(), 0, false)
+                .is_ok()
+        })
     }
 
     pub(super) fn scroll(&self) -> (f64, f64) {
@@ -169,19 +182,12 @@ impl Visible {
     }
 
     /// Where a raster belongs in the window, aligned to whole physical pixels.
-    pub(super) fn place(&self, tile: &Tile) -> Bounds<Pixels> {
-        let scale = tile.view.scale;
+    pub(super) fn place(&self, tile: &Tile) -> gpui::Point<Pixels> {
         let align =
             |n: f64| Pixels::from((n * f64::from(self.scale)).round() / f64::from(self.scale));
-        Bounds::new(
-            point(
-                align(f64::from(self.shown.bounds.origin.x + self.shown.offset.x) + tile.origin.0),
-                align(f64::from(self.shown.bounds.origin.y + self.shown.offset.y) + tile.origin.1),
-            ),
-            gpui::size(
-                Pixels::from(f64::from(tile.view.width) / f64::from(scale)),
-                Pixels::from(f64::from(tile.view.height) / f64::from(scale)),
-            ),
+        point(
+            align(f64::from(self.shown.bounds.origin.x + self.shown.offset.x) + tile.origin.0),
+            align(f64::from(self.shown.bounds.origin.y + self.shown.offset.y) + tile.origin.1),
         )
     }
 }

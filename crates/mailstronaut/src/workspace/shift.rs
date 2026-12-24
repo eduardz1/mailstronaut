@@ -64,7 +64,11 @@ impl Shift {
         still: bool,
     ) -> bool {
         let now = Instant::now();
-        let drawn = self.drawn.places.take();
+        let mut places = self.drawn.places.borrow_mut();
+        let drawn = places.clone();
+        // The letter only says where it is when the pane around it is drawn again.
+        places.retain(|pane, _| *pane == Pane::Letter);
+        drop(places);
         let mut leaves = false;
         if let Some((before, size, answered)) = self.last.replace((layout, window, answering)) {
             let jump = (size.width - window.width)

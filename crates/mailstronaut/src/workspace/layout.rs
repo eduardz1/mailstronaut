@@ -81,19 +81,21 @@ impl Workspace {
             return self.page(layout, problem, cx).into_any_element();
         }
         if self.covers_list(layout, cx) {
-            let list = self.shift.before().and_then(|_| {
-                let list = self.message_list(layout, true, window, cx);
-                self.shift.left(Pane::List, list)
-            });
+            let list = if self.enters() {
+                Some(self.list_parts(window, cx).into_any_element())
+            } else {
+                let left = self.shift.before().map(|_| self.list_parts(window, cx));
+                left.and_then(|list| Some(self.shift.left(Pane::List, list)?.into_any_element()))
+            };
             return div()
                 .relative()
                 .size_full()
-                .children(list)
-                .child(self.message_pane(layout, true, window, cx))
+                .children(list.map(|list| div().absolute().inset_0().child(list)))
+                .child(self.message_pane(window, cx))
                 .into_any_element();
         }
         if self.open.row.is_none() || layout.opened == Opened::Over {
-            return self.list_pane(layout, true, window, cx).into_any_element();
+            return self.list_pane(window, cx).into_any_element();
         }
         if layout.opened == Opened::Below {
             return self
@@ -104,9 +106,9 @@ impl Workspace {
                         .size(LIST_ABOVE)
                         .size_range(px(160.)..px(600.))
                         .fixed()
-                        .child(self.list_pane(layout, true, window, cx)),
+                        .child(self.list_pane(window, cx)),
                 )
-                .child(resizable_panel().child(self.message_pane(layout, false, window, cx)))
+                .child(resizable_panel().child(self.message_beside(window, cx)))
                 .into_any_element();
         }
         // Each kind of row has a width of its own, which one may change.
@@ -122,34 +124,33 @@ impl Workspace {
                     .size(layout.list())
                     .size_range(least..px(720.))
                     .fixed()
-                    .child(self.list_pane(layout, false, window, cx)),
+                    .child(self.list_pane(window, cx)),
             )
-            .child(resizable_panel().child(self.message_pane(layout, false, window, cx)))
+            .child(resizable_panel().child(self.message_beside(window, cx)))
             .into_any_element()
     }
 
-    fn list_pane(
-        &self,
-        layout: Layout,
-        last: bool,
-        window: &Window,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
+    fn list_pane(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
         let behind = crate::look::page(cx).into();
-        let rows = self.message_list(layout, last, window, cx);
-        self.shift.draw(Pane::List, Some(behind), rows)
+        self.shift
+            .draw(Pane::List, Some(behind), self.list_parts(window, cx))
     }
 
-    fn message_pane(
-        &self,
-        layout: Layout,
-        covering: bool,
-        window: &Window,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
-        let pane = self.pane(layout, covering, window, cx);
+    fn message_pane(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
+        let behind = crate::look::sky(cx);
         self.shift
-            .draw(Pane::Page, Some(crate::look::sky(cx)), pane)
+            .draw(Pane::Page, Some(behind), self.message_part(window))
+    }
+
+    /// The open message in a place of its own, over the rows that were there when it comes.
+    fn message_beside(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
+        div()
+            .relative()
+            .size_full()
+            .when(self.enters(), |place| {
+                place.child(div().absolute().inset_0().child(self.before_part(window)))
+            })
+            .child(self.message_pane(window, cx))
     }
 
     fn compose_button(&self, written: bool, cx: &Context<Self>) -> Button {
@@ -194,7 +195,8 @@ impl Workspace {
     }
 
     /// The search belongs to the list and stands on top of it.
-    fn list_head(&self, layout: Layout, last: bool, cx: &Context<Self>) -> impl IntoElement {
+    pub(super) fn list_head(&self, layout: Layout, cx: &Context<Self>) -> impl IntoElement {
+        let last = !self.is_beside(layout);
         let filters = self.filters.clone();
         layout.bar(last).child(
             div()
@@ -277,19 +279,14 @@ impl Workspace {
         })
     }
 
-    fn folders_moving(
-        &self,
-        layout: Layout,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let folders = self.folders_pane(layout, window, cx).into_any_element();
+    fn folders_moving(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
+        let behind = crate::look::sky(cx);
         self.shift
-            .draw(Pane::Folders, Some(crate::look::sky(cx)), folders)
+            .draw(Pane::Folders, Some(behind), self.folders_part(window))
     }
 
     /// The folders with what is above them.
-    fn folders_pane(
+    pub(super) fn folders_pane(
         &self,
         layout: Layout,
         window: &mut Window,
@@ -328,19 +325,12 @@ impl Workspace {
         )
     }
 
-    pub(super) fn message_list(
-        &self,
-        layout: Layout,
-        last: bool,
-        window: &Window,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
+    /// What is below the head of the list.
+    pub(super) fn message_list(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
         div()
             .size_full()
             .flex()
             .flex_col()
-            .bg(crate::look::page(cx))
-            .child(self.list_head(layout, last, cx))
             .child(self.sync_alert(cx))
             .child(self.permanent_move_alert(cx))
             .child(
@@ -377,13 +367,23 @@ impl Workspace {
 impl Workspace {
     /// The rows follow the room for the list.
     fn shape_rows(&self, layout: Layout, window: &mut Window, cx: &mut Context<Self>) {
-        let shape = layout.rows(self.open.row.is_some() && layout.opened == Opened::Beside);
+        let shape = layout.rows(self.is_beside(layout));
         let open = self.open.row.as_ref();
         let opened = open.map(|_| layout.opened);
         self.list.update(cx, |list, cx| {
             crate::mailbox::reshape(list, shape, opened, open, window, cx);
-            crate::mailbox::set_stage(list, window);
         });
+    }
+
+    /// Whoever draws the list goes on for as long as its rows are on their way.
+    pub(super) fn stage_rows(&self, window: &Window, cx: &mut Context<Self>) {
+        self.list
+            .update(cx, |list, _| crate::mailbox::set_stage(list, window));
+    }
+
+    /// Whether the open message has a place of its own beside the list.
+    fn is_beside(&self, layout: Layout) -> bool {
+        self.open.row.is_some() && layout.opened == Opened::Beside
     }
 }
 
@@ -400,10 +400,11 @@ impl Render for Workspace {
         {
             self.entrance.end();
         }
+        self.entrance.follow();
+        self.shape_rows(layout, window, cx);
         if self.shift.before().is_some() {
             window.request_animation_frame();
         }
-        self.shape_rows(layout, window, cx);
         self.let_go(window, cx);
         let page = self.draw_seen(|this| this.shown(layout, window, cx));
         // Settings have a list of pages of their own.
@@ -455,7 +456,7 @@ impl Render for Workspace {
                                     // With the line beside it.
                                     .w(COLLAPSED_WIDTH + px(1.))
                                     .h_full()
-                                    .child(self.folders_moving(layout, window, cx)),
+                                    .child(self.folders_moving(window, cx)),
                             )
                             .child(div().flex_1().min_w_0().h_full().child(page)),
                         Folders::Names => view.child(
@@ -466,7 +467,7 @@ impl Render for Workspace {
                                         .size(NAMES)
                                         .size_range(px(190.)..px(320.))
                                         .fixed()
-                                        .child(self.folders_moving(layout, window, cx)),
+                                        .child(self.folders_moving(window, cx)),
                                 )
                                 .child(resizable_panel().child(page)),
                         ),

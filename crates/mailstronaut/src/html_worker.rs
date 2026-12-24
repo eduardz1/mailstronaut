@@ -6,6 +6,10 @@ use mailstronaut_core::mime::{InlineRaster, Projection};
 use mailstronaut_render::{Document, Frame, InlineImage, Link, RemoteImage, View};
 use tokio::sync::{mpsc, watch};
 
+mod strips;
+
+pub use strips::Strip;
+
 const DEMO_HTML: &str = "<style>body{font:17px sans-serif;margin:32px;color:#243044;background:#fff}h1{font-size:30px}td{padding:18px}@media(prefers-color-scheme:dark){body{background:#20242b;color:#edf1fa}}</style><h1>A little more space for your mail.</h1><p>This synthetic email is laid out by Blitz and painted by Vello CPU.</p><table style='width:100%;border-collapse:collapse'><tr><td style='background:#dce9ff;color:#173b73'>Native Wayland</td><td style='background:#e1f2e8;color:#164c34'>Rust throughout</td></tr></table><p>Tables, inline CSS and Unicode: Bonjour · Ciao · 世界.</p><p><img src='cid:demo-badge' width='96' height='32' alt='Local raster image'> Message-local PNG · no fetching.</p>";
 
 pub enum Content {
@@ -108,7 +112,8 @@ pub enum Reply {
         epoch: u64,
         view: View,
         selected_text: Option<String>,
-        result: Result<Frame, ()>,
+        /// The page, with its pixels in strips.
+        result: Result<(Frame, Vec<Strip>), ()>,
     },
     Retired,
 }
@@ -134,6 +139,8 @@ struct Active {
     content: Arc<Content>,
     prepared: Result<Document, mailstronaut_render::Error>,
     translation: Option<Arc<Vec<Vec<String>>>>,
+    /// What was painted last.
+    strips: Vec<Strip>,
 }
 
 impl Active {
@@ -143,6 +150,7 @@ impl Active {
             content: request.content.clone(),
             prepared: request.content.prepare(),
             translation: None,
+            strips: Vec::new(),
         }
     }
 
@@ -259,11 +267,10 @@ fn run(
                     document
                         .paint(request.view)
                         .map(|mut frame| {
-                            // GPUI uses BGRA. Convert on the owner thread, never in a UI callback.
-                            for pixel in frame.pixels.as_chunks_mut::<4>().0 {
-                                pixel.swap(0, 2);
-                            }
-                            frame
+                            let strips =
+                                strips::cut(&mut frame, request.view.scale, &active.strips);
+                            active.strips.clone_from(&strips);
+                            (frame, strips)
                         })
                         .map_err(|_| ())
                 }

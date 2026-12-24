@@ -30,7 +30,7 @@ writing something new, and do not write our own MIME, TLS, OAuth, HTML engine, N
 | Configuration | `snix-serde`, `serde` | Evaluates Nix without Nix being installed. It has no release, so a revision is pinned, and its source kept in `third-party/`. |
 | | `rustix`, `wait-timeout` | Limits for the child processes. |
 | Time | `chrono`, `chrono-tz`, `iana-time-zone` | Reminders and deadlines. |
-| Memory | `mimalloc` | The word lists of the models are hundreds of thousands of small pieces. With the allocator of glibc their memory is not given back: 465 MB when idle, instead of 200 MB. |
+| Memory | `mimalloc` | The word lists of the models are hundreds of thousands of small pieces. With the allocator of glibc their memory is not given back: 465 MB when idle, instead of 200 MB. Without huge pages (`no_thp`), which took 75 MiB more and made no frame faster. What is freed goes back after a second, and only while something else is done; the packages set `MIMALLOC_PURGE_DELAY=100` for a tenth of that, which keeps 40 MiB less after the start. |
 
 `log` is limited to `info` when compiling, because the protocol traces of `async-imap` contain passwords.
 

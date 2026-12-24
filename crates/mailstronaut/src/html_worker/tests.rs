@@ -45,6 +45,10 @@ fn request(serial: u64, content: Arc<Content>) -> Request {
     }
 }
 
+fn pixels(page: &[Strip]) -> Vec<u8> {
+    page[0].image.as_bytes(0).expect("pixels").to_vec()
+}
+
 async fn reply(receiver: &mut mpsc::Receiver<Reply>) -> Reply {
     tokio::time::timeout(Duration::from_secs(5), receiver.recv())
         .await
@@ -63,30 +67,30 @@ async fn switching_mime_sources_retires_images_and_hidden_source_data() {
     sender.send_replace(Some(request(1, a)));
     let Reply::Painted {
         serial: 1,
-        result: Ok(frame),
+        result: Ok((_, page)),
         ..
     } = reply(&mut receiver).await
     else {
         panic!("rendered A");
     };
-    let red = |frame: &Frame| {
-        let pixels = frame.pixels.as_chunks::<4>().0;
-        pixels.contains(&[0, 0, 255, 255])
+    let red = |page: &[Strip]| {
+        let pixels = pixels(page);
+        pixels.as_chunks::<4>().0.contains(&[0, 0, 255, 255])
     };
-    assert!(red(&frame), "transfer-decoded local red raster, in BGRA");
+    assert!(red(&page), "transfer-decoded local red raster, in BGRA");
     let b = source(false);
     let weak = Arc::downgrade(&b);
     sender.send_replace(Some(request(2, b)));
     let Reply::Painted {
         serial: 2,
-        result: Ok(frame),
+        result: Ok((_, page)),
         ..
     } = reply(&mut receiver).await
     else {
         panic!("rendered B");
     };
-    assert_eq!(&frame.pixels[..4], &[255, 0, 0, 255], "the page is blue");
-    assert!(!red(&frame), "B cannot reuse A's same-named image");
+    assert_eq!(&pixels(&page)[..4], &[255, 0, 0, 255], "the page is blue");
+    assert!(!red(&page), "B cannot reuse A's same-named image");
     sender.send_replace(None);
     assert!(matches!(reply(&mut receiver).await, Reply::Retired));
     assert!(
@@ -118,7 +122,7 @@ async fn queued_geometry_coalesces_before_rendering_and_output_remains_bounded()
     let Reply::Painted {
         serial: 100,
         view,
-        result: Ok(frame),
+        result: Ok((frame, page)),
         ..
     } = reply(&mut receiver).await
     else {
@@ -126,7 +130,7 @@ async fn queued_geometry_coalesces_before_rendering_and_output_remains_bounded()
     };
     assert_eq!(view.scale, 2.0);
     assert_eq!(frame.width, 100);
-    assert_eq!(frame.pixels.len(), 100 * 64 * 4);
+    assert_eq!(pixels(&page).len(), 100 * 64 * 4);
     assert!(
         receiver.try_recv().is_err(),
         "superseded requests create no backlog"
@@ -204,7 +208,8 @@ async fn a_link_always_belongs_to_the_message_and_layout_it_was_asked_for() {
     let a = linked("a");
     sender.send_replace(Some(request(1, a.clone())));
     let Reply::Painted {
-        result: Ok(frame), ..
+        result: Ok((frame, _)),
+        ..
     } = reply(&mut receiver).await
     else {
         panic!("A frame");
@@ -271,4 +276,35 @@ async fn the_pointer_is_over_a_link_only_in_the_message_on_screen() {
     worker.pointer.send_replace(Some((3, (10., 10.))));
     worker.requests.send_replace(None);
     assert!(matches!(reply(&mut worker.replies).await, Reply::Retired));
+}
+
+#[tokio::test]
+async fn a_page_that_is_scrolled_keeps_the_pictures_it_has() {
+    let raw = b"Content-Type: text/html\r\n\r\n<style>body{margin:0}p{margin:0;height:100px}</style><p>1<p>2<p>3<p>4<p>5<p>6<p>7<p>8<p>9<p>10<p>11<p>12<p>13<p>14<p>15<p>16";
+    let content = Arc::new(Content::Mail(Arc::new(
+        mailstronaut_core::mime::project(raw).expect("synthetic mail"),
+    )));
+    let mut worker = start(&tokio::runtime::Handle::current()).expect("worker");
+    let mut pages = Vec::new();
+    for (serial, scroll_y) in [(1, 0.), (2, 300.4), (3, 9000.)] {
+        let mut work = request(serial, content.clone());
+        (work.view.height, work.view.window_height) = (1000, 300);
+        work.view.scroll_y = scroll_y;
+        worker.requests.send_replace(Some(work));
+        let Reply::Painted {
+            result: Ok((frame, page)),
+            ..
+        } = reply(&mut worker.replies).await
+        else {
+            panic!("a page");
+        };
+        assert_eq!((frame.height, frame.origin_y.fract()), (1000, 0.));
+        let tops: Vec<_> = page.iter().map(|strip| strip.top).collect();
+        pages.push((tops, page));
+    }
+    let [(first, one), (second, two), (last, _)] = pages.try_into().ok().expect("three pages");
+    assert_eq!(first, [0, 256, 512, 768]);
+    assert_eq!(second, [300, 512, 768, 1024, 1280]);
+    assert_eq!(last, [600, 768, 1024, 1280, 1536], "the end of the page");
+    assert!(Arc::ptr_eq(&one[2].image, &two[1].image));
 }
