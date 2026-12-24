@@ -1,10 +1,10 @@
-# Design 5: panes that follow the shape of the window
+# Panes that follow the shape of the window
 
 All mail in these pictures is made up. The sizes are the tiles of a 1920x1200 screen.
 
 ## Clips
 
-**Another program opens beside it in COSMIC, and closes again**
+**Another program closes and opens beside it in COSMIC**
 
 ![](clips/beside-another-window.webp)
 
@@ -16,10 +16,6 @@ All mail in these pictures is made up. The sizes are the tiles of a 1920x1200 sc
 
 ![](clips/full-open-close.webp)
 
-**The same in half the height, 1904x572**
-
-![](clips/low-open-close.webp)
-
 **The same in a quarter, 948x572**
 
 ![](clips/quarter-open-close.webp)
@@ -27,10 +23,6 @@ All mail in these pictures is made up. The sizes are the tiles of a 1920x1200 sc
 **Archiving three messages, 948x1152**
 
 ![](clips/mid-archive.webp)
-
-**Mail with a deadline arrives and is dealt with, 1904x1152**
-
-![](clips/full-deadline.webp)
 
 **Sending, 948x1152**
 
@@ -74,11 +66,41 @@ All mail in these pictures is made up. The sizes are the tiles of a 1920x1200 sc
 | --- | --- |
 | ![](full-search-light.webp) | ![](full-search-dark.webp) |
 
+### nomatch
+
+| Light | Dark |
+| --- | --- |
+| ![](full-nomatch-light.webp) | ![](full-nomatch-dark.webp) |
+
+### newsletter
+
+| Light | Dark |
+| --- | --- |
+| ![](full-newsletter-light.webp) | ![](full-newsletter-dark.webp) |
+
 ### invitation
 
 | Light | Dark |
 | --- | --- |
 | ![](full-invitation-light.webp) | ![](full-invitation-dark.webp) |
+
+### settings
+
+| Light | Dark |
+| --- | --- |
+| ![](full-settings-light.webp) | ![](full-settings-dark.webp) |
+
+### account
+
+| Light | Dark |
+| --- | --- |
+| ![](full-account-light.webp) | ![](full-account-dark.webp) |
+
+### reminded
+
+| Light | Dark |
+| --- | --- |
+| ![](full-reminded-light.webp) | ![](full-reminded-dark.webp) |
 
 ### clear
 
@@ -86,23 +108,11 @@ All mail in these pictures is made up. The sizes are the tiles of a 1920x1200 sc
 | --- | --- |
 | ![](full-clear-light.webp) | ![](full-clear-dark.webp) |
 
-### nomatch
+### first
 
 | Light | Dark |
 | --- | --- |
-| ![](full-nomatch-light.webp) | ![](full-nomatch-dark.webp) |
-
-### drafts
-
-| Light | Dark |
-| --- | --- |
-| ![](full-drafts-light.webp) | ![](full-drafts-dark.webp) |
-
-### reminders
-
-| Light | Dark |
-| --- | --- |
-| ![](full-reminders-light.webp) | ![](full-reminders-dark.webp) |
+| ![](full-first-light.webp) | ![](full-first-dark.webp) |
 
 ## half-wide (948x1152)
 
@@ -142,11 +152,83 @@ All mail in these pictures is made up. The sizes are the tiles of a 1920x1200 sc
 | --- | --- |
 | ![](half-wide-search-light.webp) | ![](half-wide-search-dark.webp) |
 
+### nomatch
+
+| Light | Dark |
+| --- | --- |
+| ![](half-wide-nomatch-light.webp) | ![](half-wide-nomatch-dark.webp) |
+
+### newsletter
+
+| Light | Dark |
+| --- | --- |
+| ![](half-wide-newsletter-light.webp) | ![](half-wide-newsletter-dark.webp) |
+
 ### invitation
 
 | Light | Dark |
 | --- | --- |
 | ![](half-wide-invitation-light.webp) | ![](half-wide-invitation-dark.webp) |
+
+### settings
+
+| Light | Dark |
+| --- | --- |
+| ![](half-wide-settings-light.webp) | ![](half-wide-settings-dark.webp) |
+
+### account
+
+| Light | Dark |
+| --- | --- |
+| ![](half-wide-account-light.webp) | ![](half-wide-account-dark.webp) |
+
+### reminded
+
+| Light | Dark |
+| --- | --- |
+| ![](half-wide-reminded-light.webp) | ![](half-wide-reminded-dark.webp) |
+
+### remind
+
+| Light | Dark |
+| --- | --- |
+| ![](half-wide-remind-light.webp) | ![](half-wide-remind-dark.webp) |
+
+### filters
+
+| Light | Dark |
+| --- | --- |
+| ![](half-wide-filters-light.webp) | ![](half-wide-filters-dark.webp) |
+
+### menu
+
+| Light | Dark |
+| --- | --- |
+| ![](half-wide-menu-light.webp) | ![](half-wide-menu-dark.webp) |
+
+### more
+
+| Light | Dark |
+| --- | --- |
+| ![](half-wide-more-light.webp) | ![](half-wide-more-dark.webp) |
+
+### several
+
+| Light | Dark |
+| --- | --- |
+| ![](half-wide-several-light.webp) | ![](half-wide-several-dark.webp) |
+
+### notice
+
+| Light | Dark |
+| --- | --- |
+| ![](half-wide-notice-light.webp) | ![](half-wide-notice-dark.webp) |
+
+### sent
+
+| Light | Dark |
+| --- | --- |
+| ![](half-wide-sent-light.webp) | ![](half-wide-sent-dark.webp) |
 
 ### clear
 
@@ -154,23 +236,11 @@ All mail in these pictures is made up. The sizes are the tiles of a 1920x1200 sc
 | --- | --- |
 | ![](half-wide-clear-light.webp) | ![](half-wide-clear-dark.webp) |
 
-### nomatch
+### first
 
 | Light | Dark |
 | --- | --- |
-| ![](half-wide-nomatch-light.webp) | ![](half-wide-nomatch-dark.webp) |
-
-### drafts
-
-| Light | Dark |
-| --- | --- |
-| ![](half-wide-drafts-light.webp) | ![](half-wide-drafts-dark.webp) |
-
-### reminders
-
-| Light | Dark |
-| --- | --- |
-| ![](half-wide-reminders-light.webp) | ![](half-wide-reminders-dark.webp) |
+| ![](half-wide-first-light.webp) | ![](half-wide-first-dark.webp) |
 
 ## half-tall (1904x572)
 
@@ -198,48 +268,6 @@ All mail in these pictures is made up. The sizes are the tiles of a 1920x1200 sc
 | --- | --- |
 | ![](half-tall-reply-light.webp) | ![](half-tall-reply-dark.webp) |
 
-### compose
-
-| Before | Light | Dark |
-| --- | --- | --- |
-| ![](../main/half-tall-compose-light.webp) | ![](half-tall-compose-light.webp) | ![](half-tall-compose-dark.webp) |
-
-### search
-
-| Light | Dark |
-| --- | --- |
-| ![](half-tall-search-light.webp) | ![](half-tall-search-dark.webp) |
-
-### invitation
-
-| Light | Dark |
-| --- | --- |
-| ![](half-tall-invitation-light.webp) | ![](half-tall-invitation-dark.webp) |
-
-### clear
-
-| Light | Dark |
-| --- | --- |
-| ![](half-tall-clear-light.webp) | ![](half-tall-clear-dark.webp) |
-
-### nomatch
-
-| Light | Dark |
-| --- | --- |
-| ![](half-tall-nomatch-light.webp) | ![](half-tall-nomatch-dark.webp) |
-
-### drafts
-
-| Light | Dark |
-| --- | --- |
-| ![](half-tall-drafts-light.webp) | ![](half-tall-drafts-dark.webp) |
-
-### reminders
-
-| Light | Dark |
-| --- | --- |
-| ![](half-tall-reminders-light.webp) | ![](half-tall-reminders-dark.webp) |
-
 ## third-tall (1904x378)
 
 ### list
@@ -265,48 +293,6 @@ All mail in these pictures is made up. The sizes are the tiles of a 1920x1200 sc
 | Light | Dark |
 | --- | --- |
 | ![](third-tall-reply-light.webp) | ![](third-tall-reply-dark.webp) |
-
-### compose
-
-| Before | Light | Dark |
-| --- | --- | --- |
-| ![](../main/third-tall-compose-light.webp) | ![](third-tall-compose-light.webp) | ![](third-tall-compose-dark.webp) |
-
-### search
-
-| Light | Dark |
-| --- | --- |
-| ![](third-tall-search-light.webp) | ![](third-tall-search-dark.webp) |
-
-### invitation
-
-| Light | Dark |
-| --- | --- |
-| ![](third-tall-invitation-light.webp) | ![](third-tall-invitation-dark.webp) |
-
-### clear
-
-| Light | Dark |
-| --- | --- |
-| ![](third-tall-clear-light.webp) | ![](third-tall-clear-dark.webp) |
-
-### nomatch
-
-| Light | Dark |
-| --- | --- |
-| ![](third-tall-nomatch-light.webp) | ![](third-tall-nomatch-dark.webp) |
-
-### drafts
-
-| Light | Dark |
-| --- | --- |
-| ![](third-tall-drafts-light.webp) | ![](third-tall-drafts-dark.webp) |
-
-### reminders
-
-| Light | Dark |
-| --- | --- |
-| ![](third-tall-reminders-light.webp) | ![](third-tall-reminders-dark.webp) |
 
 ## third-wide (629x1152)
 
@@ -340,41 +326,11 @@ All mail in these pictures is made up. The sizes are the tiles of a 1920x1200 sc
 | --- | --- | --- |
 | ![](../main/third-wide-compose-light.webp) | ![](third-wide-compose-light.webp) | ![](third-wide-compose-dark.webp) |
 
-### search
+### places
 
 | Light | Dark |
 | --- | --- |
-| ![](third-wide-search-light.webp) | ![](third-wide-search-dark.webp) |
-
-### invitation
-
-| Light | Dark |
-| --- | --- |
-| ![](third-wide-invitation-light.webp) | ![](third-wide-invitation-dark.webp) |
-
-### clear
-
-| Light | Dark |
-| --- | --- |
-| ![](third-wide-clear-light.webp) | ![](third-wide-clear-dark.webp) |
-
-### nomatch
-
-| Light | Dark |
-| --- | --- |
-| ![](third-wide-nomatch-light.webp) | ![](third-wide-nomatch-dark.webp) |
-
-### drafts
-
-| Light | Dark |
-| --- | --- |
-| ![](third-wide-drafts-light.webp) | ![](third-wide-drafts-dark.webp) |
-
-### reminders
-
-| Light | Dark |
-| --- | --- |
-| ![](third-wide-reminders-light.webp) | ![](third-wide-reminders-dark.webp) |
+| ![](third-wide-places-light.webp) | ![](third-wide-places-dark.webp) |
 
 ## quarter (948x572)
 
@@ -407,39 +363,3 @@ All mail in these pictures is made up. The sizes are the tiles of a 1920x1200 sc
 | Before | Light | Dark |
 | --- | --- | --- |
 | ![](../main/quarter-compose-light.webp) | ![](quarter-compose-light.webp) | ![](quarter-compose-dark.webp) |
-
-### search
-
-| Light | Dark |
-| --- | --- |
-| ![](quarter-search-light.webp) | ![](quarter-search-dark.webp) |
-
-### invitation
-
-| Light | Dark |
-| --- | --- |
-| ![](quarter-invitation-light.webp) | ![](quarter-invitation-dark.webp) |
-
-### clear
-
-| Light | Dark |
-| --- | --- |
-| ![](quarter-clear-light.webp) | ![](quarter-clear-dark.webp) |
-
-### nomatch
-
-| Light | Dark |
-| --- | --- |
-| ![](quarter-nomatch-light.webp) | ![](quarter-nomatch-dark.webp) |
-
-### drafts
-
-| Light | Dark |
-| --- | --- |
-| ![](quarter-drafts-light.webp) | ![](quarter-drafts-dark.webp) |
-
-### reminders
-
-| Light | Dark |
-| --- | --- |
-| ![](quarter-reminders-light.webp) | ![](quarter-reminders-dark.webp) |
