@@ -76,6 +76,7 @@ impl Composer {
                 .into_any_element();
         }
         let main = column()
+            .bg(crate::look::sky(cx))
             .child(layout.bar(true).when(self.draft.is_some(), |bar| {
                 bar.child(self.actions_beside(!beside, cx))
             }))
@@ -93,6 +94,7 @@ impl Composer {
                     .fixed()
                     .child(
                         column()
+                            .bg(crate::look::sky(cx))
                             .child(layout.bar(false).child(title))
                             .child(rest(self.lists(cx).into_any_element())),
                     ),
@@ -323,27 +325,38 @@ impl Composer {
                         .w(px(340.))
                         .h_full()
                         .overflow_y_scroll()
-                        .border_r_1()
-                        .border_color(cx.theme().border)
-                        .bg(cx.theme().sidebar)
                         .child(self.fields(cx))
                         .children(files.map(|files| div().p_4().child(files))),
                 )
                 .child(
+                    // The text is written on a sheet, as a letter is read.
                     div()
                         .flex_1()
                         .min_w_0()
                         .h_full()
-                        .flex()
-                        .flex_col()
-                        .child(text)
-                        .children(quote.map(|quote| div().px_6().py_1().child(quote))),
+                        .pl_1()
+                        .pr_3()
+                        .py_2()
+                        .child(
+                            div()
+                                .size_full()
+                                .max_w(px(900.))
+                                .flex()
+                                .flex_col()
+                                .rounded(cx.theme().radius_lg)
+                                .border_1()
+                                .border_color(cx.theme().border)
+                                .bg(cx.theme().background)
+                                .child(text)
+                                .children(quote.map(|quote| div().px_6().py_1().child(quote))),
+                        ),
                 );
         }
         div()
             .size_full()
             .flex()
             .flex_col()
+            .bg(cx.theme().background)
             .child(self.fields(cx))
             .child(text)
             .children(quote.map(|quote| div().flex_none().px_6().py_1().child(quote)))

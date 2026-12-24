@@ -179,12 +179,19 @@ impl Workspace {
         let answering = self.answering(cx);
         let answers = (!answering && !self.demo).then(|| self.answers(cx).into_any_element());
         let page = if layout.facts {
-            page.bg(cx.theme().background)
-                .when(answering, |page| {
-                    page.child(self.shown_subject(row).truncate().px_6().pt_3())
-                })
-                .child(self.letter(cx).max_w(px(900.)))
-                .children(answers.map(|answers| div().px_6().pb_4().child(answers)))
+            // The facts keep their distance from the sheet by themselves.
+            let beside = |part: gpui::Div| {
+                part.w_full()
+                    .max_w(px(900.))
+                    .when(answering, |part| part.pl(layout.margin()))
+                    .pr(layout.margin())
+            };
+            page.when(answering, |page| {
+                let subject = self.shown_subject(row).truncate().px_4();
+                page.child(beside(div()).pt_3().child(subject))
+            })
+            .child(beside(div()).py_2().child(sheet(cx).child(self.letter(cx))))
+            .children(answers.map(|answers| beside(div()).pb_4().child(answers)))
         } else {
             let (earlier, later) = self.conversation.read(cx).around(row.id);
             let member = |member| {
