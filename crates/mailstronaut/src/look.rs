@@ -178,6 +178,8 @@ impl Look {
             (&mut colors.switch, self.quiet.mix_oklab(self.page, 0.75)),
             (&mut colors.switch_thumb, self.page),
             (&mut colors.tab_bar_segmented, self.raised),
+            // What it stands on is not everywhere a page.
+            (&mut colors.scrollbar, self.page.opacity(0.)),
             (&mut colors.scrollbar_thumb, self.quiet.opacity(0.35)),
             (&mut colors.scrollbar_thumb_hover, self.quiet.opacity(0.6)),
             (&mut colors.primary, inks.blue),

@@ -370,10 +370,12 @@ impl Onboarding {
         let password =
             provider == "manual" && Self::selected(&self.authentication, cx) == "password";
         Collapsible::new()
+            .w_full()
             .open(self.advanced)
             .child(
                 Button::new("advanced-account")
                     .ghost()
+                    .self_start()
                     .icon(if self.advanced {
                         IconName::ChevronDown
                     } else {
