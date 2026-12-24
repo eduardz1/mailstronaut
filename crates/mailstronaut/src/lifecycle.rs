@@ -98,6 +98,8 @@ impl Launch {
                 cx,
             ))),
             app_id: Some(include_str!("../../../assets/app-id").into()),
+            // The panes have the title bar. A desktop asked for one would put it above them.
+            window_decorations: Some(gpui::WindowDecorations::Client),
             ..gpui::component::TitleBar::window_options()
         };
         let opening = gpui::open_window(options, cx, move |window, cx| {
