@@ -39,6 +39,7 @@ mod attachments;
 mod configuration;
 mod deadlines;
 mod demo;
+mod departure;
 mod entrance;
 mod invitation;
 mod keys;
@@ -221,6 +222,7 @@ pub struct Workspace {
     query_generation: u64,
     reading_generation: u64,
     entrance: entrance::Entrance,
+    departures: departure::Departures,
     demo: bool,
     theme_override: Option<ThemeMode>,
     sync_session: Entity<crate::mail_sync::Session>,
@@ -388,6 +390,7 @@ impl Workspace {
             query_generation: 0,
             reading_generation: 0,
             entrance: entrance::Entrance::new(),
+            departures: departure::Departures::default(),
             demo,
             theme_override: None,
             sync_session: services.sync,
@@ -551,6 +554,7 @@ impl Workspace {
     ) {
         match event {
             crate::composer::Event::Closed(message) => {
+                self.departures.send();
                 crate::notices::confirm(message.clone(), window, cx);
                 self.replying = None;
                 if self.view == View::Compose {
