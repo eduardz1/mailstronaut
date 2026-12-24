@@ -21,6 +21,7 @@ pub struct Snapshot {
 )]
 pub(super) struct Values {
     pub(super) appearance: String,
+    pub(super) transparent: bool,
     pub(super) automatic: bool,
     pub(super) background: bool,
     pub(super) poll_seconds: f64,
@@ -49,6 +50,7 @@ impl Values {
                 _ => "system",
             }
             .into(),
+            transparent: config.theme.transparent,
             automatic: config.sync.automatic,
             background: config.background.enabled,
             poll_seconds: f64::from(config.sync.poll_seconds),
@@ -75,6 +77,12 @@ impl Values {
         let mut patch = json!({});
         if self.appearance != baseline.appearance {
             native::merge(&mut patch, json!({"appearance": self.appearance}));
+        }
+        if self.transparent != baseline.transparent {
+            native::merge(
+                &mut patch,
+                json!({"theme": {"transparent": self.transparent}}),
+            );
         }
         if self.automatic != baseline.automatic {
             native::merge(&mut patch, json!({"sync": {"automatic": self.automatic}}));

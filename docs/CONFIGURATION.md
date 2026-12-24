@@ -20,6 +20,12 @@ in
   schemaVersion = 1;
   timeZone = "Europe/Paris";
   appearance = "system"; # system | light | dark
+  theme = {
+    # Colours of your own, from themes/NAME.nix beside this file. Omit one for the built-in colours.
+    light = "paper";
+    dark = "mine";
+    transparent = true; # let as much show through as COSMIC's own windows do; false unless set
+  };
 
   background.enabled = true; # keep running after the window is closed; false unless set
   notifications = {
@@ -101,6 +107,40 @@ The file is pure data: `let`, conditionals, lists and builtins work, but not `im
 `getEnv` or anything else that looks outside the file. `mailstronaut config check` says whether a file is
 valid. If it is not, Mailstronaut keeps running with the last valid one and shows what is wrong.
 
+## Themes
+
+A theme is a file in the folder `themes` beside the configuration. `theme.dark = "mine"` uses
+`themes/mine.nix` in the dark, and `theme.light` names the one for the light. A file has only the
+colours that you want to change:
+
+```nix
+{
+  accent = "#8ba4b0"; # what is chosen
+  unread = "#e46876"; # the dot at unread mail
+}
+```
+
+[examples/theme.nix](../examples/theme.nix) has every colour, with what each is for and the value that
+is built in for the dark. Change the file while Mailstronaut is open, and the window has the new
+colours as soon as you come back to it. If something in the file is wrong, a notice says what, and the
+built-in colours are used.
+
+- **What you leave out follows from what you set.** With a `page` of your own, the other surfaces are
+  made to go with it, and with a `text`, so is the text that is less important. A theme of three or
+  four colours is a complete one.
+- **Text stays readable.** Text that would have too little contrast on a surface is brought nearer to
+  the main text colour.
+- **A theme is for the light or for the dark.** Messages are shown on white or on dark paper, so
+  `theme.light` has to have a page that is lighter than its text, and `theme.dark` a darker one.
+
+### Transparency
+
+With `theme.transparent = true`, or the switch under Settings → Appearance, the window is as
+transparent and as blurred as COSMIC's own. How much that is, you set in COSMIC's settings for the
+appearance of the desktop, where windows with frosted glass have to be on. As with those, a window
+that fills the screen stays opaque unless COSMIC is set otherwise. Messages, and what you write,
+always have opaque paper behind them. On other desktops the window stays opaque.
+
 ## Home Manager
 
 ```nix
@@ -125,6 +165,8 @@ the preferences without letting you change them. Passwords and sign-in still hap
   `accounts` are replaced as a whole.
 - **Export to Nix** (Ctrl+Shift+E) copies the current settings, so that you can move what you changed in
   Settings into your declaration.
+- **`themes`** has [themes](#themes), each as a file or written out:
+  `themes.mine = { accent = "#8ba4b0"; };` together with `settings.theme.dark = "mine"`.
 - **`startOnLogin = true`** starts Mailstronaut in the background with your session. It needs
   `settings.background.enabled = true`.
 

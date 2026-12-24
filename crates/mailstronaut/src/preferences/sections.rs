@@ -106,6 +106,8 @@ impl Preferences {
             |v| v.appearance.clone().into(),
             |v, value| v.appearance = value.to_string(),
         );
+        let (get_transparent, set_transparent) =
+            Self::bind(view, |v| v.transparent, |v, value| v.transparent = value);
         crate::preferences::group().title("Appearance").item(
             SettingItem::new(
                 "Theme",
@@ -121,6 +123,15 @@ impl Preferences {
             )
             .description("The button below the folders changes it only until the next start.")
             .keywords(["appearance", "dark", "light", "colours"])
+            .disabled(disabled),
+        )
+        .item(
+            SettingItem::new(
+                "Transparent like the desktop",
+                SettingField::switch(get_transparent, set_transparent),
+            )
+            .description("As much shows through as you have set for windows in COSMIC, under Appearance.")
+            .keywords(["transparency", "glass", "blur", "frosted", "opacity"])
             .disabled(disabled),
         )
     }

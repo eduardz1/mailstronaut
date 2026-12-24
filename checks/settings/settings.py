@@ -64,6 +64,7 @@ with App() as app:
     switch(app, "Include message previews")
     switch(app, "Notify me about new mail and reminders")
     switch(app, "Keep running after closing")
+    switch(app, "Transparent like the desktop")
     number(app, "Poll interval", "120")
     number(app, "History limit", "30")
     show(app, "appearance")
@@ -74,6 +75,7 @@ with App() as app:
     app.click("Save preferences")
     wait("the file to be written", lambda: config.read_text() != original)
     saved = settings()
+    assert saved["theme"]["transparent"]
     assert saved["appearance"] == "dark" and saved["timeZone"] == "Europe/Rome"
     assert saved["reminders"] == {"morning": "10:30", "evening": "19:15"}, saved["reminders"]
     assert saved["notifications"] == {"enabled": False, "showPreview": True}, saved["notifications"]

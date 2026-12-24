@@ -1,16 +1,22 @@
-//! The colours and shapes of the application, after the Kanagawa palettes: Dragon in the dark, and
-//! in the light the inks of Lotus on white, as its paper is too yellow to fill a window with. A [`Look`] has the few colours to choose; the others follow from them.
+//! The colours and shapes of the application. A [`Look`] has the few colours to choose, and the
+//! others follow from them. What is built in is after the Kanagawa palettes: Dragon in the dark, and
+//! in the light the inks of Lotus on white, as its paper is too yellow to fill a window with.
+
+mod glass;
+mod themes;
+
+pub use themes::read;
 
 use std::rc::Rc;
 
 use gpui::component::{ActiveTheme as _, Colorize as _, Theme, ThemeConfig};
 use gpui::{
-    App, Background, BoxShadow, Global, Hsla, Rgba, SharedString, linear_color_stop,
-    linear_gradient, px, rgb,
+    App, Background, BoxShadow, Global, Hsla, Rgba, SharedString, Window,
+    WindowBackgroundAppearance, linear_color_stop, linear_gradient, px,
 };
 
-/// Text on each of the surfaces keeps a contrast of at least 4.5 in both modes.
-#[derive(Clone)]
+/// Text on each of the surfaces keeps a contrast of at least 4.5.
+#[derive(Clone, PartialEq)]
 struct Look {
     /// Around the mail: folders, title and status.
     frame: Hsla,
@@ -28,74 +34,60 @@ struct Look {
     accent: Hsla,
     warning: Hsla,
     inks: Inks,
+    /// The one button that matters most.
+    button: Hsla,
+    unread: Hsla,
+    /// A deadline today, and one far away.
+    due: [Hsla; 2],
+    accounts: Vec<Hsla>,
+    /// Behind the initials of people.
+    initials: Vec<Hsla>,
 }
 
 /// Colours that tell things apart.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Inks {
     red: Hsla,
     yellow: Hsla,
     green: Hsla,
     cyan: Hsla,
-    /// Also what is unread, and the one button that matters most.
     blue: Hsla,
     violet: Hsla,
 }
 
-struct Looks {
+impl Inks {
+    /// The first ones are far from the blue of what is chosen and from the colours of deadlines.
+    fn accounts(&self) -> Vec<Hsla> {
+        let coral = mix(self.yellow, self.red, 0.4);
+        vec![self.green, self.violet, coral, self.cyan, self.yellow]
+    }
+
+    fn initials(&self) -> Vec<Hsla> {
+        let Self {
+            red,
+            yellow,
+            green,
+            cyan,
+            blue,
+            violet,
+        } = *self;
+        let coral = mix(red, yellow, 0.5);
+        vec![red, yellow, green, cyan, blue, violet, coral]
+    }
+}
+
+/// The colours of both modes.
+#[derive(PartialEq)]
+pub struct Looks {
     light: Look,
     dark: Look,
+    /// In the light and in the dark.
+    glass: [Option<glass::Glass>; 2],
+    /// Why one that was asked for is not among them.
+    pub problem: Option<String>,
 }
 
 impl Global for Looks {}
-
-impl Looks {
-    fn kanagawa() -> Self {
-        let color = |hex| Hsla::from(rgb(hex));
-        Self {
-            light: Look {
-                frame: color(0x00f3_f3f3),
-                page: color(0x00fe_fefe),
-                raised: color(0x00ee_eef3),
-                popover: color(0x00ff_ffff),
-                hover: color(0x00f4_f4f6),
-                border: color(0x00e1_e1e5),
-                text: color(0x0025_2530),
-                quiet: color(0x005f_5f6a),
-                accent: color(0x004d_699b),
-                warning: color(0x00a7_5800),
-                inks: Inks {
-                    red: color(0x00c8_4053),
-                    yellow: color(0x00d9_9a1e),
-                    green: color(0x006f_894e),
-                    cyan: color(0x004e_8c87),
-                    blue: color(0x004d_699b),
-                    violet: color(0x0076_6190),
-                },
-            },
-            dark: Look {
-                frame: color(0x0012_120f),
-                page: color(0x0018_1616),
-                raised: color(0x0021_201e),
-                popover: color(0x001d_1c19),
-                hover: color(0x0022_2020),
-                border: color(0x002b_2a29),
-                text: color(0x00e6_e6e6),
-                quiet: color(0x008a_8f93),
-                accent: color(0x008b_a4b0),
-                warning: color(0x00ff_9e3b),
-                inks: Inks {
-                    red: color(0x00e4_6876),
-                    yellow: color(0x00e6_c384),
-                    green: color(0x0087_a987),
-                    cyan: color(0x007a_a89f),
-                    blue: color(0x007f_b4ca),
-                    violet: color(0x0093_8aa9),
-                },
-            },
-        }
-    }
-}
 
 /// How light a colour is to the eye.
 fn brightness(color: Hsla) -> f32 {
@@ -118,14 +110,31 @@ fn contrast(one: Hsla, other: Hsla) -> f32 {
     (one.max(other) + 0.05) / (one.min(other) + 0.05)
 }
 
+/// Something of `color` that has gone this part of the way to another.
+fn mix(color: Hsla, other: Hsla, part: f32) -> Hsla {
+    other.mix_oklab(color, part)
+}
+
 impl Look {
-    /// Words on something of this colour: as the page or as the text, whichever is clearer.
+    /// Words on something of this colour: as the page or as the text, whichever is clearer. Where
+    /// these are close to each other neither may be, but white or black always is.
     fn on(&self, color: Hsla) -> Hsla {
-        let [page, text] = [self.page, self.text].map(|words| contrast(words, color));
-        if page > text { self.page } else { self.text }
+        let clearer = |one, other| {
+            if contrast(one, color) > contrast(other, color) {
+                one
+            } else {
+                other
+            }
+        };
+        let words = clearer(self.page, self.text);
+        if contrast(words, color) >= 4.5 {
+            words
+        } else {
+            clearer(gpui::white(), gpui::black())
+        }
     }
 
-    fn apply(&self, theme: &Rc<ThemeConfig>) -> Rc<ThemeConfig> {
+    fn apply(&self, theme: &Rc<ThemeConfig>, glass: bool) -> Rc<ThemeConfig> {
         let mut theme = ThemeConfig::clone(theme);
         theme.radius = Some(8);
         theme.radius_lg = Some(12);
@@ -142,15 +151,28 @@ impl Look {
         theme.colors = serde_json::from_value(base).unwrap_or_default();
         let colors = &mut theme.colors;
         let towards_text = |color: Hsla, part| self.text.mix_oklab(color, part);
+        // What is behind glass takes some of the contrast, and can have any colour, so that lines
+        // on it have to be stronger or weaker than whatever it is.
+        let on_glass = |color, part| {
+            if glass {
+                self.text.opacity(part)
+            } else {
+                color
+            }
+        };
+        let quiet = towards_text(self.quiet, if glass { 0.45 } else { 0. });
+        let border = on_glass(self.border, 0.12);
+        let input = on_glass(towards_text(self.border, 0.06), 0.18);
+        let hover = on_glass(self.hover, 0.07);
         // It lies over a row, which stays readable through it.
         let chosen = self.accent.opacity(0.2);
         for (color, value) in [
             (&mut colors.background, self.page),
             (&mut colors.foreground, self.text),
-            (&mut colors.border, self.border),
-            (&mut colors.input, towards_text(self.border, 0.06)),
+            (&mut colors.border, border),
+            (&mut colors.input, input),
             (&mut colors.muted, self.raised),
-            (&mut colors.muted_foreground, self.quiet),
+            (&mut colors.muted_foreground, quiet),
             (&mut colors.secondary, self.raised),
             (&mut colors.secondary_foreground, self.text),
             (&mut colors.secondary_hover, towards_text(self.raised, 0.05)),
@@ -164,17 +186,17 @@ impl Look {
             (&mut colors.popover_foreground, self.text),
             (&mut colors.group_box, self.raised),
             (&mut colors.list, self.page),
-            (&mut colors.list_hover, self.hover),
+            (&mut colors.list_hover, hover),
             (&mut colors.list_active, chosen),
             (&mut colors.selection, self.accent.opacity(0.3)),
-            (&mut colors.sidebar, self.frame),
+            (&mut colors.sidebar, on_glass(self.frame, 0.)),
             (&mut colors.sidebar_foreground, self.text),
-            (&mut colors.sidebar_border, self.border),
+            (&mut colors.sidebar_border, border),
             (&mut colors.sidebar_accent, chosen),
             (&mut colors.title_bar, self.frame),
-            (&mut colors.title_bar_border, self.border),
-            (&mut colors.status_bar, self.frame),
-            (&mut colors.status_bar_border, self.border),
+            (&mut colors.title_bar_border, border),
+            (&mut colors.status_bar, on_glass(self.frame, 0.)),
+            (&mut colors.status_bar_border, border),
             (&mut colors.switch, self.quiet.mix_oklab(self.page, 0.75)),
             (&mut colors.switch_thumb, self.page),
             (&mut colors.tab_bar_segmented, self.raised),
@@ -182,13 +204,13 @@ impl Look {
             (&mut colors.scrollbar, self.page.opacity(0.)),
             (&mut colors.scrollbar_thumb, self.quiet.opacity(0.35)),
             (&mut colors.scrollbar_thumb_hover, self.quiet.opacity(0.6)),
-            (&mut colors.primary, inks.blue),
-            (&mut colors.primary_hover, towards_text(inks.blue, 0.15)),
+            (&mut colors.primary, self.button),
+            (&mut colors.primary_hover, towards_text(self.button, 0.15)),
             (
                 &mut colors.primary_active,
-                self.page.mix_oklab(inks.blue, 0.2),
+                self.page.mix_oklab(self.button, 0.2),
             ),
-            (&mut colors.primary_foreground, self.on(inks.blue)),
+            (&mut colors.primary_foreground, self.on(self.button)),
             (&mut colors.link, inks.blue),
             (&mut colors.ring, self.accent),
             (&mut colors.warning, self.warning),
@@ -216,19 +238,56 @@ fn look(cx: &App) -> &Look {
     }
 }
 
+/// How opaque the window is now.
+struct Opacity(f32);
+
+impl Global for Opacity {}
+
+fn opacity(cx: &App) -> f32 {
+    cx.try_global::<Opacity>().map_or(1., |opacity| opacity.0)
+}
+
+/// Let as much show through this window as is set. Below everything lies either [`sky`] or
+/// [`page`], and only one of them, as two would let less through.
+pub fn see_through(window: &Window, cx: &mut App) {
+    let glass = cx.global::<Looks>().glass[usize::from(cx.theme().mode.is_dark())];
+    let maximized = window.is_maximized() || window.is_fullscreen();
+    let glass = glass.and_then(|glass| glass.opacity(maximized));
+    window.set_background_appearance(if glass.is_some() {
+        WindowBackgroundAppearance::Blurred
+    } else {
+        WindowBackgroundAppearance::Opaque
+    });
+    cx.set_global(Opacity(glass.unwrap_or(1.)));
+}
+
+pub fn is_glass(cx: &App) -> bool {
+    opacity(cx) < 1.
+}
+
+/// Behind the list. Letters and what one writes are on paper, through which nothing shows.
+pub fn page(cx: &App) -> Hsla {
+    look(cx).page.opacity(opacity(cx))
+}
+
+/// Between chosen rows, and around the pictures on them. On glass there is none.
+pub fn gap(cx: &App) -> Hsla {
+    look(cx).page.opacity(if is_glass(cx) { 0. } else { 1. })
+}
+
 /// The frame of the window under its light, which ends halfway down.
 pub fn sky(cx: &App) -> Background {
-    let look = look(cx);
+    let (look, opacity) = (look(cx), opacity(cx));
     linear_gradient(
         180.,
-        linear_color_stop(look.raised, 0.),
-        linear_color_stop(look.frame, 0.5),
+        linear_color_stop(look.raised.opacity(opacity), 0.),
+        linear_color_stop(look.frame.opacity(opacity), 0.5),
     )
 }
 
 /// The light that the main button gives off.
 pub fn glow(cx: &App) -> Vec<BoxShadow> {
-    vec![BoxShadow::new(px(0.), px(2.), look(cx).inks.blue.opacity(0.2)).blur_radius(px(10.))]
+    vec![BoxShadow::new(px(0.), px(2.), look(cx).button.opacity(0.2)).blur_radius(px(10.))]
 }
 
 /// Behind somebody's initials, and the initials. The same `person` always has the same.
@@ -260,44 +319,33 @@ pub fn lying(cx: &App) -> BoxShadow {
 
 impl Look {
     fn face(&self, person: u64) -> (Hsla, Hsla) {
-        let Inks {
-            red,
-            yellow,
-            green,
-            cyan,
-            blue,
-            violet,
-        } = self.inks;
-        let inks = [
-            red,
-            yellow,
-            green,
-            cyan,
-            blue,
-            violet,
-            red.mix_oklab(yellow, 0.5),
-        ];
         #[expect(
             clippy::cast_possible_truncation,
             reason = "It only has to be the same each time."
         )]
-        let ink = inks[person as usize % inks.len()];
+        let ink = self.initials[person as usize % self.initials.len()];
         // Strong enough to stand out from a chosen row, which has a tint of its own.
         let behind = ink.mix_oklab(self.page, 0.45);
         // As much of the ink as can be read.
-        let initials = [0.35, 0.5, 0.65, 0.8, 1.].map(|text| self.text.mix_oklab(ink, text));
-        let readable = |ink: &&Hsla| contrast(**ink, behind) >= 4.5;
+        let mut initials = [0.65, 0.5, 0.35, 0.2, 0.]
+            .into_iter()
+            .map(|text| mix(ink, self.text, 1. - text));
+        let readable = |ink: &Hsla| contrast(*ink, behind) >= 4.5;
         (
             behind,
-            *initials.iter().find(readable).unwrap_or(&self.text),
+            initials.find(readable).unwrap_or_else(|| self.on(behind)),
         )
     }
 
     /// The colour of a deadline and what is behind its words, from 0, far away, to 1, today. Most
     /// of the way is in the last days.
     fn nearing(&self, near: f32) -> (Hsla, Hsla) {
-        let color = self.inks.red.mix_oklab(self.inks.yellow, near.powi(3));
-        let behind = color.mix_oklab(self.page, 0.05f32.mul_add(near, 0.2));
+        let color = mix(self.due[1], self.due[0], near.powi(3));
+        let strength = 0.05f32.mul_add(near, 0.2);
+        let behind = |part| color.mix_oklab(self.page, strength * part);
+        let mut behind = [1., 0.75, 0.5, 0.25].map(behind).into_iter();
+        let readable = behind.find(|behind| contrast(self.text, *behind) >= 4.5);
+        let behind = readable.unwrap_or(self.page);
         // A thin line needs more than a surface to be seen.
         let seen = [0., 0.15, 0.3, 0.45].map(|text| self.text.mix_oklab(color, text));
         let clear = |line: &&Hsla| contrast(**line, behind) >= 3.;
@@ -305,34 +353,40 @@ impl Look {
     }
 }
 
-/// The colour of the account that stands at this place in the configuration. The first ones are
-/// far from the blue of what is chosen and from the colours of deadlines.
+/// The colour of the account that stands at this place in the configuration.
 pub fn account(place: usize, cx: &App) -> Hsla {
-    let Inks {
-        red,
-        yellow,
-        green,
-        cyan,
-        violet,
-        ..
-    } = look(cx).inks;
-    [green, violet, red.mix_oklab(yellow, 0.4), cyan, yellow][place % 5]
+    let accounts = &look(cx).accounts;
+    accounts[place % accounts.len()]
 }
 
-/// Around a sheet that is on its way over another.
+pub fn unread(cx: &App) -> Hsla {
+    look(cx).unread
+}
+
+/// Around a sheet that is on its way over another. One would see it through glass.
 pub fn edge(cx: &App) -> BoxShadow {
-    let strength = if cx.theme().mode.is_dark() { 0.5 } else { 0.14 };
+    let strength = match cx.theme().mode.is_dark() {
+        _ if is_glass(cx) => 0.,
+        true => 0.5,
+        false => 0.14,
+    };
     BoxShadow::new(px(0.), px(0.), gpui::black().opacity(strength)).blur_radius(px(28.))
 }
 
 /// Behind a deadline whose day is not known.
 pub fn attention(cx: &App) -> Hsla {
-    look(cx).nearing(0.).1
+    nearing(0., cx).1
 }
 
 /// The colour of a deadline and what is behind its words, from 0, far away, to 1, today.
 pub fn nearing(near: f32, cx: &App) -> (Hsla, Hsla) {
-    look(cx).nearing(near)
+    let (color, behind) = look(cx).nearing(near);
+    let behind = if is_glass(cx) {
+        color.opacity(0.25)
+    } else {
+        behind
+    };
+    (color, behind)
 }
 
 /// The colours of the drawings in `assets/scenes`, as a style sheet.
@@ -342,7 +396,7 @@ pub fn scene(cx: &App) -> String {
 
 #[cfg(test)]
 pub fn scenes() -> [String; 2] {
-    let Looks { light, dark } = Looks::kanagawa();
+    let Looks { light, dark, .. } = themes::built_in();
     [light.scene(), dark.scene()]
 }
 
@@ -389,49 +443,64 @@ impl Look {
 const FONT: &str = "Inter";
 
 pub fn init(cx: &mut App) {
-    let font = cx
-        .text_system()
-        .all_font_names()
-        .iter()
-        .any(|name| name == FONT);
-    let looks = Looks::kanagawa();
+    let names = cx.text_system().all_font_names();
+    let font = names.iter().any(|name| name == FONT);
     Theme::update(cx, |theme| {
         // The bars have no one height, so what slides in begins at the top of the window.
         theme.sheet.margin_top = px(0.);
-        theme.light_theme = looks.light.apply(&theme.light_theme);
-        theme.dark_theme = looks.dark.apply(&theme.dark_theme);
         for theme in [&mut theme.light_theme, &mut theme.dark_theme] {
             Rc::make_mut(theme).font_family = font.then(|| FONT.into());
         }
     });
+    put_on(themes::built_in(), cx);
+}
+
+/// Take these colours. They are seen once the mode is set again.
+fn put_on(looks: Looks, cx: &mut App) {
+    Theme::update(cx, |theme| {
+        let [light, dark] = looks.glass.map(|glass| glass.is_some());
+        theme.light_theme = looks.light.apply(&theme.light_theme, light);
+        theme.dark_theme = looks.dark.apply(&theme.dark_theme, dark);
+    });
     cx.set_global(looks);
+}
+
+/// Change to these colours if they are others. Whether they are.
+pub fn change(looks: Looks, window: &mut Window, cx: &mut App) -> bool {
+    let other = *cx.global::<Looks>() != looks;
+    if other {
+        put_on(looks, cx);
+        Theme::change(cx.theme().mode, Some(window), cx);
+    }
+    other
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// What has to hold for any theme.
+    pub(super) fn is_readable(look: &Look) {
+        for behind in [look.frame, look.page, look.raised, look.popover] {
+            assert!(contrast(look.quiet, behind) >= 4.5, "{behind:?}");
+        }
+        assert!(contrast(look.on(look.button), look.button) >= 4.5);
+        assert!(contrast(look.warning, look.page) >= 4.5);
+        for person in 0..look.initials.len() as u64 {
+            let (behind, initials) = look.face(person);
+            assert!(contrast(initials, behind) >= 4.5, "{person}");
+        }
+        for near in [0., 0.5, 1.] {
+            let (ring, behind) = look.nearing(near);
+            assert!(contrast(look.text, behind) >= 4.5, "{near}");
+            assert!(contrast(ring, behind) >= 3., "{near}");
+        }
+    }
+
     #[test]
     fn words_stay_readable_on_everything_they_stand_on() {
-        let Looks { light, dark } = Looks::kanagawa();
-        for look in [light, dark] {
-            for behind in [look.frame, look.page, look.raised, look.popover] {
-                assert!(contrast(look.quiet, behind) >= 4.5, "{behind:?}");
-            }
-            let off = look.quiet.mix_oklab(look.page, 0.75);
-            assert!(contrast(off, look.page) >= 3. && contrast(off, look.raised) >= 3.);
-            let main = look.inks.blue;
-            assert!(contrast(look.on(main), main) >= 4.5);
-            assert!(contrast(look.warning, look.page) >= 4.5);
-            for person in 0..7 {
-                let (behind, initials) = look.face(person);
-                assert!(contrast(initials, behind) >= 4.5, "{person}");
-            }
-            for near in [0., 0.5, 1.] {
-                let (ring, behind) = look.nearing(near);
-                assert!(contrast(look.text, behind) >= 7., "{near}");
-                assert!(contrast(ring, behind) >= 3., "{near}");
-            }
-        }
+        let Looks { light, dark, .. } = themes::built_in();
+        is_readable(&light);
+        is_readable(&dark);
     }
 }

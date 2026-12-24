@@ -13,6 +13,8 @@
     "--share=network",
     "--device=dri",
     "--talk-name=org.a11y.Bus",
+    "--filesystem=xdg-config/cosmic/com.system76.CosmicTheme.Dark:ro",
+    "--filesystem=xdg-config/cosmic/com.system76.CosmicTheme.Light:ro",
     "--env=CANDLE_NUM_THREADS=1",
     "--env=MAILSTRONAUT_MODEL_DIR=/app/share/mailstronaut/model"
   ],

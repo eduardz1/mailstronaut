@@ -6,6 +6,7 @@ pub mod native;
 pub mod persistence;
 pub mod process;
 pub mod source;
+pub mod theme;
 mod validate;
 
 pub use account::{
@@ -27,9 +28,12 @@ pub struct Config {
     pub managed: bool,
     /// Time zone identifier.
     pub time_zone: Option<String>,
-    /// Theme selection.
+    /// Light or dark.
     #[serde(default)]
     pub appearance: Appearance,
+    /// Colours of one's own.
+    #[serde(default)]
+    pub theme: Theme,
     /// Background operation settings.
     #[serde(default)]
     pub background: Background,
@@ -65,7 +69,7 @@ pub struct Config {
     pub accounts: Vec<Account>,
 }
 
-/// Theme selection.
+/// Light or dark.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 #[non_exhaustive]
@@ -77,6 +81,19 @@ pub enum Appearance {
     Light,
     /// Use the dark theme.
     Dark,
+}
+
+/// Colours. `NAME` as `light` or `dark` is the file `themes/NAME.nix` beside the configuration.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+#[non_exhaustive]
+pub struct Theme {
+    /// The colours in the light. Absent for the built-in ones.
+    pub light: Option<String>,
+    /// The colours in the dark.
+    pub dark: Option<String>,
+    /// Whether as much shows through the window as through those of COSMIC.
+    pub transparent: bool,
 }
 
 /// Background operation settings.

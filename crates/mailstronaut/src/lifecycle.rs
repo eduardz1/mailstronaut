@@ -3,6 +3,7 @@
 use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc};
 
 use ashpd::desktop::background::Background;
+use gpui::Styled as _;
 use gpui::{
     AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, GraphicalEnvironment, Task,
     WeakEntity, WindowBounds, WindowOptions, WindowingRequest, px, size,
@@ -105,10 +106,18 @@ impl Launch {
         let opening = gpui::open_window(options, cx, move |window, cx| {
             cx.new(|cx| Workspace::new(config, demo, runtime, services, window, cx))
         });
-        cx.spawn(async move |_| {
+        cx.spawn(async move |cx| {
             let (window, view) = opening
                 .await
                 .map_err(|_| "Unable to open a Wayland window.")?;
+            // The workspace has a background of its own, through which one can see.
+            _ = window.update(cx, |root, _, cx| {
+                if let Ok(root) = root.downcast::<gpui::base::Root>() {
+                    root.update(cx, |root, _| {
+                        root.style().background = Some(gpui::transparent_black().into());
+                    });
+                }
+            });
             Ok((window, view.downgrade()))
         })
     }

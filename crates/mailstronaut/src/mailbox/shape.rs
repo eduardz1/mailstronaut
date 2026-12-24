@@ -81,7 +81,7 @@ impl Beside<'_> {
 
     fn face(&self, row: &Row, size: f32, cx: &App) -> impl gpui::IntoElement + use<> {
         // A gap in the colour of the list keeps it apart from what is behind a chosen row.
-        let gap = BoxShadow::new(px(0.), px(0.), cx.theme().background).spread_radius(px(2.));
+        let gap = BoxShadow::new(px(0.), px(0.), crate::look::gap(cx)).spread_radius(px(2.));
         div()
             .flex_none()
             .rounded_full()

@@ -33,7 +33,7 @@ impl Workspace {
                 let page = self.composer.clone();
                 let page = self
                     .shift
-                    .draw(Pane::Page, Some(cx.theme().background.into()), page);
+                    .draw(Pane::Page, Some(crate::look::sky(cx)), page);
                 return page.into_any_element();
             }
             View::Settings => self.account_settings(cx).into_any_element(),
@@ -135,7 +135,7 @@ impl Workspace {
         window: &Window,
         cx: &Context<Self>,
     ) -> impl IntoElement {
-        let behind = cx.theme().background.into();
+        let behind = crate::look::page(cx).into();
         let rows = self.message_list(layout, last, window, cx);
         self.shift.draw(Pane::List, Some(behind), rows)
     }
@@ -196,7 +196,7 @@ impl Workspace {
     /// The search belongs to the list and stands on top of it.
     fn list_head(&self, layout: Layout, last: bool, cx: &Context<Self>) -> impl IntoElement {
         let filters = self.filters.clone();
-        layout.bar(last).bg(cx.theme().background).child(
+        layout.bar(last).child(
             div()
                 .w_full()
                 .min_w_0()
@@ -339,6 +339,7 @@ impl Workspace {
             .size_full()
             .flex()
             .flex_col()
+            .bg(crate::look::page(cx))
             .child(self.list_head(layout, last, cx))
             .child(self.sync_alert(cx))
             .child(self.permanent_move_alert(cx))
@@ -348,7 +349,15 @@ impl Workspace {
                     .min_h_0()
                     .relative()
                     .key_context("MailRows")
-                    .child(List::new(&self.list).size_full())
+                    .child(
+                        div()
+                            .size_full()
+                            // What is drawn over it shows its rows on their way.
+                            .when(self.list.read(cx).delegate().staged, |list| {
+                                list.opacity(0.)
+                            })
+                            .child(List::new(&self.list).size_full()),
+                    )
                     .children(crate::mailbox::stage(self.list.read(cx), window, cx)),
             )
             .when(!self.browse.more && self.can_fetch_older(), |view| {
@@ -380,7 +389,7 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let background = cx.theme().background;
+        crate::look::see_through(window, cx);
         let foreground = cx.theme().foreground;
         let layout = Layout::of(window);
         let still = cx.reduce_motion();
@@ -426,7 +435,9 @@ impl Render for Workspace {
             .track_focus(&self.focus)
             .flex()
             .flex_col()
-            .bg(background)
+            .when(!crate::look::is_glass(cx), |view| {
+                view.bg(cx.theme().background)
+            })
             .text_color(foreground)
             .child(
                 div()

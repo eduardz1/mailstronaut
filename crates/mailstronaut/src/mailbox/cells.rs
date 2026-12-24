@@ -65,7 +65,7 @@ pub(super) fn unread_mark(shown: f32, cx: &App) -> impl IntoElement + use<> {
         .relative()
         .size_2()
         .when(shown > 0., |view| {
-            view.child(dot.bg(cx.theme().blue).opacity(shown))
+            view.child(dot.bg(crate::look::unread(cx)).opacity(shown))
         })
 }
 
