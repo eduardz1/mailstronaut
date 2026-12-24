@@ -4,6 +4,14 @@ All mail in these pictures is made up. The sizes are the tiles of a 1920x1200 sc
 
 ## Clips
 
+**Another program opens beside it in COSMIC, and closes again**
+
+![](clips/beside-another-window.webp)
+
+**The same four times slower**
+
+![](clips/beside-another-window-slow.webp)
+
 **A message slides over the list and off it again, 1904x1152**
 
 ![](clips/full-open-close.webp)
