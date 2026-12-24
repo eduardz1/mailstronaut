@@ -7,7 +7,7 @@ import time
 
 from ui import BUTTON, ROW, App, Portal, colour, copied, deliver, folder, key, pointer, run, say, settings, wait, write
 
-GREEN, BLUE, TAIL, YELLOW, PINK, DARK, NIGHT = (51, 170, 102), (51, 85, 170), (0, 255, 255), (221, 221, 102), (204, 136, 170), (32, 36, 43), (0, 93, 46)
+GREEN, BLUE, TAIL, YELLOW, PINK, DARK, NIGHT = (51, 170, 102), (51, 85, 170), (0, 255, 255), (221, 221, 102), (204, 136, 170), (32, 36, 43), (0, 90, 44)
 STRIPES = (255, 0, 0), (0, 255, 0), (0, 0, 255)
 picture = pathlib.Path("assets/inline-fixture.png").read_bytes()
 secret = folder / "a file of the reader.png"
