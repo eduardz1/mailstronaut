@@ -214,7 +214,7 @@ impl ListDelegate for Rows {
                 .rounded(cx.theme().radius)
                 // Keeps chosen rows apart.
                 .border_y_1()
-                .border_color(cx.theme().background)
+                .border_color(crate::look::gap(cx))
                 // Its round corners would cut the line of a section, which parts the rows too.
                 .when(first && index.section > 0, |item| {
                     item.border_t_0().pt(px(1.))

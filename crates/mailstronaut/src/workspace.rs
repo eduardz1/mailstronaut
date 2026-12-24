@@ -517,6 +517,9 @@ impl Workspace {
         self.mark_loaded(window, cx);
         self.sync_session
             .update(cx, |session, _| session.set_window_active(active));
+        if active {
+            self.reread_themes(window, cx);
+        }
         if active && self.last_wake.elapsed() >= ACTIVATION_WAKE_INTERVAL {
             self.last_wake = Instant::now();
             self.sync_session.read(cx).wake_all();

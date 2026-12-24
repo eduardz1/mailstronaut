@@ -37,7 +37,10 @@ pub fn to_nix(value: &Value) -> Result<String, Error> {
 
 /// Preserve declared keys without the pinned `deserialize_any` string-display bug.
 /// Only the resource-limited evaluator child uses this with user source.
-pub(crate) fn raw_data(source: &str) -> Result<Value, Error> {
+///
+/// # Errors
+/// Rejects too much source, and what is not plain data.
+pub fn raw_data(source: &str) -> Result<Value, Error> {
     if source.len() > crate::MAX_SOURCE_BYTES {
         return Err(Error);
     }

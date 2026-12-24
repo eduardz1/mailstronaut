@@ -19,7 +19,7 @@ pub(super) const SIDE: Pixels = px(8.);
 
 /// What the light adds to the colour of the chosen row: it comes from the left.
 pub(super) fn glint(cx: &App) -> Div {
-    let accent = cx.theme().primary;
+    let accent = cx.theme().ring;
     div()
         .absolute()
         .inset_0()
@@ -37,7 +37,7 @@ pub(super) fn glint(cx: &App) -> Div {
                 .bottom_1_4()
                 .w(px(3.))
                 .rounded_full()
-                .bg(cx.theme().blue),
+                .bg(accent),
         )
 }
 
@@ -72,7 +72,7 @@ pub fn stage(list: &ListState<Rows>, window: &Window, cx: &App) -> Option<impl I
     let chosen = rows.selected.filter(|lead| selected.contains(lead));
     let slot = |top| slot(top, rows, cx);
     let tint = |top: Pixels| {
-        let edge = cx.theme().background;
+        let edge = crate::look::gap(cx);
         let behind = cx.theme().list_active;
         slot(top).border_y_1().border_color(edge).bg(behind)
     };
@@ -95,8 +95,18 @@ pub fn stage(list: &ListState<Rows>, window: &Window, cx: &App) -> Option<impl I
         .filter(|(index, _)| !selected.contains(index))
         .map(|(_, top)| slot(*top).bg(cx.theme().list_hover));
 
+    // Those that close up take its room, and what leaves is seen in what is left of that.
+    let closing = |top: Pixels| {
+        let closing = shown
+            .iter()
+            .filter(|(index, now)| *now > rows.top(*index) + offset + px(0.5) && *now + tall > top);
+        closing.map(|(_, now)| *now).reduce(Pixels::min)
+    };
     let leaving = rows.leaving(now).map(|(gone, top, progress)| {
+        let room = closing(top).map_or(tall, |next| (next - top).clamp(px(0.), tall));
         slot(top)
+            .h(room)
+            .overflow_hidden()
             .left(SIDE + rows.indent() - px(60.) * progress)
             .right(SIDE + px(60.) * progress)
             .opacity(1. - progress)
@@ -107,11 +117,6 @@ pub fn stage(list: &ListState<Rows>, window: &Window, cx: &App) -> Option<impl I
             .child(rows.say(gone, None).arrange(gone, rows.shape, cx))
     });
     let leaving: Vec<_> = leaving.collect();
-    // Those that close up go over what leaves.
-    let covers = (!leaving.is_empty()).then(|| {
-        let cover = |(_, top): &(IndexPath, Pixels)| slot(*top).bg(cx.theme().background);
-        shown.iter().map(cover).collect::<Vec<_>>()
-    });
     let others = shown
         .iter()
         .filter(|(index, _)| Some(*index) != chosen && selected.contains(index))
@@ -123,9 +128,7 @@ pub fn stage(list: &ListState<Rows>, window: &Window, cx: &App) -> Option<impl I
             .absolute()
             .inset_0()
             .overflow_hidden()
-            .bg(cx.theme().background)
             .children(leaving)
-            .children(covers.into_iter().flatten())
             .children(pointed)
             .children(others)
             .children(light)
@@ -269,7 +272,7 @@ impl Seen {
             .absolute()
             .inset_0()
             .overflow_hidden()
-            .bg(cx.theme().background)
+            .bg(crate::look::page(cx))
             .child(list)
     }
 }

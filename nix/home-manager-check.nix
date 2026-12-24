@@ -40,6 +40,10 @@ let
                 ;
               dictionaries = [ pkgs.hunspellDicts.fr-moderne ];
               translations = [ "fr-en" ];
+              themes = {
+                mine.accent = "#8ba4b0";
+                example = ../examples/theme.nix;
+              };
             };
           };
         }
@@ -99,6 +103,8 @@ pkgs.runCommand "mailstronaut-home-manager-module" { } ''
   file=${managed.xdg.configFile."mailstronaut/config.nix".source}
   "$bin" config check --path "$file"
   grep -q 'managed = true' "$file"
+  grep -q 'accent = "#8ba4b0"' ${managed.xdg.configFile."mailstronaut/themes/mine.nix".source}
+  cmp ${../examples/theme.nix} ${managed.xdg.configFile."mailstronaut/themes/example.nix".source}
 
   # Mutable: the first activation creates a private regular file the app owns.
   config="$HOME/.config/mailstronaut/config.nix"

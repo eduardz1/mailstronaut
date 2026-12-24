@@ -171,12 +171,7 @@ impl Workspace {
                         panel.size(px(340.)).size_range(px(200.)..px(900.))
                     }
                 })
-                .child(
-                    div()
-                        .size_full()
-                        .bg(cx.theme().background)
-                        .child(self.composer.clone()),
-                ),
+                .child(div().size_full().child(self.composer.clone())),
         )
     }
 

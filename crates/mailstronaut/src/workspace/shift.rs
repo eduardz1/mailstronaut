@@ -139,7 +139,7 @@ impl Shift {
 struct Moving {
     pane: Pane,
     from: Option<(Bounds<f32>, f32)>,
-    /// None for what moves within another.
+    /// Where it does not reach yet. None for what moves within another.
     behind: Option<Background>,
     drawn: Rc<Drawn>,
     element: AnyElement,
@@ -147,7 +147,8 @@ struct Moving {
 
 impl Element for Moving {
     type RequestLayoutState = ();
-    type PrepaintState = Option<Bounds<Pixels>>;
+    /// Where it is on its way, and how large it is itself.
+    type PrepaintState = Option<(Bounds<Pixels>, Size<Pixels>)>;
 
     fn id(&self) -> Option<ElementId> {
         None
@@ -181,7 +182,7 @@ impl Element for Moving {
         (): &mut (),
         window: &mut Window,
         cx: &mut App,
-    ) -> Option<Bounds<Pixels>> {
+    ) -> Self::PrepaintState {
         let whole = window.viewport_size();
         let off = self.drawn.off.get();
         let place = bounds - off;
@@ -211,7 +212,7 @@ impl Element for Moving {
             });
         });
         self.drawn.off.set(off);
-        Some(at)
+        Some((at, bounds.size))
     }
 
     fn paint(
@@ -220,11 +221,11 @@ impl Element for Moving {
         _: Option<&InspectorElementId>,
         _: Bounds<Pixels>,
         (): &mut (),
-        place: &mut Option<Bounds<Pixels>>,
+        place: &mut Self::PrepaintState,
         window: &mut Window,
         cx: &mut App,
     ) {
-        let Some((at, (_, gone))) = place.zip(self.from) else {
+        let Some(((at, own), (_, gone))) = place.zip(self.from) else {
             self.element.paint(window, cx);
             return;
         };
@@ -234,7 +235,16 @@ impl Element for Moving {
             edge.color = edge.color.opacity(4. * gone * (1. - gone));
             window.paint_layer(|window| {
                 window.paint_drop_shadows(at, gpui::Corners::default(), &[edge]);
-                window.paint_quad(fill(at, behind));
+                // Beside it and below it, as its own background can be of glass.
+                for corner in [point(own.width, px(0.)), point(px(0.), own.height)] {
+                    let mut rest = Bounds::from_corners(at.origin + corner, at.bottom_right());
+                    if corner.x > px(0.) {
+                        rest.size.height = rest.size.height.min(own.height);
+                    }
+                    if rest.size.width > px(0.) && rest.size.height > px(0.) {
+                        window.paint_quad(fill(rest, behind));
+                    }
+                }
             });
         }
         window.with_content_mask(Some(ContentMask { bounds: at }), |window| {

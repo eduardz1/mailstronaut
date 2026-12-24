@@ -11,10 +11,16 @@ use gpui::{
 };
 use mailstronaut_config::{Appearance, Config, source};
 use mailstronaut_core::{store::browse::Scope, worker::Worker};
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 use tokio_util::sync::CancellationToken;
 
-use crate::preferences::{Preferences, values::Snapshot};
+use crate::{
+    look,
+    preferences::{Preferences, values::Snapshot},
+};
 
 use super::{View, Workspace, sync_view};
 
@@ -24,6 +30,8 @@ struct Loaded {
     owner: Option<Arc<Worker>>,
     config: Result<Option<Config>, source::Error>,
     ownership: source::Ownership,
+    /// The colours that the configuration asks for.
+    looks: Option<look::Looks>,
 }
 
 impl Loaded {
@@ -37,7 +45,17 @@ impl Loaded {
         let executable =
             std::env::current_exe().map_err(|_| "Unable to locate configuration helper.")?;
         let config = source::load(path.clone(), &executable, &cancel).await;
-        let ownership = tokio::task::spawn_blocking(move || source::ownership(&path))
+        let ownership = tokio::task::spawn_blocking({
+            let path = path.clone();
+            move || source::ownership(&path)
+        });
+        let looks = match &config {
+            Ok(Some(config)) => {
+                Some(look::read(&themes(&path), &config.theme, &executable, &cancel).await)
+            }
+            _ => None,
+        };
+        let ownership = ownership
             .await
             .ok()
             .and_then(Result::ok)
@@ -54,8 +72,14 @@ impl Loaded {
             owner,
             config,
             ownership,
+            looks,
         })
     }
+}
+
+/// The folder with theme files.
+fn themes(configuration: &Path) -> PathBuf {
+    configuration.with_file_name("themes")
 }
 
 impl Workspace {
@@ -111,6 +135,9 @@ impl Workspace {
         self.startup_error = None;
         self.owner = loaded.owner;
         self.start_search(window, cx);
+        if let Some(looks) = loaded.looks {
+            Self::wear(looks, window, cx);
+        }
         if self.declaration.apply(loaded.config) {
             self.retire_open(window, cx);
             self.list.update(cx, |list, cx| {
@@ -264,6 +291,40 @@ impl Workspace {
         } else {
             Theme::sync_system_appearance(Some(window), cx);
         }
+    }
+
+    fn wear(looks: look::Looks, window: &mut Window, cx: &mut Context<Self>) {
+        let problem = looks.problem.clone();
+        if look::change(looks, window, cx)
+            && let Some(problem) = problem
+        {
+            crate::notices::complain(problem, window, cx);
+        }
+    }
+
+    /// Somebody who writes a theme, or changes the transparency of the desktop, sees what it looks
+    /// like on coming back to the window.
+    pub(super) fn reread_themes(&self, window: &Window, cx: &Context<Self>) {
+        let config = self.declaration.active().map(|config| config.theme.clone());
+        let Some((theme, path)) = config.zip(self.config_path.clone()) else {
+            return;
+        };
+        if theme.light.is_none() && theme.dark.is_none() && !theme.transparent {
+            return;
+        }
+        let Ok(executable) = std::env::current_exe() else {
+            return;
+        };
+        let cancel = self.lifetime.child_token();
+        let job = self
+            .runtime
+            .spawn(async move { look::read(&themes(&path), &theme, &executable, &cancel).await });
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(looks) = job.await {
+                _ = this.update_in(cx, |_, window, cx| Self::wear(looks, window, cx));
+            }
+        })
+        .detach();
     }
 
     pub(super) fn toggle_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) {

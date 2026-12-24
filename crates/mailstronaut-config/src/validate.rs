@@ -307,6 +307,9 @@ impl Config {
             "priority.maxTtlHours",
             "outside supported range",
         );
+        for name in [&self.theme.light, &self.theme.dark].into_iter().flatten() {
+            check(valid_id(name), "theme", "expected the name of a theme file");
+        }
         if let Some(zone) = self.time_zone.as_ref() {
             check(
                 zone.parse::<chrono_tz::Tz>().is_ok(),

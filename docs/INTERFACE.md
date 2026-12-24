@@ -67,6 +67,7 @@ goes where there is room to spare, and nothing stands on top of a letter where h
   surfaces, text, accent and corners, and is the only place with colours written out. They are those of
   Kanagawa: Dragon in the dark, and the inks of Lotus on white in the light, where a yellow paper would
   fill most of the window. A `Look` has the few colours to choose, and all others are mixed from them.
+  Theme files (`look/themes.rs`) go over that, so a colour in a view has to come from there as well.
 - **Three weights of text.** What is read first (sender, subject) is dark, what goes with it is
   `muted_foreground`, and only something unread or a heading is bold.
 - **One main button in a view.** It is blue; the others are outlined or bare. While something is
@@ -87,6 +88,10 @@ of what.
 - **Light.** `look::sky` lies behind the folders, the bars and the sheets of the open message, never
   behind the list. The main button glows, and a chosen row has a light of its own that goes with the
   choice.
+- **Glass** (`look/glass.rs`). Where COSMIC has transparent windows and the user wants that here too,
+  `look::sky` and `look::page` let as much through as the settings of COSMIC say. Each place has only one
+  of the two behind it, as two layers would let less through. Letters, what one writes, menus and
+  dialogs stay opaque, with `theme.background` or `theme.popover`.
 - **A colour for each account** (`look::account`) stands beside its name, in the folders and in the rows. The
   letters or the name say the same without it. A row in one line beside a message has only the dot, with the
   name as its tooltip.

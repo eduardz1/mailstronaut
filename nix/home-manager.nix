@@ -67,6 +67,20 @@ in
         enforcing it without changing the current value.
       '';
     };
+    themes = lib.mkOption {
+      type = lib.types.attrsOf (lib.types.either lib.types.path (lib.types.attrsOf lib.types.anything));
+      default = { };
+      example = lib.literalExpression ''
+        {
+          mine = { accent = "#8ba4b0"; unread = "#e46876"; };
+          another = ./another.nix;
+        }
+      '';
+      description = ''
+        Themes of your own, as a theme file would contain them. `settings.theme.dark = "mine"`
+        and `settings.theme.light` choose one.
+      '';
+    };
     dictionaries = lib.mkOption {
       type = lib.types.listOf lib.types.package;
       default = [ ];
@@ -107,6 +121,16 @@ in
         ++ map (
           direction: self.legacyPackages.${pkgs.stdenv.hostPlatform.system}.translations.${direction}
         ) cfg.translations;
+        xdg.configFile = lib.mapAttrs' (
+          name: theme:
+          lib.nameValuePair "mailstronaut/themes/${name}.nix" {
+            source =
+              if lib.isAttrs theme && !lib.isDerivation theme then
+                pkgs.writeText "mailstronaut-theme.nix" (lib.generators.toPretty { } theme)
+              else
+                theme;
+          }
+        ) cfg.themes;
       }
       (lib.mkIf (!cfg.mutableSettings) {
         xdg.configFile."mailstronaut/config.nix".source = native true;
