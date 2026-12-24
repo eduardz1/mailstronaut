@@ -24,8 +24,7 @@ with App() as app:
 
     before = unread()
     # Written wrong on purpose: a search forgives that.
-    key("ctrl", "k")
-    write("budegt")
+    app.search("budegt")
     shown(*KINDS)
     app.click("Search filters", BUTTON)
     app.click("Dates")
@@ -39,6 +38,7 @@ with App() as app:
     say("the sender and the dates narrow a search")
 
     key("ctrl", "k")
+    app.focus("Search mail")
     key("ctrl", "a")
     key("BackSpace")
     shown("Current")

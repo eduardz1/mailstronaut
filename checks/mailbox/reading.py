@@ -1,6 +1,6 @@
 """Reading: what counts as having read a message, long lists, long conversations, folders."""
 
-from ui import ROW, App, config, deliver, key, query, run, say, unread, wait, wheel, write
+from ui import ROW, App, config, deliver, key, query, say, unread, wait, wheel
 
 for number in range(1, 41):
     deliver("work", f"Person {number % 3} <p{number % 3}@example.test>", "Long thread", f"Part {number} of it.", 50 - number, f"long-{number}", number > 1 and "long-1")
@@ -40,8 +40,7 @@ with App() as app:
     say("a click and Enter open a message, and only that one")
 
     # A search shows the same mail, and selecting in it opens nothing either.
-    key("ctrl", "k")
-    write("letter 149")
+    app.search("letter 149")
     app.find("Letter 149", ROW)
     key("ctrl", "l")
     key("Down")
@@ -49,8 +48,7 @@ with App() as app:
     assert unread() == before
     key("Return")
     app.page("The words of letter 149.")
-    key("ctrl", "k")
-    write("nothing-has-this-word", replace=True)
+    app.search("nothing-has-this-word")
     app.gone("Letter 149", ROW)
     app.click("Clear")
     app.find("Dinner on Friday?", ROW)
@@ -75,8 +73,7 @@ with App() as app:
     # A long conversation opens at its newest message, with the others a click away.
     key("ctrl", "1")
     key("ctrl", "Home")
-    key("ctrl", "k")
-    write("long thread")
+    app.search("long thread")
     app.open("Long thread", "Part 40 of it.")
     app.click("more messages")
     app.find("Part 20 of it.")

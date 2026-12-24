@@ -352,6 +352,12 @@ class App:
         """Wait until the keyboard is on the part called `name`."""
         wait(f"the keyboard on {name!r}", lambda: any(node.focused for node in self.all(name)), 10)
 
+    def search(self, words):
+        """Search for something else. A busy computer takes a while to put the keyboard there."""
+        key("ctrl", "k")
+        self.focus("Search mail")
+        write(words, replace=True)
+
     def focused(self):
         return [node.name for node in self.nodes() if node.focused]
 
