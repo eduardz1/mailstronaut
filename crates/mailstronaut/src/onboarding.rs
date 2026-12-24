@@ -520,6 +520,7 @@ impl Render for Onboarding {
             None
         };
         div().flex().flex_col().items_start().gap_4()
+            .when(editor.first_account(), |view| view.child(div().self_center().child(crate::scene::Scene::Launch)))
             .when_some(hint, |view, hint| view.child(Alert::info("account-ownership", hint)))
             .when_some(self.error, |view, error| view.child(Alert::error("account-validation", error)))
             .child(Form::vertical().columns(2)

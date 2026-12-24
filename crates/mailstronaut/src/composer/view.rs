@@ -6,7 +6,7 @@ use gpui::component::{
     ActiveTheme as _, Disableable as _, Sizable as _,
     alert::Alert,
     button::{Button, ButtonVariants as _},
-    empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle},
+    empty::{Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle},
     input::Input,
     label::Label,
     resizable::{h_resizable, resizable_panel},
@@ -21,7 +21,10 @@ use gpui::{
 use mailstronaut_core::store::drafts::Draft;
 
 use super::{Activity, Composer, Event, recipients};
-use crate::workspace::{Layout, Opened};
+use crate::{
+    scene::Scene,
+    workspace::{Layout, Opened},
+};
 
 impl Composer {
     pub(super) fn toggle_copies(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -395,6 +398,7 @@ impl Composer {
             Empty::new()
                 .header(
                     EmptyHeader::new()
+                        .media(EmptyMedia::new().child(Scene::Drift))
                         .title(EmptyTitle::new().child("No draft open"))
                         .description(
                             EmptyDescription::new()
