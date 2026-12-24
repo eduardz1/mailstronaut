@@ -60,7 +60,7 @@ try:
             write("SYNTHETIC-DAILY-SECRET-NOT-REAL")
             app.click("Save password")
             wait("its mail", lambda: "Thesis committee form due soon" in unread(), 30)
-            app.click("Inbox")
+            app.click("Back to mail")
             say("a sandbox gets the key for its passwords from the desktop")
         app.open("Thesis committee form due soon", "Please send your thesis committee form")
         app.click("Save committee-form.pdf", BUTTON)
