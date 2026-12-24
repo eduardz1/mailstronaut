@@ -44,6 +44,8 @@ goes where there is room to spare, and nothing stands on top of a letter where h
   the account before the name of a folder; the icon of an account is marked for each of its folders.
 - What a search found is counted beside the search and not in a line of its own.
 - The open row, or else the first one in sight, stays where it is when the rows change their height.
+- A list that was scrolled only because an open message took its room goes back to what it showed once
+  there is room again (`mailbox/home.rs`), unless it was scrolled by hand meanwhile.
 - Where the subject has little room, the tag of a deadline is one word or a date and the senders are
   narrower.
 

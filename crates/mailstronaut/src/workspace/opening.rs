@@ -50,6 +50,7 @@ impl Workspace {
         // The list may become smaller for the message, and its row stays in sight.
         self.list.update(cx, |list, cx| {
             if let Some(place) = list.delegate().place(&row) {
+                crate::mailbox::follow_open(list);
                 list.scroll_to_item(place, gpui::ScrollStrategy::Nearest, window, cx);
             }
         });

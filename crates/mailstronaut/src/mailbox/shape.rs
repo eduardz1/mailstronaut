@@ -15,7 +15,10 @@ use super::{
         unread_mark,
     },
 };
-use crate::faces::{self, Faces};
+use crate::{
+    faces::{self, Faces},
+    workspace::Opened,
+};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Shape {
@@ -218,16 +221,18 @@ pub(super) fn margin(heading: Option<String>, attention: bool, cx: &App) -> gpui
         }))
 }
 
-/// Lay out the rows anew. The open row, or else the first one in sight, stays where it is; a list
-/// that shows its beginning goes on showing it.
+/// Lay out the rows for the room that an open message leaves them. A list that was scrolled for
+/// such a message goes back. Otherwise the open row, or else the first one in sight, stays where
+/// it is, and a list that shows its beginning goes on showing it.
 pub fn reshape(
     list: &mut ListState<Rows>,
     shape: Shape,
+    opened: Option<Opened>,
     open: Option<&Row>,
     window: &mut Window,
     cx: &mut Context<ListState<Rows>>,
 ) {
-    if list.delegate().shape == shape {
+    if list.delegate().shape == shape && list.delegate().opened == opened {
         return;
     }
     let rows = list.delegate();
@@ -252,8 +257,14 @@ pub fn reshape(
     } else {
         None
     };
-    list.delegate_mut().shape = shape;
-    if let Some(y) = kept.and_then(|kept| list.delegate().anchored_offset(kept, &[].into())) {
+    let rows = list.delegate_mut();
+    let away = rows.is_away(offset.y);
+    rows.leave_home(offset.y);
+    rows.shape = shape;
+    rows.opened = opened;
+    let home = if away { rows.way_home(offset.y) } else { None };
+    let kept = || rows.anchored_offset(kept?, &[].into());
+    if let Some(y) = home.or_else(kept) {
         offset.y = y.min(px(0.));
         list.scroll_handle().set_offset(offset);
     }

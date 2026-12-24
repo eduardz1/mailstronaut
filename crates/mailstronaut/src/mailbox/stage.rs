@@ -48,7 +48,7 @@ pub fn set(list: &mut ListState<Rows>, window: &Window) {
     let rows = list.delegate_mut();
     rows.staged = !rows.is_blank() && rows.is_gliding(now);
     rows.follow(offset, now);
-    if rows.staged {
+    if rows.note_offset(offset) || rows.staged {
         window.request_animation_frame();
     }
 }
