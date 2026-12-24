@@ -28,6 +28,10 @@ with App() as app:
     app.open("Dinner on Friday?", "Are you free on Friday evening?")
     before.remove("Dinner on Friday?")
     wait("the opened message to be read", lambda: unread() == before)
+    # The message below this one is unread too, whatever else needs attention.
+    app.open("Weekly group meeting", "Every Tuesday from now on.")
+    before.remove("Weekly group meeting")
+    wait("another opened message to be read", lambda: unread() == before)
     key("ctrl", "l")
     key("Down")
     key("Return")
