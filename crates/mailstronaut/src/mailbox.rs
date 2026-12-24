@@ -3,7 +3,9 @@
 pub mod cells;
 pub mod dates;
 mod delegate;
+mod glide;
 mod shape;
+mod stage;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -22,6 +24,7 @@ use crate::faces::Faces;
 
 use dates::{date_heading, mailbox_today};
 pub use shape::{Shape, reshape};
+pub use stage::{set as set_stage, stage};
 
 #[derive(Clone)]
 pub struct Row {
@@ -239,6 +242,9 @@ pub struct Rows {
     /// The row that keyboard selection is on. Kit keeps focus on the list, so assistive
     /// technology is told about this row through the active-descendant relationship.
     pub selected: Option<IndexPath>,
+    pub glide: glide::Glide,
+    /// Rows are on their way, and drawn by [`stage`] instead of the list.
+    pub staged: bool,
 }
 
 impl Rows {
@@ -430,6 +436,19 @@ impl Rows {
         self.mailbox_section() + self.dates.len().max(1)
     }
 
+    const fn is_blank(&self) -> bool {
+        self.items.is_empty() && self.priority.rows.is_empty() && self.related.is_empty()
+    }
+
+    /// How far the headings push the rows aside.
+    const fn indent(&self) -> Pixels {
+        if self.has_headings() {
+            self.shape.indent()
+        } else {
+            px(0.)
+        }
+    }
+
     fn sections(&self) -> usize {
         self.related_section() + usize::from(self.shows_related())
     }
@@ -517,7 +536,11 @@ pub fn replace_with_priority(
     window: &mut Window,
     cx: &mut Context<ListState<Rows>>,
 ) {
-    let anchor = list.delegate().anchor(list.scroll_handle().offset().y);
+    let now = std::time::Instant::now();
+    let offset = list.scroll_handle().offset().y;
+    let height = list.scroll_handle().bounds().size.height;
+    let before = list.delegate().before(offset, height, now);
+    let anchor = list.delegate().anchor(offset);
     // The next Shift range starts at the first of these and the keyboard moves from the last.
     let lead = list.selected_index();
     let mut old = list.selected_indices(cx);
@@ -545,9 +568,17 @@ pub fn replace_with_priority(
     list.set_selected_indices(selected, window, cx);
     if let Some(y) = anchor.and_then(|anchor| list.delegate().anchored_offset(anchor, aliases)) {
         let mut offset = list.scroll_handle().offset();
-        offset.y = y;
+        // Kit would do this only after the rows have begun to go there.
+        offset.y = y.max(list.delegate().end(height)).min(px(0.));
         list.scroll_handle().set_offset(offset);
     }
+    let before = if cx.reduce_motion() {
+        glide::Before::default()
+    } else {
+        before
+    };
+    let offset = list.scroll_handle().offset().y;
+    list.delegate_mut().go_from(before, offset, height, now);
     cx.notify();
 }
 

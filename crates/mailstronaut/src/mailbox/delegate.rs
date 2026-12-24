@@ -1,5 +1,7 @@
 //! How the list draws its rows and headings.
 
+use std::time::Instant;
+
 use gpui::assets::IconName as AssetIcon;
 use gpui::base::{SelectionKey, StyledExt};
 use gpui::component::{
@@ -20,6 +22,7 @@ use super::{
     cells::{HOVERED, row_menu},
     dates::{due_label, mailbox_today, short_date},
     shape::{Beside, margin},
+    stage::{glint, line},
 };
 use crate::scene::Scene;
 
@@ -34,30 +37,28 @@ fn show_all_button(show_all: super::ShowAll) -> Button {
         })
 }
 
-impl ListDelegate for Rows {
-    type Item = ListItem;
-
-    fn sections_count(&self, _: &App) -> usize {
-        self.sections()
-    }
-
-    fn items_count(&self, section: usize, _: &App) -> usize {
-        self.section(section).len()
-    }
-
-    fn item_key(&self, index: IndexPath, _: &App) -> Option<SelectionKey> {
-        self.row(index).map(Row::key)
-    }
-
-    fn render_section_header(
-        &mut self,
-        section: usize,
-        _: &mut Window,
-        cx: &mut Context<ListState<Self>>,
-    ) -> Option<impl IntoElement> {
-        if self.shape == Shape::Wide {
-            return None;
+impl Rows {
+    /// What a row says of itself. One that has no place in the list has nothing to press.
+    pub(super) fn say(&self, row: &Row, place: Option<IndexPath>) -> Beside<'_> {
+        let now = Instant::now();
+        let today = mailbox_today(&self.time_zone);
+        let dismiss = self.on_dismiss.clone();
+        Beside {
+            faces: self.faces.as_ref(),
+            excerpt: self.body_excerpt.as_ref(),
+            account: self.account_names.get(&row.account).cloned(),
+            received: short_date(row.received_at, &self.time_zone, today),
+            due: self.due(row).map(|due| due_label(due, today)),
+            dismiss: dismiss
+                .filter(|_| place.is_some_and(|place| place.section < self.mailbox_section())),
+            chosen: self.selected.is_some() && self.selected == place,
+            index: place.map_or(0, |place| place.row),
+            dot: self.dot(row, now),
         }
+    }
+
+    /// The heading over a section, where it does not stand beside it.
+    pub(super) fn over(&self, section: usize, cx: &App) -> Option<impl IntoElement + use<>> {
         let title = self.heading(section)?;
         let attention = section < self.mailbox_section();
         let show_all = self
@@ -92,6 +93,33 @@ impl ListDelegate for Rows {
                 .children(show_all.map(show_all_button)),
         )
     }
+}
+
+impl ListDelegate for Rows {
+    type Item = ListItem;
+
+    fn sections_count(&self, _: &App) -> usize {
+        self.sections()
+    }
+
+    fn items_count(&self, section: usize, _: &App) -> usize {
+        self.section(section).len()
+    }
+
+    fn item_key(&self, index: IndexPath, _: &App) -> Option<SelectionKey> {
+        self.row(index).map(Row::key)
+    }
+
+    fn render_section_header(
+        &mut self,
+        section: usize,
+        _: &mut Window,
+        cx: &mut Context<ListState<Self>>,
+    ) -> Option<impl IntoElement> {
+        (self.shape != Shape::Wide)
+            .then(|| self.over(section, cx))
+            .flatten()
+    }
 
     fn render_item(
         &mut self,
@@ -100,21 +128,19 @@ impl ListDelegate for Rows {
         cx: &mut Context<ListState<Self>>,
     ) -> Option<Self::Item> {
         let row = self.row(index)?;
-        let today = mailbox_today(&self.time_zone);
-        let due = self.due(row).map(|due| due_label(due, today));
         let priority = index.section < self.mailbox_section();
-        let received = short_date(row.received_at, &self.time_zone, today);
-        let account = self.account_names.get(&row.account).cloned();
-        let dismiss = priority.then(|| self.on_dismiss.clone()).flatten();
         let action = self.on_row_action.clone();
         let chosen = self.selected.is_some_and(|selected| selected.eq_row(index));
         let target = row.clone();
         let open = self.on_open.clone().map(|open| (open, row.clone()));
-        let label = row.accessibility_label(&received, priority, due.as_deref());
-        let wide = self.shape == Shape::Wide && self.has_headings();
+        let words = self.say(row, Some(index));
+        let label = row.accessibility_label(&words.received, priority, words.due.as_deref());
+        let wide = self.indent() > px(0.);
         // A heading beside its rows is in the line of the first of them.
         let first = wide && index.row == 0;
-        let beside = wide.then(|| {
+        // What is drawn above the list need not be drawn in it, but its buttons can be pressed.
+        let drawn = !self.staged || priority;
+        let beside = (wide && drawn).then(|| {
             let heading = self.heading(index.section).filter(|_| first);
             let show_all = self
                 .on_show_all
@@ -122,17 +148,35 @@ impl ListDelegate for Rows {
                 .filter(|_| priority && self.priority.more && index.row == 1);
             margin(heading, priority, cx).children(show_all.map(show_all_button))
         });
-        let content = Beside {
-            faces: self.faces.as_ref(),
-            excerpt: self.body_excerpt.as_ref(),
-            account,
-            received,
-            due,
-            dismiss,
-            chosen,
-            index: index.row,
-        }
-        .arrange(row, self.shape, cx);
+        let content = drawn.then(|| words.arrange(row, self.shape, cx));
+        let content = div()
+            .id(("message-row-menu", row.id.cast_unsigned()))
+            .group(HOVERED)
+            // Kit's item is as high as what is in it, and the whole row is one button.
+            .h(self.shape.row() - px(2.))
+            .w_full()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap_2()
+            .pl_1()
+            .pr_3()
+            .when_some(open, |view, (open, row)| {
+                view.on_click(move |click, window, cx| {
+                    let keys = click.modifiers();
+                    if click.click_count() == 1 && !keys.shift && !keys.secondary(cx) {
+                        open(&row, window, cx);
+                    }
+                })
+            })
+            .relative()
+            .when(first && index.section > 0, |view| view.child(line(cx)))
+            .children(beside)
+            .children(content)
+            .context_menu(move |menu, _, _| match &action {
+                Some(action) => row_menu(menu, &target, action),
+                None => menu,
+            });
         Some(
             // A list item is exposed as a named row only with an explicit role. Kit's item
             // supplies the id and the label; without the role, assistive technology sees an
@@ -149,39 +193,8 @@ impl ListDelegate for Rows {
                 .border_y_1()
                 .border_color(cx.theme().background)
                 .accessibility_label(label)
-                .child(
-                    div()
-                        .id(("message-row-menu", row.id.cast_unsigned()))
-                        .group(HOVERED)
-                        // Kit's item is as high as what is in it, and the whole row is one button.
-                        .h(self.shape.row() - px(2.))
-                        .w_full()
-                        .min_w_0()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .pl_1()
-                        .pr_3()
-                        .when_some(open, |view, (open, row)| {
-                            view.on_click(move |click, window, cx| {
-                                let keys = click.modifiers();
-                                if click.click_count() == 1 && !keys.shift && !keys.secondary(cx) {
-                                    open(&row, window, cx);
-                                }
-                            })
-                        })
-                        .relative()
-                        .when(first && index.section > 0, |view| {
-                            let line = div().absolute().top_0().left_3().right_3().h(px(1.));
-                            view.child(line.bg(cx.theme().border))
-                        })
-                        .children(beside)
-                        .child(content)
-                        .context_menu(move |menu, _, _| match &action {
-                            Some(action) => row_menu(menu, &target, action),
-                            None => menu,
-                        }),
-                ),
+                .when(chosen, |item| item.child(glint(cx)))
+                .child(content),
         )
     }
 
@@ -192,7 +205,7 @@ impl ListDelegate for Rows {
         cx: &mut Context<ListState<Self>>,
     ) {
         // ListState owns the index and focus. Only ListEvent::Confirm opens mail.
-        self.selected = selected;
+        self.choose(selected, cx.reduce_motion());
         cx.notify();
     }
 

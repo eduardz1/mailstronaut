@@ -10,7 +10,7 @@ use std::collections::HashMap;
 const ROW: gpui::Pixels = Shape::Two.row();
 const HEADING: gpui::Pixels = Shape::Two.heading();
 
-fn row(account: &str, id: i64, conversation: Option<i64>) -> Row {
+pub(super) fn row(account: &str, id: i64, conversation: Option<i64>) -> Row {
     Row {
         account: account.into(),
         id,

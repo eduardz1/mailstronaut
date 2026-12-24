@@ -1,0 +1,192 @@
+//! The list while its rows are on their way.
+//!
+//! Kit's list cuts off every row at the edges of its place, and a row on its way is between two of
+//! them. So for these few frames everything is drawn as one picture over the list. The list below
+//! it has its final shape from the first frame on, and is what takes the pointer and the keys.
+
+use std::time::Instant;
+
+use gpui::component::{ActiveTheme as _, IndexPath, list::ListState};
+use gpui::{
+    AnyElement, App, Div, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
+    Styled as _, Window, div, linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px,
+};
+
+use super::{Rows, Shape, shape::margin};
+
+/// The edges of a row, inside of which Kit draws what is chosen.
+const SIDE: Pixels = px(8.);
+
+/// What the light adds to the colour of the chosen row: it comes from the left.
+pub(super) fn glint(cx: &App) -> Div {
+    let accent = cx.theme().primary;
+    div()
+        .absolute()
+        .inset_0()
+        .rounded(cx.theme().radius)
+        .bg(linear_gradient(
+            90.,
+            linear_color_stop(accent.opacity(0.08), 0.),
+            linear_color_stop(accent.opacity(0.), 0.7),
+        ))
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .top_1_4()
+                .bottom_1_4()
+                .w(px(3.))
+                .rounded_full()
+                .bg(cx.theme().blue),
+        )
+}
+
+/// Whether the next frames show things on their way.
+pub fn set(list: &mut ListState<Rows>, window: &Window) {
+    let now = Instant::now();
+    let offset = list.scroll_handle().offset().y;
+    let rows = list.delegate_mut();
+    rows.staged = !rows.is_blank() && rows.is_gliding(now);
+    rows.follow(offset, now);
+    if rows.staged {
+        window.request_animation_frame();
+    }
+}
+
+pub fn stage(list: &ListState<Rows>, window: &Window, cx: &App) -> Option<impl IntoElement> {
+    let rows = list.delegate();
+    if !rows.staged {
+        return None;
+    }
+    let now = Instant::now();
+    let bounds = list.scroll_handle().bounds();
+    let offset = list.scroll_handle().offset().y;
+    let (height, row) = (bounds.size.height, rows.shape.row());
+    let seen = |top: Pixels| (top > -row && top < height).then_some(top);
+    let shown: Vec<_> = rows
+        .places()
+        .filter_map(|index| Some((index, seen(rows.row_now(index, now) + offset)?)))
+        .collect();
+
+    let selected = list.selected_indices(cx);
+    let chosen = rows.selected.filter(|lead| selected.contains(lead));
+    let slot = |top: Pixels| {
+        // The same as Kit's row, with the line that keeps chosen rows apart.
+        div()
+            .absolute()
+            .left(SIDE)
+            .right(SIDE)
+            .top(top)
+            .h(row)
+            .rounded(cx.theme().radius)
+    };
+    let tint = |top: Pixels| {
+        let edge = cx.theme().background;
+        let behind = cx.theme().list_active;
+        slot(top).border_y_1().border_color(edge).bg(behind)
+    };
+    let light = rows.light_now(now).map(|top| top + offset);
+    let light = light.and_then(seen).map(|top| {
+        let light = if chosen.is_some() {
+            tint(top)
+        } else {
+            slot(top)
+        };
+        light.child(glint(cx))
+    });
+    // Seen from the side of the list, the pointer has not moved.
+    let mouse = window.mouse_position();
+    let pointed = shown.iter().find(|(index, _)| {
+        let top = rows.top(*index) + offset + bounds.top();
+        bounds.contains(&mouse) && mouse.y >= top && mouse.y < top + row
+    });
+    let pointed = pointed
+        .filter(|(index, _)| !selected.contains(index))
+        .map(|(_, top)| slot(*top).bg(cx.theme().list_hover));
+
+    let leaving = rows.leaving(now).map(|(gone, top, progress)| {
+        slot(top)
+            .left(SIDE - px(60.) * progress)
+            .right(SIDE + px(60.) * progress)
+            .opacity(1. - progress)
+            .pl(rows.indent() + px(4.))
+            .pr_3()
+            .flex()
+            .id(("leaving", gone.id.cast_unsigned()))
+            .child(rows.say(gone, None).arrange(gone, rows.shape, cx))
+    });
+    let leaving: Vec<_> = leaving.collect();
+    // Those that close up go over what leaves.
+    let covers = (!leaving.is_empty()).then(|| {
+        let cover = |(_, top): &(IndexPath, Pixels)| slot(*top).bg(cx.theme().background);
+        shown.iter().map(cover).collect::<Vec<_>>()
+    });
+    let others = shown
+        .iter()
+        .filter(|(index, _)| Some(*index) != chosen && selected.contains(index))
+        .map(|(_, top)| tint(*top));
+    let across = rows.across_now(now);
+    let written = shown.iter().filter_map(|(index, top)| {
+        let row = rows.row(*index)?;
+        let line = slot(*top)
+            .left(SIDE + across)
+            .right(SIDE - across)
+            .opacity(rows.presence(row, now))
+            .pl(rows.indent() + px(4.))
+            .pr_3()
+            .flex()
+            // The words of each row need a name of their own.
+            .id(("gliding", row.id.cast_unsigned()))
+            .child(rows.say(row, Some(*index)).arrange(row, rows.shape, cx));
+        Some(line.into_any_element())
+    });
+    Some(
+        div()
+            .id("gliding-rows")
+            .absolute()
+            .inset_0()
+            .overflow_hidden()
+            .bg(cx.theme().background)
+            .children(leaving)
+            .children(covers.into_iter().flatten())
+            .children(pointed)
+            .children(others)
+            .children(light)
+            .children(headings(rows, offset, now, cx))
+            .children(written),
+    )
+}
+
+/// The headings, each at its row or over it.
+fn headings(rows: &Rows, offset: Pixels, now: Instant, cx: &App) -> Vec<AnyElement> {
+    let wide = rows.shape == Shape::Wide;
+    let heading = |section: usize| {
+        let place = div()
+            .absolute()
+            .id(("gliding-heading", section))
+            .left_0()
+            .right_0()
+            .top(rows.heading_now(section, now)? + offset);
+        if !wide {
+            return Some(place.children(rows.over(section, cx)).into_any_element());
+        }
+        let attention = section < rows.mailbox_section();
+        let place = place.h(rows.shape.row()).px(SIDE);
+        let place = place.when(section > 0, |place| place.child(line(cx)));
+        let place = place.flex().items_center().pl(SIDE + px(4.));
+        let name = margin(rows.heading(section), attention, cx);
+        Some(place.child(name).into_any_element())
+    };
+    (0..rows.sections()).filter_map(heading).collect()
+}
+
+/// Parts a section from the one above where headings stand beside the rows.
+pub(super) fn line(cx: &App) -> Div {
+    div()
+        .absolute()
+        .top_0()
+        .left_3()
+        .right_3()
+        .h(px(1.))
+        .bg(cx.theme().border)
+}
