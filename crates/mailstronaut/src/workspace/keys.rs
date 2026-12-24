@@ -6,9 +6,9 @@ use mailstronaut_mail::imap::FlagChange;
 
 use super::{
     Archive, ComposeMessage, ExportConfiguration, FocusLinks, FocusMessages, FocusReader,
-    FocusSearch, Forward, LeaveSearch, ReaderMode, RefreshCache, ReloadConfiguration, Reply,
-    ReplyAll, ShowAccounts, ShowDrafts, ShowInbox, ShowReminders, ToggleAppearance, ToggleRead,
-    ToggleStar, Translate, Trash, View, Workspace,
+    FocusSearch, Forward, LeaveSearch, NextConversation, PreviousConversation, ReaderMode,
+    RefreshCache, ReloadConfiguration, Reply, ReplyAll, ShowAccounts, ShowDrafts, ShowInbox,
+    ShowReminders, ToggleAppearance, ToggleRead, ToggleStar, Translate, Trash, View, Workspace,
 };
 
 impl Workspace {
@@ -27,6 +27,8 @@ impl Workspace {
             KeyBinding::new("ctrl-n", ComposeMessage, Some("Mailstronaut")),
             KeyBinding::new("ctrl-2", ShowDrafts, Some("Mailstronaut")),
             KeyBinding::new("ctrl-3", ShowReminders, Some("Mailstronaut")),
+            KeyBinding::new("alt-down", NextConversation, Some("Mailstronaut")),
+            KeyBinding::new("alt-up", PreviousConversation, Some("Mailstronaut")),
             KeyBinding::new("alt-r", Reply, Some("Mailstronaut")),
             KeyBinding::new("alt-a", ReplyAll, Some("Mailstronaut")),
             KeyBinding::new("alt-f", Forward, Some("Mailstronaut")),
@@ -73,6 +75,12 @@ impl Workspace {
             }
         }))
         .on_action(cx.listener(Self::step_back))
+        .on_action(cx.listener(|this, _: &NextConversation, window, cx| {
+            this.step(true, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &PreviousConversation, window, cx| {
+            this.step(false, window, cx);
+        }))
         .on_action(cx.listener(|this, _: &ToggleRead, window, cx| {
             if this.view == View::Mail {
                 this.toggle_commanded(FlagChange::Seen, window, cx);
@@ -116,7 +124,7 @@ impl Workspace {
         }))
         .on_action(cx.listener(|this, _: &FocusLinks, window, cx| {
             if this.view == View::Mail
-                && this.reader_mode == ReaderMode::Html
+                && this.open.mode == ReaderMode::Html
                 && this.link_cancel.is_none()
                 && !this.html_reader.read(cx).links().is_empty()
             {
@@ -146,7 +154,7 @@ impl Workspace {
             self.leave_reply(window, cx);
         } else if self.leave_choice(window, cx) {
             cx.notify();
-        } else if self.selected.is_some() {
+        } else if self.open.row.is_some() {
             self.back_to_list(window, cx);
         } else if self.leave_search(window, cx) {
             self.refresh(window, cx);

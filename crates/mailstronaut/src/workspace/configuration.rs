@@ -230,7 +230,8 @@ impl Workspace {
                             }
                             crate::accounts::Event::CacheEvicted => {
                                 if this
-                                    .selected
+                                    .open
+                                    .row
                                     .as_ref()
                                     .is_some_and(|item| item.account == account_id)
                                 {

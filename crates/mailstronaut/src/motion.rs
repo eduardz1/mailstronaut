@@ -37,7 +37,7 @@ pub fn sprung(off: SpringState, after: Duration) -> SpringState {
     SpringConfig::new(PULL * PULL, 2. * PULL, 1.).step(off, 0., after.as_secs_f32())
 }
 
-/// Fades in where it stands, rising the last few pixels. It takes its whole room at once, so
+/// Gets clear where it stands, rising the last few pixels. It takes its whole room at once, so
 /// that nothing around it moves. A new `id` plays it again.
 pub fn arrive<E: Styled + IntoElement + 'static>(
     id: impl Into<ElementId>,
@@ -46,7 +46,10 @@ pub fn arrive<E: Styled + IntoElement + 'static>(
 ) -> AnimationElement<E> {
     let animation = Animation::new(LONG).with_easing(settle);
     element.with_animation(id, animation, move |element, progress| {
-        element.top(from * (1. - progress)).opacity(progress)
+        // It is never quite gone, as a frame of nothing would be seen as a flash.
+        element
+            .top(from * (1. - progress))
+            .opacity(0.6f32.mul_add(progress, 0.4))
     })
 }
 

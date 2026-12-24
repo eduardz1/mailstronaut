@@ -99,7 +99,7 @@ impl Workspace {
         covering: bool,
         cx: &Context<Self>,
     ) -> impl IntoElement {
-        let unavailable = self.opened_message.is_none() || self.demo;
+        let unavailable = self.open.message.is_none() || self.demo;
         let respond = |kind: Kind| {
             move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
                 this.respond(kind, window, cx);
@@ -107,7 +107,7 @@ impl Workspace {
         };
         let relocate = |role: FolderRole| {
             move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                let rows = this.selected.clone().into_iter().collect();
+                let rows = this.open.row.clone().into_iter().collect();
                 this.move_to_role(rows, role, window, cx);
             }
         };
@@ -238,7 +238,7 @@ impl Workspace {
             menu.item(
                 PopupMenuItem::new("Pick a time…").on_click(move |_, window, cx| {
                     _ = workspace.update(cx, |this, cx| {
-                        if let Some(row) = &this.selected {
+                        if let Some(row) = &this.open.row {
                             let (account, id) = (row.account.clone(), row.id);
                             this.reminders.update(cx, |reminders, cx| {
                                 reminders.ask_custom(account, id, window, cx);
@@ -253,7 +253,7 @@ impl Workspace {
     /// Commands few people need often enough for a button of their own.
     fn more_menu(&self, cx: &Context<Self>) -> impl IntoElement {
         let workspace = cx.entity().downgrade();
-        let plain = self.reader_mode == ReaderMode::Text;
+        let plain = self.open.mode == ReaderMode::Text;
         let formatted = self.has_page();
         // Mail in the reader's own language has no line that offers this.
         let languages = if self.offers_translation() {

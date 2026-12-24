@@ -20,7 +20,7 @@ use mailstronaut_core::{
     store::mailbox::Summary,
 };
 
-use super::super::{FACTS, Workspace};
+use super::super::{FACTS, Layout, Workspace};
 use crate::{
     conversation::Line,
     faces,
@@ -48,7 +48,7 @@ pub(super) fn recipients(to: &[Mailbox], cc: &[Mailbox]) -> String {
 
 impl Workspace {
     /// The column beside a letter.
-    pub(super) fn facts(&self, row: &Row, cx: &Context<Self>) -> impl IntoElement {
+    pub(super) fn facts(&self, row: &Row, layout: Layout, cx: &Context<Self>) -> impl IntoElement {
         let facts = div()
             .px_4()
             .pt_2()
@@ -56,12 +56,13 @@ impl Workspace {
             .flex()
             .flex_col()
             .gap_3()
-            .child(
+            // Where there is height enough it stands over both columns.
+            .children(layout.short.then(|| {
                 self.shown_subject(row)
                     .flex_none()
                     .text_size(px(18.))
-                    .line_height(px(24.)),
-            )
+                    .line_height(px(24.))
+            }))
             .children(self.about(row, true, cx))
             .children(self.others(row, cx));
         div()
@@ -80,10 +81,60 @@ impl Workspace {
             .vertical_scrollbar(&self.facts)
     }
 
+    /// What one wants to know of a letter while answering it, where its facts have made way.
+    pub(super) fn in_brief(&self, row: &Row, cx: &Context<Self>) -> impl IntoElement {
+        let zone = &self.list.read(cx).delegate().time_zone;
+        let quiet = |text: String| {
+            Label::new(text)
+                .flex_none()
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+        };
+        let files = self
+            .open
+            .message
+            .as_ref()
+            .map_or(0, |message| message.listed_attachments().len());
+        let files = match files {
+            0 => None,
+            1 => Some("1 file".to_owned()),
+            files => Some(format!("{files} files")),
+        };
+        let line = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(faces::avatar(
+                Some(&self.faces),
+                &row.sender,
+                row.address.as_deref(),
+                px(24.),
+            ))
+            .child(
+                Label::new(row.sender.clone())
+                    .flex_none()
+                    .max_w(px(200.))
+                    .truncate()
+                    .font_semibold(),
+            )
+            .child(self.shown_subject(row).flex_1().min_w_0().truncate())
+            .children(files.map(|files| quiet(files).id("brief-files")))
+            .child(quiet(dates::long_date(row.received_at, zone)).id("brief-date"));
+        div()
+            .flex_none()
+            .px_4()
+            .py_2()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(line)
+            .children(self.attention(cx))
+    }
+
     /// Everything about the open message, from the sender to the files.
     pub(super) fn about(&self, row: &Row, narrow: bool, cx: &Context<Self>) -> Vec<AnyElement> {
         let mut parts = vec![self.reader_header(row, narrow, cx).into_any_element()];
-        if let Some(message) = &self.opened_message {
+        if let Some(message) = &self.open.message {
             parts.extend(self.attention(cx).map(IntoElement::into_any_element));
             parts.extend(self.web_images_line(cx).map(IntoElement::into_any_element));
             parts.extend(self.translate_line(cx).map(IntoElement::into_any_element));
@@ -97,7 +148,7 @@ impl Workspace {
     fn reader_header(&self, row: &Row, narrow: bool, cx: &Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
         let zone = &self.list.read(cx).delegate().time_zone;
-        let headers = self.opened_message.as_ref().map(|message| &message.headers);
+        let headers = self.open.message.as_ref().map(|message| &message.headers);
         let address = headers
             .and_then(|headers| headers.from.first())
             .and_then(|from| from.address.clone())
@@ -148,7 +199,7 @@ impl Workspace {
                     .children(beside),
             )
             .when_some(
-                self.opened_message.as_ref().filter(|_| self.headers_open),
+                self.open.message.as_ref().filter(|_| self.open.headers),
                 |view, message| view.child(Self::message_details(message, row, zone)),
             )
     }
@@ -157,16 +208,16 @@ impl Workspace {
         Button::new("message-details")
             .ghost()
             .xsmall()
-            .icon(if self.headers_open {
+            .icon(if self.open.headers {
                 IconName::ChevronUp
             } else {
                 IconName::ChevronDown
             })
             .accessibility_label("Message details")
             .tooltip("Message details")
-            .disabled(self.opened_message.is_none())
+            .disabled(self.open.message.is_none())
             .on_click(cx.listener(|this, _, _, cx| {
-                this.headers_open = !this.headers_open;
+                this.open.headers = !this.open.headers;
                 cx.notify();
             }))
     }
@@ -201,7 +252,7 @@ impl Workspace {
 
     /// Another message of the conversation. Choosing it opens it in place of this one.
     pub(super) fn member_line(&self, member: &Summary, cx: &Context<Self>) -> Button {
-        let target = self.conversation.read(cx).row(member);
+        let target = self.open.conversation.read(cx).row(member);
         let zone = &self.list.read(cx).delegate().time_zone;
         let today = dates::mailbox_today(zone);
         let muted = cx.theme().muted_foreground;
@@ -274,7 +325,8 @@ impl Workspace {
                         count => format!("{count} more messages"),
                     })
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.conversation
+                        this.open
+                            .conversation
                             .update(cx, crate::conversation::Conversation::unfold);
                     })),
             )
@@ -283,7 +335,7 @@ impl Workspace {
 
     /// The whole conversation as a list beside the letter, with the open message in its place.
     fn others(&self, row: &Row, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
-        let (earlier, later) = self.conversation.read(cx).around(row.id);
+        let (earlier, later) = self.open.conversation.read(cx).around(row.id);
         if earlier.is_empty() && later.is_empty() {
             return None;
         }
@@ -322,7 +374,7 @@ impl Workspace {
 
     /// Another message of the conversation, in two lines. Choosing it opens it.
     fn member_entry(&self, member: &Summary, cx: &Context<Self>) -> Button {
-        let target = self.conversation.read(cx).row(member);
+        let target = self.open.conversation.read(cx).row(member);
         Button::new(("conversation-message", member.id.cast_unsigned()))
             .ghost()
             .w_full()

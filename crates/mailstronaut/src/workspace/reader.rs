@@ -94,7 +94,7 @@ pub(super) fn quiet(icon: AssetIcon, cx: &App) -> Icon {
 
 impl Workspace {
     pub(super) fn reader(&self, layout: Layout, covering: bool, cx: &Context<Self>) -> AnyElement {
-        let Some(row) = &self.selected else {
+        let Some(row) = &self.open.row else {
             return div().into_any_element();
         };
         let answering = self.answering(cx);
@@ -113,7 +113,7 @@ impl Workspace {
                     .bar(last)
                     .child(self.reader_toolbar(row, covering, cx)),
             )
-            .when(self.unformatted == Some(self.reading_generation), |view| {
+            .when(self.open.unformatted, |view| {
                 view.child(
                     Label::new("This message could not be formatted, so this is its plain text.")
                         .flex_none()
@@ -123,12 +123,19 @@ impl Workspace {
                         .text_color(cx.theme().muted_foreground),
                 )
             })
+            .when(layout.facts && answering, |view| {
+                view.child(self.in_brief(row, cx))
+            })
+            .when(layout.facts && !answering && !layout.short, |view| {
+                let subject = self.large_subject(row).px_4().pt_3().pb_1();
+                view.child(self.coming("opened-subject", subject))
+            })
             .child(div().flex_1().min_h_0().map(|view| {
                 if answering {
                     view.child(self.with_answer(layout, page, cx))
                 } else if layout.facts {
                     view.flex()
-                        .child(self.facts(row, cx))
+                        .child(self.facts(row, layout, cx))
                         .child(div().flex_1().min_w_0().h_full().child(page))
                 } else {
                     view.child(page)
@@ -168,7 +175,15 @@ impl Workspace {
     }
 
     fn shown_subject(&self, row: &Row) -> Label {
-        subject(self.reading.subject().unwrap_or(&row.subject))
+        subject(self.open.reading.subject().unwrap_or(&row.subject))
+    }
+
+    fn large_subject(&self, row: &Row) -> Div {
+        div()
+            .flex_none()
+            .text_size(px(22.))
+            .line_height(px(28.))
+            .child(self.shown_subject(row))
     }
 
     /// The whole conversation as one page: its subject, earlier messages as lines, the open
@@ -191,18 +206,14 @@ impl Workspace {
                     .when(answering, |part| part.pl(layout.margin()))
                     .pr(layout.margin())
             };
-            page.when(answering, |page| {
-                let subject = self.shown_subject(row).truncate().px_4();
-                page.child(beside(div()).pt_3().child(subject))
-            })
-            .child(
+            page.child(
                 beside(div())
                     .py_2()
                     .child(self.coming_page("opened-page", sheet(cx).child(self.letter(cx)))),
             )
             .children(answers.map(|answers| beside(div()).pb_4().child(answers)))
         } else {
-            let (earlier, later) = self.conversation.read(cx).around(row.id);
+            let (earlier, later) = self.open.conversation.read(cx).around(row.id);
             let member = |member| {
                 column(div(), layout)
                     .child(sheet(cx).child(self.member_line(member, cx)))
@@ -217,12 +228,7 @@ impl Workspace {
                 .gap_3()
                 .children(self.about(row, false, cx));
             let about = self.coming("opened-about", about);
-            let subject = column(self.shown_subject(row), layout)
-                .px_8()
-                .pt_5()
-                .pb_3()
-                .text_size(px(22.))
-                .line_height(px(28.));
+            let subject = column(self.large_subject(row), layout).px_8().pt_5().pb_3();
             page.child(self.coming("opened-subject", subject))
                 .children(earlier.into_iter().map(|line| match line {
                     Line::Message(message) => member(message),
@@ -250,20 +256,21 @@ impl Workspace {
         if layout.facts {
             0
         } else {
-            1 + self.conversation.read(cx).around(open).0.len()
+            1 + self.open.conversation.read(cx).around(open).0.len()
         }
     }
 
     /// Ways to answer at the end of the conversation, or to go on with an answer begun before.
     fn answers(&self, cx: &Context<Self>) -> gpui::Div {
-        let headers = self.opened_message.as_ref().map(|message| &message.headers);
+        let headers = self.open.message.as_ref().map(|message| &message.headers);
         let several = headers.is_some_and(|headers| headers.to.len() + headers.cc.len() > 1);
         let unfinished = self
-            .selected
+            .open
+            .row
             .as_ref()
             .zip(headers.and_then(|headers| headers.message_id.as_deref()))
             .and_then(|(row, id)| self.composer.read(cx).unfinished_reply(&row.account, id));
-        let unavailable = self.opened_message.is_none();
+        let unavailable = self.open.message.is_none();
         let answer = |id: &'static str, icon: AssetIcon, label: &'static str, kind: Kind| {
             Button::new(id)
                 .outline()
@@ -312,7 +319,7 @@ impl Workspace {
     /// Whether the message can be shown formatted; otherwise `body` says why not.
     pub(super) fn has_page(&self) -> bool {
         self.demo
-            || self.opened_message.as_ref().is_some_and(|message| {
+            || self.open.message.as_ref().is_some_and(|message| {
                 (message.html.is_some() || message.text.is_some())
                     && !message.status.encrypted_unsupported
             })

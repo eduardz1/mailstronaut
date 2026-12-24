@@ -39,6 +39,7 @@ impl Shown {
 }
 
 /// What a raster has to cover, and how.
+#[derive(Clone, Copy)]
 pub(super) struct Visible {
     pub(super) shown: Shown,
     /// The height of the whole reading area. Layout follows this, whatever part of it shows
@@ -51,20 +52,34 @@ pub(super) struct Visible {
 }
 
 impl Visible {
-    pub(super) const fn at(&self, offset: gpui::Point<Pixels>) -> Self {
+    /// As much of a page, from where it begins.
+    pub(super) fn at_top(&self) -> Self {
         Self {
             shown: Shown {
-                offset,
-                ..self.shown
+                bounds: Bounds {
+                    size: gpui::size(self.shown.bounds.size.width, self.window),
+                    ..self.shown.bounds
+                },
+                offset: gpui::Point::default(),
             },
             ..*self
         }
     }
 
-    pub(super) fn paint(&self, tile: Tile, window: &mut Window) -> bool {
+    pub(super) fn paint(&self, tile: Tile, corner: Pixels, window: &mut Window) -> bool {
         let place = self.place(&tile);
+        // A page begins where the sheet under it does, or below other parts of the message.
+        let corners = if tile.origin.1 <= 0. {
+            Corners {
+                top_left: corner,
+                top_right: corner,
+                ..Corners::default()
+            }
+        } else {
+            Corners::default()
+        };
         window
-            .paint_image(place, place, Corners::default(), tile.image, 0, false)
+            .paint_image(place, place, corners, tile.image, 0, false)
             .is_ok()
     }
 

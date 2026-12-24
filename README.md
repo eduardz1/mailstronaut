@@ -62,6 +62,7 @@ A [Flatpak](flatpak/README.md) can be built from this repository. It is not publ
 | Ctrl+K, Escape | search, and leave it |
 | Ctrl+N | write a message |
 | Alt+R, Alt+A, Alt+F | reply, reply to all, forward |
+| Alt+Down, Alt+Up | read the next or the previous conversation |
 | Alt+E, Delete | archive, move to trash |
 | Alt+U, Alt+S | mark as read or unread, star |
 | Alt+T | translate |

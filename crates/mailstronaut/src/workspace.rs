@@ -31,7 +31,7 @@ use tokio::runtime::Runtime;
 use tokio_util::sync::CancellationToken;
 
 use crate::conversation::Conversation;
-use crate::mailbox::{Row, Rows};
+use crate::mailbox::Rows;
 pub use panes::{FACTS, Folders, Layout, Opened};
 
 mod arrivals;
@@ -47,6 +47,7 @@ mod layout;
 mod listing;
 mod move_picker;
 mod older;
+mod open;
 mod opening;
 mod panes;
 mod places;
@@ -60,7 +61,6 @@ mod warnings;
 mod writing;
 
 pub use arrivals::PendingOpen;
-use opening::WebImages;
 use writing::Replying;
 
 /// How long a queued move can be undone before the server is told about it.
@@ -136,6 +136,12 @@ gpui::actions!(
         /// Show scheduled and overdue reminders.
         ShowReminders,
         #[derive(Eq)]
+        /// Read the conversation listed after the open one.
+        NextConversation,
+        #[derive(Eq)]
+        /// Read the conversation listed before the open one.
+        PreviousConversation,
+        #[derive(Eq)]
         /// Leave the current search and its filters.
         LeaveSearch
     ]
@@ -185,33 +191,17 @@ pub struct Workspace {
     query_cancel: CancellationToken,
     read_gate: crate::read_gate::Gate,
     list: Entity<ListState<Rows>>,
-    conversation: Entity<Conversation>,
+    open: open::Open,
     /// The scroll position of the open conversation.
     page: ScrollHandle,
     /// The scroll position of the column beside the open message.
     facts: ScrollHandle,
     replying: Option<Replying>,
-    selected: Option<Row>,
     move_picker: Option<move_picker::Picker>,
-    body: String,
     text_reader: Entity<TextareaState>,
-    reader_mode: ReaderMode,
     html_reader: Entity<crate::html_reader::HtmlReader>,
-    opened_message: Option<Arc<mailstronaut_core::mime::Projection>>,
-    /// What the opened message left on the server, if it is too large to keep.
-    opened_omitted: Option<mailstronaut_core::outline::Omitted>,
-    /// Why the opened message was or was not flagged, if it has been analyzed.
-    opened_analysis: Option<mailstronaut_priority::Analysis>,
-    /// The meeting the open message is about.
-    meeting: Option<invitation::Meeting>,
-    corrected_deadline: Option<mailstronaut_core::store::analysis::DeadlineCorrection>,
-    /// The opening whose message could not be formatted, and is plain text instead.
-    unformatted: Option<u64>,
-    reading: translate::Reading,
-    headers_open: bool,
     link_cancel: Option<CancellationToken>,
     preview_cancel: Option<CancellationToken>,
-    web_images: WebImages,
     previews: crate::attachment_portal::Previews,
     search: Entity<InputState>,
     filters: Entity<crate::search_filters::Filters>,
@@ -220,7 +210,6 @@ pub struct Workspace {
     found: String,
     query: String,
     query_generation: u64,
-    reading_generation: u64,
     entrance: entrance::Entrance,
     departures: departure::Departures,
     demo: bool,
@@ -295,7 +284,12 @@ impl Workspace {
                 .multiple(true)
         });
         let follow_faces = Self::follow_faces(&services.faces, &list, window, cx);
-        let conversation = cx.new(|_| Conversation::new(runtime.clone()));
+        let conversation = Self::conversation(&runtime, cx);
+        let mode = if demo {
+            ReaderMode::Html
+        } else {
+            ReaderMode::Text
+        };
         let mut read_gate = crate::read_gate::Gate::default();
         read_gate.visibility(window.is_window_active());
         let lifetime = CancellationToken::new();
@@ -351,31 +345,15 @@ impl Workspace {
             query_cancel: CancellationToken::new(),
             read_gate,
             list,
-            conversation,
+            open: open::Open::new(0, mode, conversation),
             page,
             facts: ScrollHandle::new(),
             replying: None,
-            selected: None,
             move_picker: None,
-            body: String::new(),
             text_reader,
-            reader_mode: if demo {
-                ReaderMode::Html
-            } else {
-                ReaderMode::Text
-            },
             html_reader,
-            opened_message: None,
-            opened_omitted: None,
-            opened_analysis: None,
-            meeting: None,
-            corrected_deadline: None,
-            unformatted: None,
-            reading: translate::Reading::default(),
-            headers_open: false,
             link_cancel: None,
             preview_cancel: None,
-            web_images: WebImages::Left,
             previews: services.previews,
             indexes: services.indexes,
             desk: services.desk,
@@ -388,7 +366,6 @@ impl Workspace {
             found: String::new(),
             query: String::new(),
             query_generation: 0,
-            reading_generation: 0,
             entrance: entrance::Entrance::new(),
             departures: departure::Departures::default(),
             demo,
@@ -465,7 +442,6 @@ impl Workspace {
             cx.subscribe_in(&selection, window, |this, _, _, window, cx| {
                 this.selection_changed(window, cx);
             }),
-            cx.observe(&self.conversation, |_, _, cx| cx.notify()),
             cx.subscribe_in(&self.html_reader, window, |this, _, event, window, cx| {
                 this.html_event(event, window, cx);
             }),
@@ -509,6 +485,12 @@ impl Workspace {
             // thread list). Global bindings need the workspace back in the focus path.
             cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx)),
         ]
+    }
+
+    fn conversation(runtime: &Arc<Runtime>, cx: &mut Context<Self>) -> Entity<Conversation> {
+        let conversation = cx.new(|_| Conversation::new(runtime.clone()));
+        cx.observe(&conversation, |_, _, cx| cx.notify()).detach();
+        conversation
     }
 
     fn search_typed(&mut self, event: &InputEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -586,7 +568,8 @@ impl Workspace {
 
     fn remind_open(&self, when: &When, window: &mut Window, cx: &mut Context<Self>) {
         let Some((account, id)) = self
-            .selected
+            .open
+            .row
             .as_ref()
             .map(|row| (row.account.clone(), row.id))
         else {

@@ -45,7 +45,7 @@ impl Workspace {
 
     /// Put a page in the place of the mail, which then no longer counts as being read.
     pub(super) fn leave_mail(&mut self, page: View, cx: &mut Context<Self>) {
-        self.cancel_reader_requests();
+        self.forget_page();
         self.view = page;
         self.read_gate.visibility(false);
         self.html_reader
@@ -82,7 +82,7 @@ impl Workspace {
         self.read_gate.visibility(window.is_window_active());
         window.focus(&self.focus, cx);
         self.refresh(window, cx);
-        if self.reader_mode == ReaderMode::Html {
+        if self.open.mode == ReaderMode::Html {
             self.present_html(cx);
         }
         cx.notify();
@@ -96,30 +96,54 @@ impl Workspace {
         }
     }
 
+    fn unread_in(&self, account: Option<&str>) -> usize {
+        self.folders
+            .iter()
+            .filter(|folder| {
+                folder.inbox && account.is_none_or(|account| folder.account == account)
+            })
+            .map(|folder| self.unread_badge(folder))
+            .sum()
+    }
+
+    /// The unread mail of the place that is shown.
+    pub(super) fn unread_here(&self) -> usize {
+        match (&self.view, &self.scope) {
+            (View::Mail, Scope::Inbox | Scope::Kept) => self.unread_in(None),
+            (View::Mail, Scope::Account(account)) => self.unread_in(Some(account)),
+            (View::Mail, Scope::Folder { folder, .. }) => self
+                .folders
+                .iter()
+                .find(|other| other.id == *folder)
+                .map_or(0, |folder| self.unread_badge(folder)),
+            _ => 0,
+        }
+    }
+
     /// A quiet number: thousands of unread messages are a fact, not an alarm.
-    fn count_label(place: &str, count: usize, window: &mut Window, cx: &mut App) -> AnyElement {
+    pub(super) fn count(count: usize, cx: &App) -> Label {
         let text = match count {
             0 => String::new(),
             1..10_000 => count.to_string(),
             _ => format!("{}k", count / 1000),
         };
-        let label = Label::new(text)
+        Label::new(text)
             .flex_shrink_0()
             .text_xs()
-            .text_color(cx.theme().muted_foreground);
+            .text_color(cx.theme().muted_foreground)
+    }
+
+    fn count_label(place: &str, count: usize, window: &mut Window, cx: &mut App) -> AnyElement {
+        let label = Self::count(count, cx);
         turning(format!("count {place}"), count, label, window, cx)
     }
 
-    fn mail_routes(&self, attention: usize, cx: &Context<Self>) -> SidebarMenu {
+    /// The views of all accounts, each with what waits there.
+    fn mail_routes(&self, attention: usize, cx: &Context<Self>) -> [(SidebarMenuItem, usize); 3] {
         let overdue = self.reminders.read(cx).overdue(cx);
-        let unread: usize = self
-            .folders
-            .iter()
-            .filter(|folder| folder.inbox)
-            .map(|folder| self.unread_badge(folder))
-            .sum();
-        SidebarMenu::new()
-            .child(
+        let unread = self.unread_in(None);
+        [
+            (
                 SidebarMenuItem::new("Inbox")
                     .icon(IconName::Inbox)
                     .active(self.view == View::Mail && self.scope == Scope::Inbox)
@@ -128,8 +152,9 @@ impl Workspace {
                         Self::hide_places(window, cx);
                         this.go_to(Scope::Inbox, window, cx);
                     })),
-            )
-            .child(
+                unread,
+            ),
+            (
                 SidebarMenuItem::new("Drafts & outbox")
                     .icon(AssetIcon::FilePen)
                     .active(self.view == View::Compose)
@@ -138,8 +163,9 @@ impl Workspace {
                         Self::hide_places(window, cx);
                         this.show_compose(cx);
                     })),
-            )
-            .child(
+                attention,
+            ),
+            (
                 SidebarMenuItem::new("Reminders")
                     .icon(AssetIcon::AlarmClock)
                     .active(self.view == View::Reminders)
@@ -148,7 +174,9 @@ impl Workspace {
                         Self::hide_places(window, cx);
                         this.show_view(View::Reminders, window, cx);
                     })),
-            )
+                overdue,
+            ),
+        ]
     }
 
     pub(super) fn account_label(&self, account: &Account) -> String {
@@ -203,13 +231,12 @@ impl Workspace {
             }))
     }
 
-    fn account_item(&self, account: &Account, cx: &Context<Self>) -> SidebarMenuItem {
+    /// Without room for its folders, the account itself is where one is in any of them.
+    fn account_item(&self, account: &Account, rail: bool, cx: &Context<Self>) -> SidebarMenuItem {
         let scope = Scope::Account(account.id.clone());
-        let unread = self
-            .account_folders(&account.id)
-            .filter(|folder| folder.inbox)
-            .map(|folder| self.unread_badge(folder))
-            .sum();
+        let inside = self.view == View::Mail
+            && matches!(&self.scope, Scope::Folder { account: other, .. } if *other == account.id);
+        let unread = self.unread_in(Some(&account.id));
         let place = account.id.clone();
         SidebarMenuItem::new(self.account_label(account))
             .icon(Icon::new(AssetIcon::AtSign).text_color(crate::hues::of(&account.id, cx)))
@@ -218,8 +245,8 @@ impl Workspace {
                 "All mail · {} · {}",
                 account.display_name, account.id
             ))
-            .active(self.view == View::Mail && self.scope == scope)
-            .default_open(false)
+            .active(self.view == View::Mail && self.scope == scope || rail && inside)
+            .default_open(inside)
             .click_to_open(true)
             .click_to_toggle(false)
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -244,26 +271,37 @@ impl Workspace {
         let accounts = config.map_or(&[][..], |config| &config.accounts);
         let items = accounts
             .iter()
-            .map(|account| self.account_item(account, cx));
-        let accounts: Vec<_> = if rail {
+            .map(|account| self.account_item(account, rail, cx));
+        let routes = self.mail_routes(attention, cx);
+        let (routes, accounts): (Vec<_>, Vec<_>) = if rail {
             let names: Vec<_> = accounts
                 .iter()
                 .map(|account| self.account_label(account))
                 .collect();
-            let colours = accounts
-                .iter()
-                .map(|account| crate::hues::of(&account.id, cx));
             // A line stands for the heading, which has no room.
             let line = SidebarMenu::new()
                 .mt_2()
                 .pt_2()
                 .border_t_1()
                 .border_color(cx.theme().sidebar_border);
-            let signed = items.zip(rail::signs(&names).into_iter().zip(colours));
-            let signed = signed.map(|(item, (sign, colour))| Entry::account(item, sign, colour));
-            std::iter::once(Entry::menu(line)).chain(signed).collect()
+            let signed = items.zip(accounts).zip(rail::signs(&names));
+            let signed = signed.map(|((item, account), sign)| {
+                let colour = crate::hues::of(&account.id, cx);
+                Entry::account(item, sign, colour)
+            });
+            (
+                routes
+                    .into_iter()
+                    .map(|(item, count)| Entry::counted(item, count))
+                    .collect(),
+                std::iter::once(Entry::menu(line)).chain(signed).collect(),
+            )
         } else {
-            vec![Entry::menu(SidebarMenu::new().children(items))]
+            let routes = routes.into_iter().map(|(item, _)| item);
+            (
+                vec![Entry::menu(SidebarMenu::new().children(routes))],
+                vec![Entry::menu(SidebarMenu::new().children(items))],
+            )
         };
         // Whatever it is in draws the line beside it.
         Sidebar::new("mail-sidebar")
@@ -277,7 +315,7 @@ impl Workspace {
                     bar.w_full().collapsible(false)
                 }
             })
-            .child(SidebarGroup::new("Mail").child(Entry::menu(self.mail_routes(attention, cx))))
+            .child(SidebarGroup::new("Mail").children(routes))
             .child(SidebarGroup::new("Accounts").children(accounts))
             .footer(self.sidebar_footer(rail, window, cx))
     }

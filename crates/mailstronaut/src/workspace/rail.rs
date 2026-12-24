@@ -1,33 +1,43 @@
-//! What Kit's sidebar has no part for: accounts that show who they are where names do not fit.
+//! What Kit's sidebar has no part for: accounts and numbers where names do not fit.
 
 use gpui::base::StyledExt as _;
 use gpui::component::{
     ActiveTheme as _, Collapsible, Icon,
+    badge::Badge,
     sidebar::{SidebarItem, SidebarMenu, SidebarMenuItem},
 };
-use gpui::{
-    App, ElementId, Hsla, IntoElement, ParentElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
-};
+use gpui::{App, ElementId, Hsla, IntoElement, ParentElement as _, Styled as _, Window, div, px};
 
-/// A menu, on which a sign can lie in the place of the picture of its only item. Kit's pictures
-/// are drawings and never letters.
+/// A menu. In the narrow sidebar each has one item, over which its number lies, and a sign in the
+/// place of its picture. Kit's pictures are drawings and never letters.
 #[derive(Clone)]
 pub(super) struct Entry {
     menu: SidebarMenu,
+    count: usize,
     sign: Option<(String, Hsla)>,
 }
 
 impl Entry {
     pub(super) const fn menu(menu: SidebarMenu) -> Self {
-        Self { menu, sign: None }
+        Self {
+            menu,
+            count: 0,
+            sign: None,
+        }
+    }
+
+    pub(super) fn counted(item: SidebarMenuItem, count: usize) -> Self {
+        Self {
+            count,
+            ..Self::menu(SidebarMenu::new().child(item))
+        }
     }
 
     pub(super) fn account(item: SidebarMenuItem, sign: String, colour: Hsla) -> Self {
         // The empty picture keeps the room, and the name as a tooltip.
         Self {
-            menu: SidebarMenu::new().child(item.icon(Icon::default())),
             sign: Some((sign, colour)),
+            ..Self::counted(item.icon(Icon::default()), 0)
         }
     }
 }
@@ -50,27 +60,31 @@ impl SidebarItem for Entry {
         window: &mut Window,
         cx: &mut App,
     ) -> impl IntoElement {
-        let menu = self.menu.render(id, window, cx);
+        let (letters, count) = (cx.theme().foreground, cx.theme().primary);
+        let sign = self.sign.map(|(sign, colour)| {
+            div()
+                .size_full()
+                .rounded_full()
+                .border_1()
+                .border_color(colour)
+                .bg(colour.opacity(0.16))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(11.))
+                .font_semibold()
+                .text_color(letters)
+                .child(sign)
+        });
+        let over = Badge::new()
+            .count(self.count)
+            .color(count)
+            .child(div().size(px(22.)).children(sign));
+        let place = div().absolute().inset_0().flex();
         div()
             .relative()
-            .child(menu)
-            .when_some(self.sign, |view, (sign, colour)| {
-                let badge = div()
-                    .size(px(22.))
-                    .rounded_full()
-                    .border_1()
-                    .border_color(colour)
-                    .bg(colour.opacity(0.16))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(px(11.))
-                    .font_semibold()
-                    .text_color(cx.theme().foreground)
-                    .child(sign);
-                let place = div().absolute().inset_0().flex();
-                view.child(place.items_center().justify_center().child(badge))
-            })
+            .child(self.menu.render(id, window, cx))
+            .child(place.items_center().justify_center().child(over))
     }
 }
 

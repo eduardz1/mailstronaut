@@ -69,7 +69,7 @@ impl Workspace {
         if chosen.len() > 1 {
             chosen
         } else {
-            self.selected.clone().into_iter().collect()
+            self.open.row.clone().into_iter().collect()
         }
     }
 
@@ -106,7 +106,7 @@ impl Workspace {
         let state = cx.new(|cx| {
             ComboboxState::new(SearchableVec::new(choices), Vec::new(), window, cx).searchable(true)
         });
-        let generation = self.reading_generation;
+        let generation = self.open.generation;
         let revision = self.declaration.revision();
         let scope = self.scope.clone();
         let events = cx.subscribe_in(&state, window, move |this, picker, event, window, cx| {
@@ -116,7 +116,7 @@ impl Workspace {
             // With no initial selection, Escape and outside dismissal have no value.
             let [name] = values.as_slice() else { return };
             if this.view != View::Mail
-                || generation != this.reading_generation
+                || generation != this.open.generation
                 || revision != this.declaration.revision()
                 || scope != this.scope
                 || this

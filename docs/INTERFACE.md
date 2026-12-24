@@ -12,7 +12,7 @@ that can be shown. Import everything through `gpui_kit`.
 
 | Part | Components |
 | --- | --- |
-| Window | `Root`, `h_resizable` and `Sidebar` with Settings and the light/dark button at its foot. Each pane has a `TitleBar` of its own with what belongs to it: Compose and refresh over the folders, the search over the list, the commands of the message over the message. Only the last one has the buttons of the window. `StatusBar` appears while there is something to say. Where the names of the folders do not fit, the `Sidebar` is collapsed to its icons, with the first letters of each account (`workspace/rail.rs`), or is a `Sheet`. |
+| Window | `Root`, `h_resizable` and `Sidebar` with Settings and the light/dark button at its foot. Each pane has a `TitleBar` of its own with what belongs to it: Compose and refresh over the folders, the search over the list, the commands of the message over the message. Only the last one has the buttons of the window. `StatusBar` appears while there is something to say. Where the names of the folders do not fit, the `Sidebar` is collapsed to its icons, with the first letters of each account and a `Badge` for unread mail (`workspace/rail.rs`), or is a `Sheet`. |
 | List of mail | `List` with a `ListDelegate`, sections for "Needs attention", dates, "Matches" and "Related"; `Avatar`, `Tag`, `Label`. |
 | Message | Blitz draws it ([RENDERING.md](RENDERING.md)). They lie on outlined `GroupBox`es as on sheets of paper. `Toolbar`, `Separator`, `DropdownMenu`, `Attachment`, `DescriptionList`; `Textarea` for "View as plain text". |
 | Search filters | `Popover` with a `Form` of `Input` and `DatePicker`. |
@@ -31,14 +31,17 @@ goes where there is room to spare, and nothing stands on top of a letter where h
 | --- | --- |
 | Folders | With their names, if the list and a letter fit beside them; as icons from 800 px; else in a menu. |
 | No message open | The list has all the room. There is no empty pane. |
-| An open message | Beside the list, if a letter keeps its 620 px; else below it in a window at least 900 px high; else over it, with buttons for the conversation before and after. |
-| Its sender, deadline, files and conversation | In a column beside the letter, if that keeps 760 px, or 556 px in a pane lower than 700 px; else on top of it. |
-| An answer | Takes the place of that column, or stands below the message, which then covers a list above it. |
-| Recipients and subject of a new message | Beside its text by the same rule, else on top of it. |
+| An open message | Beside the list, if a letter keeps its 620 px; else below it in a window at least 900 px high; else over it, with buttons for the conversation before and after. Alt+Up and Alt+Down do the same everywhere. |
+| Its sender, deadline, files and conversation | In a column beside the letter, if that keeps 760 px, or 620 px in a pane lower than 700 px; else on top of it. The subject runs over both columns where there is height enough. |
+| An answer | Takes the place of that column, of which the sender, the subject, the date and the deadline stay as lines over both. Or it stands below the message, which then covers a list above it. |
+| Recipients of a new message | Beside its text by the same rule, with each person in a line of their own; else on top of it. |
 | A row of the list | One line with the headings beside the rows from 840 px, if no message is beside the list; one line without the beginning of the text in a window lower than 700 px; else two lines. |
 
 - The bars are lower in a window lower than 700 px, and when mail was last looked for is only in the
   tooltip of the refresh button.
+- Much mail is made 600 px wide, so no letter gets less room than that unless the window is narrower.
+- One can always see where one is: the menu button has the name of the place and its unread mail, with
+  the account before the name of a folder; the icon of an account is marked for each of its folders.
 - What a search found is counted beside the search and not in a line of its own.
 - The open row, or else the first one in sight, stays where it is when the rows change their height.
 - Where the subject has little room, the tag of a deadline is one word or a date and the senders are
@@ -62,7 +65,8 @@ goes where there is room to spare, and nothing stands on top of a letter where h
   surfaces, text, accent and corners, and is the only place with colours written out.
 - **Three weights of text.** What is read first (sender, subject) is dark, what goes with it is
   `muted_foreground`, and only something unread or a heading is bold.
-- **One main button in a view.** It is blue; the others are outlined or bare.
+- **One main button in a view.** It is blue; the others are outlined or bare. While something is
+  written, it is Send, and Compose is outlined.
 - **Lines of text stay short.** The message, a page of settings and the reminders have a greatest
   width, however wide the window is.
 - **What concerns the open message** (a deadline, pictures left out, a translation) is one line above
@@ -91,6 +95,10 @@ of what.
   and take the pointer and the keys.
 - **Rows** (`mailbox/glide.rs`) go on from place and speed when the list changes on the way. Kit's `List`
   cuts off each row at the edges of its place, so `mailbox/stage.rs` draws the moving ones over it.
+- **Rows with more lines than before** show only as much of themselves as there is room for yet.
+- **From one message to the next** nothing is half of each. `workspace/open.rs` has all that is known of
+  the open message in one value, so the one before can be drawn as it was until the page of the next is
+  there, for 250 ms at most. The same value is what is seen of a message on its way out.
 - **An open message** (`workspace/entrance.rs`) is a sheet that slides over the list and off it again. Its
   width is not animated: Blitz would have to lay out the page for every step. Messages opened quickly
   one after another are there at once.

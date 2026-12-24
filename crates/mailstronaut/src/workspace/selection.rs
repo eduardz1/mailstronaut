@@ -97,7 +97,7 @@ impl Workspace {
         list.selected_index()
             .filter(|_| list.focus_handle(cx).is_focused(window))
             .and_then(|place| list.delegate().row(place))
-            .or(self.selected.as_ref())
+            .or(self.open.row.as_ref())
             .cloned()
             .into_iter()
             .collect()
@@ -111,7 +111,7 @@ impl Workspace {
     ) {
         let rows = self.commanded(window, cx);
         if let [row] = &rows[..]
-            && self.selected.as_ref().is_some_and(|open| open.id == row.id)
+            && self.open.row.as_ref().is_some_and(|open| open.id == row.id)
         {
             self.toggle_flag(flag, window, cx);
         } else {
@@ -137,7 +137,7 @@ impl Workspace {
     /// An explicit toggle stays until the next explicit open: the read gate is spent,
     /// so refreshing or reselecting this message cannot mark it read again.
     pub(super) fn toggle_flag(&mut self, flag: FlagChange, window: &Window, cx: &Context<Self>) {
-        let Some(row) = &self.selected else {
+        let Some(row) = &self.open.row else {
             return;
         };
         let desired = match flag {
@@ -154,13 +154,13 @@ impl Workspace {
         window: &Window,
         cx: &Context<Self>,
     ) {
-        if let Some(row) = self.selected.clone() {
+        if let Some(row) = self.open.row.clone() {
             self.mark_rows(vec![row], Extent::Message, flag, desired, window, cx);
         }
     }
 
     fn show_mark(&mut self, rows: &[Row], flag: FlagChange, desired: bool) {
-        if let Some(open) = &mut self.selected
+        if let Some(open) = &mut self.open.row
             && rows
                 .iter()
                 .any(|row| row.account == open.account && row.id == open.id)
@@ -215,7 +215,8 @@ impl Workspace {
                     Err(_) => this.status = "Unable to save the message's state.".into(),
                 }
                 this.refresh_rows(window, cx);
-                this.conversation
+                this.open
+                    .conversation
                     .update(cx, |conversation, cx| conversation.refresh(window, cx));
                 // Changes reach the server on the account's next cycle.
                 this.sync_session.read(cx).wake_all();
@@ -272,7 +273,7 @@ impl Workspace {
         if self.chosen(cx).len() < 2 {
             return false;
         }
-        let open = self.selected.clone();
+        let open = self.open.row.clone();
         self.list.update(cx, |list, cx| {
             let place = open.and_then(|open| list.delegate().place(&open));
             list.set_selected_index(place, window, cx);

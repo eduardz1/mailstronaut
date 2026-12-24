@@ -120,12 +120,13 @@ impl Workspace {
                         }
                     });
                     if this
-                        .selected
+                        .open
+                        .row
                         .as_ref()
                         .is_some_and(|open| open.id == message)
                     {
-                        this.opened_analysis = None;
-                        this.corrected_deadline = None;
+                        this.open.analysis = None;
+                        this.open.corrected = None;
                     }
                     this.refresh_rows(window, cx);
                 } else {
