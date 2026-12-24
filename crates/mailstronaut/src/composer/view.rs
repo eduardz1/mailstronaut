@@ -246,7 +246,7 @@ impl Composer {
             Input::new(&self.subject)
                 .appearance(false)
                 .aria_label("Subject")
-                .disabled(self.busy()),
+                .disabled(self.settled()),
             None,
             cx,
         )
@@ -274,7 +274,7 @@ impl Composer {
 
     /// Whom it is from and goes to, and what it is about if that is not `beside`.
     fn fields(&self, beside: bool, cx: &Context<Self>) -> impl IntoElement {
-        let busy = self.busy();
+        let busy = self.settled();
         let copies = (!self.copies_open).then(|| {
             Button::new("show-copies")
                 .ghost()
@@ -324,20 +324,62 @@ impl Composer {
     }
 
     /// Whom it goes to and what about, over the text or in a column beside it.
-    fn editor(&self, draft: &Draft, beside: bool, cx: &Context<Self>) -> impl IntoElement {
+    fn editor(&self, draft: &Draft, beside: bool, cx: &Context<Self>) -> AnyElement {
+        let sheet = self.sheet(draft, beside, cx);
+        if !beside {
+            return sheet;
+        }
+        div()
+            .size_full()
+            .flex()
+            .child(
+                div()
+                    .id("message-fields")
+                    .flex_none()
+                    .w(FIELDS)
+                    .h_full()
+                    .overflow_y_scroll()
+                    .child(self.fields(true, cx))
+                    .children(self.files(draft, cx).map(|files| div().p_4().child(files))),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .pl_1()
+                    .pr_3()
+                    .py_2()
+                    .child(div().size_full().max_w(px(900.)).child(sheet)),
+            )
+            .into_any_element()
+    }
+
+    fn files(&self, draft: &Draft, cx: &Context<Self>) -> Option<AnyElement> {
+        (!draft.attachments.is_empty()).then(|| self.attachments(draft, cx).into_any_element())
+    }
+
+    /// The text, on a sheet as a letter is read on, with what it is about. The other fields are
+    /// on it too unless they are `beside`.
+    pub(super) fn letter(
+        &self,
+        draft: &Draft,
+        beside: bool,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
         let quote = (!draft.content.quote.is_empty()).then(|| {
-            Button::new("unfold-quote")
+            let unfold = Button::new("unfold-quote")
                 .outline()
                 .xsmall()
                 .icon(IconName::Ellipsis)
                 .accessibility_label("Show the quoted message")
                 .tooltip("The earlier message is sent below yours. Show and edit it")
-                .disabled(self.busy())
+                .disabled(self.settled())
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.unfold_quote(window, cx);
-                }))
+                }));
+            div().flex_none().px_6().py_1().child(unfold)
         });
-        let files = (!draft.attachments.is_empty()).then(|| self.attachments(draft, cx));
         let text = div()
             .flex_1()
             .min_h_0()
@@ -346,53 +388,25 @@ impl Composer {
             .px_3()
             .pt_2()
             .child(self.text_area(cx));
-        if beside {
-            return div()
-                .size_full()
-                .flex()
-                .child(
-                    div()
-                        .id("message-fields")
-                        .flex_none()
-                        .w(FIELDS)
-                        .h_full()
-                        .overflow_y_scroll()
-                        .child(self.fields(true, cx))
-                        .children(files.map(|files| div().p_4().child(files))),
-                )
-                .child(
-                    // The text is written on a sheet, as a letter is read.
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .pl_1()
-                        .pr_3()
-                        .py_2()
-                        .child(
-                            div()
-                                .size_full()
-                                .max_w(px(900.))
-                                .flex()
-                                .flex_col()
-                                .rounded(cx.theme().radius_lg)
-                                .border_1()
-                                .border_color(cx.theme().border)
-                                .bg(cx.theme().background)
-                                .child(self.subject_line(cx))
-                                .child(text)
-                                .children(quote.map(|quote| div().px_6().py_1().child(quote))),
-                        ),
-                );
-        }
-        div()
+        let sheet = div()
             .size_full()
             .flex()
             .flex_col()
-            .bg(cx.theme().background)
+            .bg(cx.theme().background);
+        if beside {
+            return sheet
+                .rounded(cx.theme().radius_lg)
+                .border_1()
+                .border_color(cx.theme().border)
+                .child(self.subject_line(cx))
+                .child(text)
+                .children(quote);
+        }
+        let files = self.files(draft, cx);
+        sheet
             .child(self.fields(false, cx))
             .child(text)
-            .children(quote.map(|quote| div().flex_none().px_6().py_1().child(quote)))
+            .children(quote)
             .children(files.map(|files| div().flex_none().px_6().py_2().child(files)))
     }
 

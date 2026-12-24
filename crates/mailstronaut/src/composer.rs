@@ -3,6 +3,7 @@
 mod draft;
 pub mod files;
 mod format;
+mod leaving;
 mod lists;
 mod recipients;
 pub mod sending;
@@ -76,6 +77,8 @@ enum Activity {
     Attaching,
     SendingDraft,
     SubmittingQueued,
+    /// The message was sent, and its sheet is on its way out.
+    Leaving,
 }
 
 enum Target {
@@ -139,6 +142,7 @@ pub struct Composer {
     autosave: CancellationToken,
     send_cancel: CancellationToken,
     activity: Activity,
+    sheet: leaving::Sheet,
     copies_open: bool,
     /// People offered under To, Cc and Bcc.
     suggestions: [recipients::List; 3],
@@ -265,6 +269,7 @@ impl Composer {
             saved_revision: 0,
             generation: 0,
             activity: Activity::Idle,
+            sheet: leaving::Sheet::default(),
             copies_open: false,
             suggestions,
             drafts: Vec::new(),
@@ -289,8 +294,10 @@ impl Composer {
         self.declaration.cancel();
         self.declaration = self.lifetime.child_token();
         self.generation = self.generation.wrapping_add(1);
-        let interrupted_editor =
-            matches!(self.activity, Activity::SendingDraft | Activity::Attaching);
+        let interrupted_editor = matches!(
+            self.activity,
+            Activity::SendingDraft | Activity::Attaching | Activity::Leaving
+        );
         self.activity = Activity::Idle;
         self.drafts.clear();
         self.outgoing.clear();
@@ -381,7 +388,12 @@ impl Composer {
     }
 
     pub const fn busy(&self) -> bool {
-        !matches!(self.activity, Activity::Idle)
+        !matches!(self.activity, Activity::Idle | Activity::Leaving)
+    }
+
+    /// Whether what is written can no longer be changed.
+    fn settled(&self) -> bool {
+        self.activity != Activity::Idle
     }
 
     /// Read whom to suggest while a message is open, so that new mail counts next time.
@@ -480,6 +492,7 @@ impl Composer {
         self.generation = self.generation.wrapping_add(1);
         self.draft = None;
         self.expected = None;
+        self.sheet.left = None;
         self.saved_revision = 0;
         self.copies_open = false;
         for field in [&self.to, &self.cc, &self.bcc, &self.subject] {

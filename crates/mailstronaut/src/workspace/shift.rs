@@ -1,4 +1,4 @@
-//! How the panes get to their places when the window takes another shape.
+//! How the panes get to their places when the window takes another shape, or one of them its room.
 //!
 //! Each is laid out where it belongs from the first frame on, and drawn on its way there from the
 //! part of the window that it had. A desktop that tiles stretches the picture of a window from its
@@ -19,7 +19,7 @@ use gpui::{
 };
 
 use super::Layout;
-use crate::motion::{LONG, settle};
+use crate::motion::{LONG, between, settle};
 
 /// A window that is resized by hand changes by less from frame to frame, and is followed at once.
 const JUMP: Pixels = px(64.);
@@ -37,23 +37,9 @@ pub(super) enum Pane {
 /// Where panes are, as parts of the window.
 type Places = HashMap<Pane, Bounds<f32>>;
 
-fn between(from: Bounds<f32>, to: Bounds<f32>, progress: f32) -> Bounds<f32> {
-    let mix = |from: f32, to: f32| (to - from).mul_add(progress, from);
-    Bounds::new(
-        point(
-            mix(from.origin.x, to.origin.x),
-            mix(from.origin.y, to.origin.y),
-        ),
-        size(
-            mix(from.size.width, to.size.width),
-            mix(from.size.height, to.size.height),
-        ),
-    )
-}
-
 #[derive(Default)]
 pub(super) struct Shift {
-    last: Option<(Layout, Size<Pixels>)>,
+    last: Option<(Layout, Size<Pixels>, bool)>,
     /// How the window was laid out before, when that ended, and where everything was.
     from: Option<(Layout, Instant, Places)>,
     drawn: Rc<Drawn>,
@@ -68,16 +54,24 @@ struct Drawn {
 }
 
 impl Shift {
-    /// Take down how the window is laid out now. Whether everything sets out for other places.
-    pub(super) fn follow(&mut self, layout: Layout, window: Size<Pixels>, still: bool) -> bool {
+    /// Take down how the window is laid out now, and whether an answer is written in it, which
+    /// takes the room of the list in some. Whether everything sets out for other places.
+    pub(super) fn follow(
+        &mut self,
+        layout: Layout,
+        window: Size<Pixels>,
+        answering: bool,
+        still: bool,
+    ) -> bool {
         let now = Instant::now();
         let drawn = self.drawn.places.take();
         let mut leaves = false;
-        if let Some((before, size)) = self.last.replace((layout, window)) {
+        if let Some((before, size, answered)) = self.last.replace((layout, window, answering)) {
             let jump = (size.width - window.width)
                 .abs()
                 .max((size.height - window.height).abs());
-            leaves = !still && !drawn.is_empty() && (jump >= JUMP || !before.like(layout));
+            let other = jump >= JUMP || !before.like(layout) || answered != answering;
+            leaves = !still && !drawn.is_empty() && other;
             if leaves {
                 self.from = Some((before, now, drawn));
             }
@@ -263,7 +257,7 @@ mod tests {
 
     /// Whether everything sets out for new places in a window which now has this size.
     fn follow(shift: &mut Shift, window: Size<Pixels>, still: bool) -> bool {
-        shift.follow(Layout::fitting(window), window, still)
+        shift.follow(Layout::fitting(window), window, false, still)
     }
 
     #[test]

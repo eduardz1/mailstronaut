@@ -12,7 +12,7 @@ use super::{Activity, Composer, Event, draft::joined};
 
 pub fn outcome_text(result: &Result<Outcome, String>) -> String {
     match result {
-        Ok(Outcome::Accepted) => "Message accepted by the server.".into(),
+        Ok(Outcome::Accepted) => "Message sent.".into(),
         Ok(Outcome::DeliveryUnknown) => {
             "Delivery unknown. Check Sent before deciding whether to send again.".into()
         }
@@ -41,9 +41,33 @@ pub fn outcome_text(result: &Result<Outcome, String>) -> String {
     }
 }
 
+/// Says that a message was sent, and to whom.
+fn sent_to(recipients: &str) -> String {
+    let people = mailstronaut_core::people::listed(recipients);
+    let Some(first) = people.first() else {
+        return "Message sent.".into();
+    };
+    let name = first
+        .split('<')
+        .next()
+        .unwrap_or(first)
+        .trim()
+        .trim_matches('"');
+    let name = if name.is_empty() {
+        first.trim_matches(['<', '>', ' '])
+    } else {
+        name
+    };
+    match people.len() - 1 {
+        0 => format!("Sent to {name}."),
+        1 => format!("Sent to {name} and one other."),
+        others => format!("Sent to {name} and {others} others."),
+    }
+}
+
 impl Composer {
     pub(super) fn send(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if self.busy() {
+        if self.busy() || self.activity == Activity::Leaving {
             return;
         }
         let Some(draft) = self.draft.clone() else {
@@ -85,8 +109,16 @@ impl Composer {
                     }
                     Ok(Sent::Queued(outcome)) => {
                         this.saved_revision = this.draft.as_ref().map_or(0, |draft| draft.revision);
-                        this.close_editor(window, cx);
-                        this.report(&outcome, cx);
+                        if matches!(outcome, Ok(Outcome::Accepted)) {
+                            let sent = this.draft.as_ref().map(|draft| sent_to(&draft.content.to));
+                            let sent = SharedString::from(sent.unwrap_or_default());
+                            this.leave(sent.clone(), window, cx);
+                            this.status = "".into();
+                            cx.emit(Event::Closed(sent));
+                        } else {
+                            this.close_editor(window, cx);
+                            this.report(&outcome, cx);
+                        }
                     }
                     Err(_) => {
                         this.error = Some("Sending was interrupted. Check the outbox.".into());
@@ -193,11 +225,11 @@ impl Composer {
 
 #[cfg(test)]
 mod tests {
-    use super::{Outcome, outcome_text};
+    use super::{Outcome, outcome_text, sent_to};
 
     #[test]
     fn only_acceptance_claims_delivery_and_unknown_never_suggests_a_blind_retry() {
-        assert!(outcome_text(&Ok(Outcome::Accepted)).contains("accepted"));
+        assert_eq!(outcome_text(&Ok(Outcome::Accepted)), "Message sent.");
         let unknown = outcome_text(&Ok(Outcome::DeliveryUnknown));
         assert!(unknown.contains("Check Sent"));
         assert!(!unknown.to_lowercase().contains("retry"));
@@ -207,8 +239,26 @@ mod tests {
             Outcome::CancelledBeforeSubmission,
             Outcome::Unreachable,
         ] {
-            assert!(!outcome_text(&Ok(refused)).contains("accepted"));
+            assert!(outcome_text(&Ok(refused)) != "Message sent.");
         }
         assert_eq!(outcome_text(&Err("static".into())), "static");
+    }
+
+    #[test]
+    fn it_is_said_to_whom_a_message_went() {
+        assert_eq!(
+            sent_to("Ada Rossi <ada@example.test>"),
+            "Sent to Ada Rossi."
+        );
+        assert_eq!(sent_to("ada@example.test"), "Sent to ada@example.test.");
+        assert_eq!(
+            sent_to("\"Rossi, Ada\" <ada@example.test>, b@example.test"),
+            "Sent to Rossi, Ada and one other."
+        );
+        assert_eq!(
+            sent_to("a@example.test, b@example.test, c@example.test"),
+            "Sent to a@example.test and 2 others."
+        );
+        assert_eq!(sent_to(""), "Message sent.");
     }
 }

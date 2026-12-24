@@ -2,11 +2,15 @@
 
 use crate::mailbox::Row;
 use gpui::component::{WindowExt as _, button::Button, notification::NotificationType};
-use gpui::{App, Context, Window};
+use gpui::{App, Context, SharedString, Styled as _, Visibility, Window};
 use mailstronaut_core::{mailto::Mailto, reply::Kind};
 
 use super::{View, Workspace};
-use crate::notices::{notice, say};
+use crate::{
+    motion::FOLD,
+    notices::{confirm, notice, say, words},
+};
+use std::time::Instant;
 
 /// A message being answered below its conversation.
 pub(super) struct Replying {
@@ -16,11 +20,7 @@ pub(super) struct Replying {
 
 impl Workspace {
     /// A reply written below its conversation has left the screen, so its failure must not.
-    pub(super) fn warn_not_sent(
-        reason: gpui::SharedString,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn warn_not_sent(reason: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         let workspace = cx.entity().downgrade();
         window.push_notification(
             notice(NotificationType::Error, reason).action(move |_, _, cx| {
@@ -34,6 +34,25 @@ impl Workspace {
             }),
             cx,
         );
+    }
+
+    /// The notice takes over from the message, which folds down to where it stands. Kit would have
+    /// it slide in below that, so it is not seen until then.
+    pub(super) fn say_sent(&self, text: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.composer.read(cx).has_left() {
+            confirm(text, window, cx);
+            return;
+        }
+        let since = Instant::now();
+        let sent = notice(NotificationType::Success, text.clone()).content(move |notice, _, _| {
+            notice.style().visibility = Some(if since.elapsed() < FOLD {
+                Visibility::Hidden
+            } else {
+                Visibility::Visible
+            });
+            words(text.clone())
+        });
+        window.push_notification(sent, cx);
     }
 
     pub(super) fn show_compose(&mut self, cx: &mut Context<Self>) {

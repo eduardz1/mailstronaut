@@ -361,7 +361,7 @@ impl Composer {
                     .accessibility_id("message-body")
                     .h_full()
                     .w_full()
-                    .disabled(self.busy()),
+                    .disabled(self.settled()),
             )
     }
 
