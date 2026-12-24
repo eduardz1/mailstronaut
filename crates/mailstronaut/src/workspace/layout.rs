@@ -356,5 +356,6 @@ impl Render for Workspace {
             }))
             .children(self.status_line(cx))
             .children(self.parting(window, cx))
+            .children(self.departure(cx))
     }
 }
