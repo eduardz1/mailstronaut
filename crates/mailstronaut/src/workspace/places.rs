@@ -250,6 +250,8 @@ impl Workspace {
         // Whatever it is in draws the line beside it.
         Sidebar::new("mail-sidebar")
             .border_r_0()
+            // The light behind the whole pane, or the sheet, shows through.
+            .bg(gpui::transparent_black())
             .map(|bar| {
                 if rail {
                     bar.collapsed(true)

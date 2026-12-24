@@ -1,15 +1,17 @@
 //! The colours and shapes of the application: Kit's default theme, with surfaces one can tell
-//! apart and one accent.
+//! apart, one accent, and light that falls from the top of the window.
 
 use std::rc::Rc;
 
 use gpui::component::{ActiveTheme as _, Theme, ThemeConfig};
-use gpui::{App, Hsla};
+use gpui::{App, Background, BoxShadow, Hsla, linear_color_stop, linear_gradient, px, rgb};
 
 /// Text on each of these keeps a contrast of at least 4.5 in both modes.
 struct Look {
     /// Around the mail: folders, title and status.
     frame: &'static str,
+    /// The top of the frame, where the light is.
+    sky: u32,
     /// Lists and messages.
     page: &'static str,
     /// Lines, fields and notes that lie on a page.
@@ -23,6 +25,10 @@ struct Look {
     accent: &'static str,
     accent_hover: &'static str,
     accent_pressed: &'static str,
+    /// The one main button goes from the blue of the accent to the violet of the icon.
+    main: &'static str,
+    main_hover: &'static str,
+    main_pressed: &'static str,
     /// Behind a chosen row, which stays readable through it.
     chosen: &'static str,
     hover: &'static str,
@@ -32,30 +38,38 @@ struct Look {
 
 const LIGHT: Look = Look {
     frame: "#f4f5f7",
+    sky: 0x00eb_eafc,
     page: "#ffffff",
     raised: "#f1f3f6",
     popover: "#ffffff",
     border: "#e3e6eb",
     text: "#1a1d23",
-    quiet: "#626a77",
+    quiet: "#5a6270",
     accent: "#2563eb",
     accent_hover: "#1d4ed8",
     accent_pressed: "#1e40af",
+    main: "linear-gradient(100deg, #2563eb, #6d3ce0)",
+    main_hover: "linear-gradient(100deg, #1d4ed8, #5b2bc9)",
+    main_pressed: "linear-gradient(100deg, #1e40af, #4c1d95)",
     chosen: "#2563eb1c",
     hover: "#f4f5f7",
     warning: "#a16207",
 };
 const DARK: Look = Look {
     frame: "#15171b",
+    sky: 0x0021_1f3c,
     page: "#1b1e23",
     raised: "#262a31",
     popover: "#23272e",
     border: "#2c3038",
     text: "#e6e8ec",
-    quiet: "#9aa2af",
+    quiet: "#a8b0bd",
     accent: "#2563eb",
     accent_hover: "#3b72ee",
     accent_pressed: "#1d4ed8",
+    main: "linear-gradient(100deg, #2563eb, #6d3ce0)",
+    main_hover: "linear-gradient(100deg, #2f6aeb, #7446e2)",
+    main_pressed: "linear-gradient(100deg, #1d4ed8, #5b2bc9)",
     chosen: "#3b82f638",
     hover: "#22262c",
     warning: "#eab308",
@@ -92,6 +106,9 @@ impl Look {
             (&mut colors.primary_hover, self.accent_hover),
             (&mut colors.primary_active, self.accent_pressed),
             (&mut colors.primary_foreground, "#ffffff"),
+            (&mut colors.button_primary, self.main),
+            (&mut colors.button_primary_hover, self.main_hover),
+            (&mut colors.button_primary_active, self.main_pressed),
             (&mut colors.ring, self.accent),
             (&mut colors.warning, self.warning),
         ] {
@@ -99,6 +116,25 @@ impl Look {
         }
         Rc::new(theme)
     }
+}
+
+/// The frame of the window under its light, which ends halfway down.
+pub fn sky(cx: &App) -> Background {
+    let look = if cx.theme().mode.is_dark() {
+        &DARK
+    } else {
+        &LIGHT
+    };
+    linear_gradient(
+        180.,
+        linear_color_stop(rgb(look.sky), 0.),
+        linear_color_stop(cx.theme().sidebar, 0.5),
+    )
+}
+
+/// The light that the main button gives off.
+pub fn glow(cx: &App) -> Vec<BoxShadow> {
+    vec![BoxShadow::new(px(0.), px(3.), cx.theme().primary.opacity(0.35)).blur_radius(px(12.))]
 }
 
 /// Behind a deadline. The warning colour itself would be brown there.
@@ -125,4 +161,40 @@ pub fn init(cx: &mut App) {
             Rc::make_mut(theme).font_family = font.then(|| FONT.into());
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn brightness(color: gpui::Rgba) -> f32 {
+        let part = |part: f32| {
+            if part <= 0.040_45 {
+                part / 12.92
+            } else {
+                ((part + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.7152f32.mul_add(
+            part(color.g),
+            0.2126f32.mul_add(part(color.r), 0.0722 * part(color.b)),
+        )
+    }
+
+    fn contrast(one: gpui::Rgba, other: gpui::Rgba) -> f32 {
+        let (one, other) = (brightness(one), brightness(other));
+        (one.max(other) + 0.05) / (one.min(other) + 0.05)
+    }
+
+    #[test]
+    fn quiet_text_stays_readable_where_the_light_is() {
+        for look in [LIGHT, DARK] {
+            let quiet = gpui::Rgba::try_from(look.quiet).expect("a color");
+            for behind in [look.frame, look.page, look.raised] {
+                let behind = gpui::Rgba::try_from(behind).expect("a color");
+                assert!(contrast(quiet, behind) >= 4.5);
+            }
+            assert!(contrast(quiet, rgb(look.sky)) >= 5.0);
+        }
+    }
 }
