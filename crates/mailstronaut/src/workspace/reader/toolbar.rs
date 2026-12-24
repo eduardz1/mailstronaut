@@ -15,7 +15,7 @@ use gpui::{
 use mailstronaut_core::{reminders::When, reply::Kind, store::folders::FolderRole};
 use mailstronaut_mail::imap::FlagChange;
 
-use super::super::{Panes, ReaderMode, Workspace};
+use super::super::{ReaderMode, Workspace};
 
 impl Workspace {
     fn command(
@@ -96,7 +96,7 @@ impl Workspace {
     pub(super) fn reader_toolbar(
         &self,
         row: &Row,
-        panes: Panes,
+        covering: bool,
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let unavailable = self.opened_message.is_none() || self.demo;
@@ -114,9 +114,12 @@ impl Workspace {
         let line = || Separator::vertical().h_4().mx_1();
         Toolbar::new("message-actions")
             .w_full()
-            .when(panes == Panes::One, |bar| {
-                bar.content(Self::back_button(cx))
+            .content(Self::back_button(covering, cx))
+            .when(covering, |bar| {
+                bar.child(self.step_button(false, cx))
+                    .child(self.step_button(true, cx))
             })
+            .content(line())
             .content(
                 ToolbarGroup::new("message-respond")
                     .label("Respond")

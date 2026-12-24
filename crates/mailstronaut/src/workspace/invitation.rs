@@ -145,7 +145,7 @@ impl Workspace {
         };
         let people = meeting.people(own);
         Some(
-            div().flex_none().px_6().pt_3().child(
+            div().flex_none().child(
                 GroupBox::new().id("invitation").outline().child(
                     div()
                         .flex()

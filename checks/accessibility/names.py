@@ -5,7 +5,7 @@ import pathlib
 import subprocess
 import time
 
-from ui import ENTRY, NOTE, ROW, App, key, pointer, run, say, wait, write
+from ui import BUTTON, ENTRY, NOTE, PAGE, ROW, App, key, pointer, run, say, wait, write
 
 with App() as app:
     app.arrived()
@@ -114,9 +114,15 @@ with App() as app:
     pointer("release", "button1")
     wait("a wider list", lambda: app.find("Doctoral Office", ROW).box[2] >= width + 40)
     run("swaymsg", "output", "HEADLESS-1", "mode", "960x720")
-    app.find("Doctoral Office", ROW)
-    app.picture("narrow")
     say("the list can be made wider")
+    # The message has the place of the list here, so the list can be walked from it.
+    page = app.find("", PAGE).name
+    app.click("Next conversation", BUTTON)
+    wait("the next message", lambda: page not in [node.name for node in app.all(role=PAGE)])
+    app.click("Previous conversation", BUTTON)
+    app.page(page)
+    app.picture("narrow")
+    say("the next message is reached without the list")
 
     run("swaymsg", "output", "HEADLESS-1", "mode", "560x800")
     app.find("Back to the list")

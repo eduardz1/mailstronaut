@@ -32,7 +32,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::conversation::Conversation;
 use crate::mailbox::{Row, Rows};
-pub use panes::Panes;
+pub use panes::{FACTS, Folders, Layout, Opened};
 
 mod arrivals;
 mod attachments;
@@ -185,6 +185,8 @@ pub struct Workspace {
     conversation: Entity<Conversation>,
     /// The scroll position of the open conversation.
     page: ScrollHandle,
+    /// The scroll position of the column beside the open message.
+    facts: ScrollHandle,
     replying: Option<Replying>,
     selected: Option<Row>,
     move_picker: Option<move_picker::Picker>,
@@ -212,6 +214,7 @@ pub struct Workspace {
     filters: Entity<crate::search_filters::Filters>,
     filter: SearchFilter,
     status: String,
+    found: String,
     query: String,
     query_generation: u64,
     reading_generation: u64,
@@ -345,6 +348,7 @@ impl Workspace {
             list,
             conversation,
             page,
+            facts: ScrollHandle::new(),
             replying: None,
             selected: None,
             move_picker: None,
@@ -376,6 +380,7 @@ impl Workspace {
             filters,
             filter: SearchFilter::default(),
             status: "Opening local mail…".into(),
+            found: String::new(),
             query: String::new(),
             query_generation: 0,
             reading_generation: 0,

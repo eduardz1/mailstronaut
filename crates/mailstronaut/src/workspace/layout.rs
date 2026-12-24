@@ -3,13 +3,14 @@
 use gpui::assets::IconName as AssetIcon;
 use gpui::base::StyledExt as _;
 use gpui::component::{
-    ActiveTheme as _, Disableable as _, IconName, Selectable as _, Sizable as _, TitleBar,
+    ActiveTheme as _, Disableable as _, IconName, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle},
     input::Input,
+    label::Label,
     list::List,
     popover::Popover,
-    resizable::{h_resizable, resizable_panel},
+    resizable::{h_resizable, resizable_panel, v_resizable},
     separator::Separator,
 };
 use gpui::{
@@ -17,29 +18,39 @@ use gpui::{
     div, prelude::FluentBuilder as _, px,
 };
 
-use super::{Panes, View, Workspace};
+use super::{
+    Folders, Layout, Opened, View, Workspace,
+    panes::{LIST_ABOVE, NAMES},
+};
 
 impl Workspace {
-    fn shown(&self, panes: Panes, cx: &Context<Self>) -> gpui::AnyElement {
+    fn shown(&self, layout: Layout, cx: &Context<Self>) -> gpui::AnyElement {
         let page = match self.view {
-            View::Mail => return self.mailbox(panes, cx).into_any_element(),
+            View::Mail => return self.mailbox(layout, cx).into_any_element(),
+            View::Compose if self.composer.read(cx).has_bars(layout) => {
+                return self.composer.clone().into_any_element();
+            }
             View::Settings => self.account_settings(cx).into_any_element(),
             View::Compose => self.composer.clone().into_any_element(),
             View::Reminders => self.reminders.clone().into_any_element(),
         };
+        self.page(layout, page, cx).into_any_element()
+    }
+
+    /// A page that is not the mail, below its own top.
+    fn page(&self, layout: Layout, page: impl IntoElement, cx: &Context<Self>) -> impl IntoElement {
         div()
             .size_full()
             .flex()
             .flex_col()
-            .child(self.page_head(panes, cx))
+            .child(self.page_head(layout, cx))
             .child(div().flex_1().min_h_0().child(page))
-            .into_any_element()
     }
 
-    fn mailbox(&self, panes: Panes, cx: &Context<Self>) -> impl IntoElement {
+    fn mailbox(&self, layout: Layout, cx: &Context<Self>) -> impl IntoElement {
         if let Some(error) = &self.startup_error {
             let problem = Empty::new()
-                .flex_1()
+                .size_full()
                 .header(
                     EmptyHeader::new()
                         .title(EmptyTitle::new().child("Local mail unavailable"))
@@ -57,179 +68,198 @@ impl Workspace {
                             })),
                     ),
                 );
-            return div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .child(self.page_head(panes, cx))
-                .child(problem)
+            return self.page(layout, problem, cx).into_any_element();
+        }
+        if self.covers_list(layout, cx) {
+            return self.reader(layout, true, cx);
+        }
+        if self.selected.is_none() || layout.opened == Opened::Over {
+            return self.message_list(layout, true, cx).into_any_element();
+        }
+        if layout.opened == Opened::Below {
+            return v_resizable("mail-rows")
+                .child(
+                    resizable_panel()
+                        .size(LIST_ABOVE)
+                        .size_range(px(160.)..px(600.))
+                        .fixed()
+                        .child(self.message_list(layout, true, cx)),
+                )
+                .child(resizable_panel().child(self.reader(layout, false, cx)))
                 .into_any_element();
         }
-        if self.covers_list(panes, cx) {
-            return self.reader(panes, cx);
-        }
-        if panes == Panes::One {
-            return self.message_list(panes, cx).into_any_element();
-        }
-        h_resizable("mail-panes")
+        // Each kind of row has a width of its own, which one may change.
+        let (name, least) = if layout.short {
+            ("mail-panes-short", px(460.))
+        } else {
+            ("mail-panes", px(300.))
+        };
+        h_resizable(name)
             .child(
                 resizable_panel()
-                    .size(px(380.))
-                    .size_range(px(280.)..px(640.))
+                    .size(layout.list())
+                    .size_range(least..px(720.))
                     .fixed()
-                    .child(self.message_list(panes, cx)),
+                    .child(self.message_list(layout, false, cx)),
             )
-            .child(resizable_panel().child(self.reader(panes, cx)))
+            .child(resizable_panel().child(self.reader(layout, false, cx)))
             .into_any_element()
     }
 
-    /// The top of a pane. Side by side they are the title bar: each moves the window, and the
-    /// last one has the buttons of the window.
-    pub(super) fn head(last: bool) -> TitleBar {
-        TitleBar::new()
-            .h(px(52.))
-            .px_2()
-            .rounded_none()
-            .window_controls(last)
+    fn compose_button(&self, written: bool, cx: &Context<Self>) -> Button {
+        Button::new("compose")
+            .primary()
+            .icon(AssetIcon::SquarePen)
+            .accessibility_label("Compose")
+            .when(written, |button| button.label("Compose").flex_1())
+            .tooltip("Compose · Ctrl+N")
+            .disabled(self.accounts.is_empty() || !self.composer.read(cx).has_store())
+            .on_click(cx.listener(|this, _, window, cx| this.compose(window, cx)))
     }
 
-    /// The top of the folders, or of the only pane beside no folders.
-    fn new_mail(&self, panes: Panes, cx: &Context<Self>) -> Vec<Button> {
-        vec![
-            Button::new("compose")
-                .primary()
-                .icon(AssetIcon::SquarePen)
-                .accessibility_label("Compose")
-                .when(panes == Panes::Three, |button| {
-                    button.label("Compose").flex_1()
-                })
-                .tooltip("Compose · Ctrl+N")
-                .disabled(self.accounts.is_empty() || !self.composer.read(cx).has_store())
-                .on_click(cx.listener(|this, _, window, cx| this.compose(window, cx))),
-            Button::new("refresh")
-                .ghost()
-                .icon(AssetIcon::RefreshCw)
-                .accessibility_label("Check for mail")
-                .tooltip("Check for mail · Ctrl+R")
-                .loading(self.sync.requested)
-                .on_click(cx.listener(|this, _, window, cx| this.sync_now(window, cx))),
-        ]
-    }
-
-    /// What stands at the left of a head where the folders do not fit.
-    fn folded(&self, panes: Panes, cx: &Context<Self>) -> Vec<gpui::AnyElement> {
-        if panes == Panes::Three {
-            return Vec::new();
-        }
-        std::iter::once(self.places_button(cx))
-            .chain(
-                self.new_mail(panes, cx)
-                    .into_iter()
-                    .map(IntoElement::into_any_element),
-            )
-            .collect()
+    fn refresh_button(&self, cx: &Context<Self>) -> Button {
+        let updated = self
+            .updated()
+            .map_or_else(String::new, |updated| format!(" · {updated}"));
+        Button::new("refresh")
+            .ghost()
+            .icon(AssetIcon::RefreshCw)
+            .accessibility_label("Check for mail")
+            .tooltip(format!("Check for mail · Ctrl+R{updated}"))
+            .loading(self.sync.requested)
+            .on_click(cx.listener(|this, _, window, cx| this.sync_now(window, cx)))
     }
 
     /// The search belongs to the list and stands on top of it.
-    fn list_head(&self, panes: Panes, cx: &Context<Self>) -> impl IntoElement {
+    fn list_head(&self, layout: Layout, last: bool, cx: &Context<Self>) -> impl IntoElement {
         let filters = self.filters.clone();
-        Self::head(panes == Panes::One)
-            .bg(cx.theme().background)
-            .child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .children(self.folded(panes, cx))
-                    .child(
-                        div()
-                            .id("mail-search")
-                            .flex_1()
-                            .min_w_0()
-                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
-                                cx.stop_propagation();
-                            })
-                            .child(
-                                Input::new(&self.search)
-                                    .cleanable(true)
-                                    .prefix(gpui::component::Icon::new(IconName::Search).small()),
-                            ),
-                    )
-                    .child(
-                        Popover::new("mail-search-filters")
-                            .trigger(
-                                Button::new("search-filters")
-                                    .ghost()
-                                    .icon(AssetIcon::ListFilter)
-                                    .selected(!self.filter.is_empty())
-                                    .tooltip("Search filters")
-                                    .accessibility_label("Search filters"),
-                            )
-                            .content(move |_, _, _| filters.clone()),
-                    ),
-            )
-    }
-
-    /// The top of a page that is not the mail.
-    fn page_head(&self, panes: Panes, cx: &Context<Self>) -> impl IntoElement {
-        Self::head(true).child(
+        layout.bar(last).bg(cx.theme().background).child(
             div()
                 .w_full()
+                .min_w_0()
                 .flex()
                 .items_center()
                 .gap_1()
-                .children(self.folded(panes, cx))
-                .when(panes == Panes::Three, |row| {
-                    row.when(self.view == View::Settings, |row| {
-                        row.child(
-                            Button::new("leave-settings")
+                .when(layout.folders == Folders::Menu, |row| {
+                    row.child(self.places_button(true, cx))
+                        .child(self.compose_button(false, cx))
+                })
+                .when(layout.folders != Folders::Names, |row| {
+                    row.child(self.refresh_button(cx))
+                })
+                .child(
+                    div()
+                        .id("mail-search")
+                        .flex_1()
+                        .min_w_0()
+                        .max_w(px(640.))
+                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                            cx.stop_propagation();
+                        })
+                        .child(
+                            Input::new(&self.search)
+                                .cleanable(true)
+                                .prefix(gpui::component::Icon::new(IconName::Search).small()),
+                        ),
+                )
+                .child(
+                    Popover::new("mail-search-filters")
+                        .trigger(
+                            Button::new("search-filters")
                                 .ghost()
-                                .icon(AssetIcon::ArrowLeft)
-                                .label("Back to mail")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.navigate(this.scope.clone(), window, cx);
-                                })),
+                                .icon(AssetIcon::ListFilter)
+                                .selected(!self.filter.is_empty())
+                                .tooltip("Search filters")
+                                .accessibility_label("Search filters"),
                         )
-                        .child(Separator::vertical().h_4().mx_1())
-                    })
-                    .child(
-                        div()
-                            .px_2()
-                            .font_semibold()
-                            .child(gpui::component::label::Label::new(self.place())),
+                        .content(move |_, _, _| filters.clone()),
+                )
+                .when(!self.found.is_empty(), |row| {
+                    row.child(
+                        Label::new(self.found.clone())
+                            .flex_none()
+                            .px_1()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground),
                     )
                 }),
         )
     }
 
-    /// The folders with what is above and below them.
-    fn folders_pane(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(
-                Self::head(false).border_color(cx.theme().sidebar).child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .children(self.new_mail(Panes::Three, cx)),
-                ),
+    /// The top of a page that is not the mail.
+    fn page_head(&self, layout: Layout, cx: &Context<Self>) -> impl IntoElement {
+        let row = div().w_full().flex().items_center().gap_1();
+        layout.bar(true).child(if layout.folders == Folders::Menu {
+            row.child(self.places_button(true, cx))
+                .child(self.compose_button(false, cx))
+        } else {
+            // Settings take the place of the names of the folders.
+            row.when(
+                self.view == View::Settings && layout.folders == Folders::Names,
+                |row| {
+                    row.child(
+                        Button::new("leave-settings")
+                            .ghost()
+                            .icon(AssetIcon::ArrowLeft)
+                            .label("Back to mail")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.navigate(this.scope.clone(), window, cx);
+                            })),
+                    )
+                    .child(Separator::vertical().h_4().mx_1())
+                },
             )
-            .child(div().flex_1().min_h_0().child(self.sidebar(window, cx)))
+            .child(div().px_2().font_semibold().child(Label::new(self.place())))
+        })
     }
 
-    fn message_list(&self, panes: Panes, cx: &Context<Self>) -> impl IntoElement {
+    /// The folders with what is above them.
+    fn folders_pane(
+        &self,
+        layout: Layout,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let named = layout.folders == Folders::Names;
+        let bar = layout.bar(false).border_color(cx.theme().sidebar);
+        let pane = div().h_full().flex().flex_col().bg(cx.theme().sidebar);
+        if named {
+            let commands = div().w_full().flex().items_center().gap_1();
+            pane.w_full().child(
+                bar.child(
+                    commands
+                        .child(self.compose_button(true, cx))
+                        .child(self.refresh_button(cx)),
+                ),
+            )
+        } else {
+            pane.flex_none()
+                .border_r_1()
+                .border_color(cx.theme().border)
+                .child(bar.child(self.places_button(false, cx)))
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .justify_center()
+                        .child(self.compose_button(false, cx)),
+                )
+        }
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .child(self.sidebar(layout.folders, window, cx)),
+        )
+    }
+
+    fn message_list(&self, layout: Layout, last: bool, cx: &Context<Self>) -> impl IntoElement {
         let loading = self.list.read(cx).delegate().loading;
         div()
             .size_full()
             .flex()
             .flex_col()
-            .child(self.list_head(panes, cx))
+            .child(self.list_head(layout, last, cx))
             .child(self.sync_alert(cx))
             .child(self.permanent_move_alert(cx))
             .child(
@@ -249,8 +279,20 @@ impl Workspace {
                         .on_click(cx.listener(|this, _, window, cx| this.fetch_older(window, cx))),
                 )
             })
-            // Above the list it would push the next row to choose away from the pointer.
-            .children((panes == Panes::One).then(|| self.choice_bar(cx)).flatten())
+            .children(self.choice_bar(cx))
+    }
+}
+
+impl Workspace {
+    /// The rows follow the room for the list.
+    fn shape_rows(&self, layout: Layout, window: &mut Window, cx: &mut Context<Self>) {
+        let shape = layout.rows(self.selected.is_some() && layout.opened == Opened::Beside);
+        if self.list.read(cx).delegate().shape != shape {
+            let open = self.selected.clone();
+            self.list.update(cx, |list, cx| {
+                crate::mailbox::reshape(list, shape, open.as_ref(), window, cx);
+            });
+        }
     }
 }
 
@@ -258,8 +300,15 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let background = cx.theme().background;
         let foreground = cx.theme().foreground;
-        let panes = Panes::of(window);
-        let page = self.shown(panes, cx);
+        let layout = Layout::of(window);
+        self.shape_rows(layout, window, cx);
+        let page = self.shown(layout, cx);
+        // Settings have a list of pages of their own.
+        let folders = if self.view == View::Settings && layout.folders == Folders::Names {
+            Folders::Menu
+        } else {
+            layout.folders
+        };
         Self::with_actions(div(), cx)
             .size_full()
             .key_context("Mailstronaut")
@@ -269,22 +318,25 @@ impl Render for Workspace {
             .bg(background)
             .text_color(foreground)
             .child(div().flex_1().min_h_0().map(|view| {
-                // Settings have a list of pages of their own.
-                if panes != Panes::Three || self.view == View::Settings {
-                    return view.child(page);
+                match folders {
+                    Folders::Menu => view.child(page),
+                    Folders::Rail => view
+                        .flex()
+                        .child(self.folders_pane(layout, window, cx))
+                        .child(div().flex_1().min_w_0().h_full().child(page)),
+                    Folders::Names => view.child(
+                        h_resizable("workspace-panes")
+                            .child(
+                                resizable_panel()
+                                    .size(NAMES)
+                                    .size_range(px(190.)..px(320.))
+                                    .fixed()
+                                    .child(self.folders_pane(layout, window, cx)),
+                            )
+                            .child(resizable_panel().child(page)),
+                    ),
                 }
-                view.child(
-                    h_resizable("workspace-panes")
-                        .child(
-                            resizable_panel()
-                                .size(px(210.))
-                                .size_range(px(190.)..px(320.))
-                                .fixed()
-                                .child(self.folders_pane(window, cx)),
-                        )
-                        .child(resizable_panel().child(page)),
-                )
             }))
-            .children(self.status_line(panes, cx))
+            .children(self.status_line(cx))
     }
 }

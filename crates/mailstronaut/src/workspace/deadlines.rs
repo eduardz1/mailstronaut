@@ -34,59 +34,54 @@ impl Workspace {
                 .is_some_and(|analysis| !analysis.deadlines.is_empty());
         let message = row.id;
         let reasons = SharedString::from(note.reasons.join("\n"));
-        Some(
-            super::reader::notice(
-                if dated {
-                    AssetIcon::AlarmClock
-                } else {
-                    AssetIcon::CircleAlert
-                },
-                cx.theme().warning,
-                crate::look::attention(cx),
-            )
-            .child(
-                div()
-                    .id("attention")
-                    .role(Role::Note)
-                    .aria_label(format!("{}. {reasons}", note.headline))
-                    .flex_1()
-                    .min_w_0()
-                    .child(Label::new(note.headline).truncate().text_sm().font_medium())
-                    .tooltip(move |window, cx| Tooltip::new(reasons.clone()).build(window, cx)),
-            )
-            .child(
-                self.remind_menu(
-                    Button::new("attention-remind")
-                        .ghost()
-                        .small()
-                        .label("Remind me"),
-                    cx,
-                ),
-            )
-            .when(dated, |view| {
-                view.child(
-                    Button::new("correct-deadline")
-                        .ghost()
-                        .small()
-                        .label("Change date")
-                        .accessibility_label("Correct deadline")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.correct_deadline(window, cx);
-                        })),
+        Some(super::reader::notice(
+            if dated {
+                AssetIcon::AlarmClock
+            } else {
+                AssetIcon::CircleAlert
+            },
+            cx.theme().warning,
+            crate::look::attention(cx),
+            div()
+                .id("attention")
+                .role(Role::Note)
+                .aria_label(format!("{}. {reasons}", note.headline))
+                .child(Label::new(note.headline).text_sm().font_medium())
+                .tooltip(move |window, cx| Tooltip::new(reasons.clone()).build(window, cx)),
+            div()
+                .child(
+                    self.remind_menu(
+                        Button::new("attention-remind")
+                            .ghost()
+                            .small()
+                            .label("Remind me"),
+                        cx,
+                    ),
                 )
-            })
-            .child(
-                Button::new("dismiss-attention")
-                    .ghost()
-                    .small()
-                    .icon(IconName::Check)
-                    .accessibility_label("Does not need attention")
-                    .tooltip("Does not need attention")
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.dismiss_priority(message, window, cx);
-                    })),
-            ),
-        )
+                .when(dated, |view| {
+                    view.child(
+                        Button::new("correct-deadline")
+                            .ghost()
+                            .small()
+                            .label("Change date")
+                            .accessibility_label("Correct deadline")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.correct_deadline(window, cx);
+                            })),
+                    )
+                })
+                .child(
+                    Button::new("dismiss-attention")
+                        .ghost()
+                        .small()
+                        .icon(IconName::Check)
+                        .accessibility_label("Does not need attention")
+                        .tooltip("Does not need attention")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.dismiss_priority(message, window, cx);
+                        })),
+                ),
+        ))
     }
 
     fn correct_deadline(&self, window: &mut Window, cx: &mut Context<Self>) {

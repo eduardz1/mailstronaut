@@ -1,23 +1,27 @@
 //! What the composer looks like.
 
 use gpui::assets::IconName;
+use gpui::base::StyledExt as _;
 use gpui::component::{
     ActiveTheme as _, Disableable as _, Sizable as _,
+    alert::Alert,
     button::{Button, ButtonVariants as _},
     empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle},
     input::Input,
     label::Label,
+    resizable::{h_resizable, resizable_panel},
     select::Select,
     separator::Separator,
     toolbar::Toolbar,
 };
 use gpui::{
-    Context, Focusable as _, IntoElement, ParentElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, Context, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use mailstronaut_core::store::drafts::Draft;
 
 use super::{Activity, Composer, Event, recipients};
+use crate::workspace::{Layout, Opened};
 
 impl Composer {
     pub(super) fn toggle_copies(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -33,6 +37,98 @@ impl Composer {
             self.to.update(cx, |to, cx| to.focus(window, cx));
         }
         cx.notify();
+    }
+
+    /// Whether this page brings its own top. The list of drafts alone in a window has none.
+    pub fn has_bars(&self, layout: Layout) -> bool {
+        self.draft.is_some() || layout.opened == Opened::Beside
+    }
+
+    /// The drafts and the open one, or only one of them where both do not fit.
+    pub(super) fn page(&self, layout: Layout, cx: &Context<Self>) -> AnyElement {
+        let column = || div().size_full().flex().flex_col();
+        let rest = |part: AnyElement| div().flex_1().min_h_0().child(part);
+        if self.inline {
+            return column()
+                .child(
+                    div()
+                        .flex_none()
+                        .h(px(44.))
+                        .px_2()
+                        .flex()
+                        .items_center()
+                        .border_b_1()
+                        .border_color(cx.theme().border)
+                        .child(self.actions(cx)),
+                )
+                .children(self.problem(cx))
+                .child(rest(self.main(false, cx)))
+                .into_any_element();
+        }
+        let beside = layout.opened == Opened::Beside;
+        if !beside && self.draft.is_none() {
+            return column()
+                .children(self.problem(cx))
+                .child(rest(self.lists(cx).into_any_element()))
+                .into_any_element();
+        }
+        let main = column()
+            .child(layout.bar(true).when(self.draft.is_some(), |bar| {
+                bar.child(self.actions_beside(!beside, cx))
+            }))
+            .children(self.problem(cx))
+            .child(rest(self.main(layout.facts, cx)));
+        if !beside {
+            return main.into_any_element();
+        }
+        let title = Label::new("Drafts & outbox").px_2().font_semibold();
+        h_resizable("composer-panes")
+            .child(
+                resizable_panel()
+                    .size(px(300.))
+                    .size_range(px(220.)..px(460.))
+                    .fixed()
+                    .child(
+                        column()
+                            .child(layout.bar(false).child(title))
+                            .child(rest(self.lists(cx).into_any_element())),
+                    ),
+            )
+            .child(resizable_panel().child(main))
+            .into_any_element()
+    }
+
+    /// The commands of the draft, after the way back to the others if those are out of sight.
+    fn actions_beside(&self, back: bool, cx: &Context<Self>) -> impl IntoElement {
+        div()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap_2()
+            .when(back, |row| row.child(self.lists_button(cx)))
+            .child(div().flex_1().min_w_0().child(self.actions(cx)))
+    }
+
+    fn main(&self, beside: bool, cx: &Context<Self>) -> AnyElement {
+        self.draft.as_ref().map_or_else(
+            || self.placeholder(cx).into_any_element(),
+            |draft| self.editor(draft, beside, cx).into_any_element(),
+        )
+    }
+
+    fn problem(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+        let error = self.error.clone()?;
+        Some(
+            div()
+                .flex_none()
+                .p_3()
+                .child(Alert::error("composer-error", error).on_close(cx.listener(
+                    |this, _, _, cx| {
+                        this.error = None;
+                        cx.notify();
+                    },
+                ))),
+        )
     }
 
     /// Send first, then what can be added, then what happens to the draft.
@@ -190,54 +286,65 @@ impl Composer {
             })
     }
 
-    pub(super) fn editor(&self, draft: &Draft, cx: &Context<Self>) -> impl IntoElement {
+    /// Whom it goes to and what about, over the text or in a column beside it.
+    fn editor(&self, draft: &Draft, beside: bool, cx: &Context<Self>) -> impl IntoElement {
+        let quote = (!draft.content.quote.is_empty()).then(|| {
+            Button::new("unfold-quote")
+                .outline()
+                .xsmall()
+                .icon(IconName::Ellipsis)
+                .accessibility_label("Show the quoted message")
+                .tooltip("The earlier message is sent below yours. Show and edit it")
+                .disabled(self.busy())
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.unfold_quote(window, cx);
+                }))
+        });
+        let files = (!draft.attachments.is_empty()).then(|| self.attachments(draft, cx));
+        let text = div()
+            .flex_1()
+            .min_h_0()
+            .max_w(px(860.))
+            .w_full()
+            .px_3()
+            .pt_2()
+            .child(self.text_area(cx));
+        if beside {
+            return div()
+                .size_full()
+                .flex()
+                .child(
+                    div()
+                        .id("message-fields")
+                        .flex_none()
+                        .w(px(340.))
+                        .h_full()
+                        .overflow_y_scroll()
+                        .border_r_1()
+                        .border_color(cx.theme().border)
+                        .bg(cx.theme().sidebar)
+                        .child(self.fields(cx))
+                        .children(files.map(|files| div().p_4().child(files))),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .flex()
+                        .flex_col()
+                        .child(text)
+                        .children(quote.map(|quote| div().px_6().py_1().child(quote))),
+                );
+        }
         div()
             .size_full()
             .flex()
             .flex_col()
             .child(self.fields(cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .px_3()
-                    .pt_2()
-                    .child(self.text_area(cx)),
-            )
-            .when(!draft.content.quote.is_empty(), |view| {
-                view.child(
-                    div().flex_none().px_6().py_1().child(
-                        Button::new("unfold-quote")
-                            .outline()
-                            .xsmall()
-                            .icon(IconName::Ellipsis)
-                            .accessibility_label("Show the quoted message")
-                            .tooltip("The earlier message is sent below yours. Show and edit it")
-                            .disabled(self.busy())
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.unfold_quote(window, cx);
-                            })),
-                    ),
-                )
-            })
-            .when(!draft.attachments.is_empty(), |view| {
-                view.child(
-                    div()
-                        .flex_none()
-                        .px_6()
-                        .py_2()
-                        .child(self.attachments(draft, cx)),
-                )
-            })
-            .child(
-                div()
-                    .flex_none()
-                    .px_5()
-                    .py_2()
-                    .border_t_1()
-                    .border_color(cx.theme().border)
-                    .child(self.actions(cx)),
-            )
+            .child(text)
+            .children(quote.map(|quote| div().flex_none().px_6().py_1().child(quote)))
+            .children(files.map(|files| div().flex_none().px_6().py_2().child(files)))
     }
 
     /// Move the earlier message into the text, where it can be read and answered in pieces.
@@ -262,30 +369,21 @@ impl Composer {
     }
 
     /// Leaves the editor for the drafts, where both do not fit. The draft is kept.
-    pub(super) fn lists_button(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
-        div()
-            .flex_none()
-            .flex()
-            .px_4()
-            .py_1()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(
-                Button::new("all-drafts")
-                    .ghost()
-                    .small()
-                    .icon(IconName::ArrowLeft)
-                    .label("All drafts")
-                    .disabled(self.busy())
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.flush(cx);
-                        this.close_editor(window, cx);
-                        this.status = "".into();
-                    })),
-            )
+    fn lists_button(&self, cx: &Context<Self>) -> Button {
+        Button::new("all-drafts")
+            .ghost()
+            .icon(IconName::ArrowLeft)
+            .accessibility_label("All drafts")
+            .tooltip("All drafts")
+            .disabled(self.busy())
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.flush(cx);
+                this.close_editor(window, cx);
+                this.status = "".into();
+            }))
     }
 
-    pub(super) fn placeholder(&self, cx: &Context<Self>) -> impl IntoElement {
+    fn placeholder(&self, cx: &Context<Self>) -> impl IntoElement {
         let place = div().size_full().flex().items_center().justify_center();
         if self.activity == Activity::Loading {
             // Large files of a forwarded message take a moment to copy.

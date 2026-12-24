@@ -61,88 +61,75 @@ pub(super) fn unread_mark(unread: bool, cx: &App) -> impl IntoElement {
     })
 }
 
-pub(super) fn row_sender(
-    row: &Row,
-    account: Option<String>,
-    received: String,
-    cx: &App,
-) -> impl IntoElement {
-    let muted = cx.theme().muted_foreground;
-    // Labels made by one line need names of their own, or a screen reader sees only one of them.
-    let small = |id: &'static str, text: String| {
-        Label::new(text)
-            .id(id)
-            .text_xs()
-            .text_color(muted)
-            .flex_none()
-    };
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .child(
-            Label::new(row.people())
-                .flex_1()
-                .min_w_0()
-                .text_sm()
-                .truncate()
-                .when(row.unread > 0, StyledExt::font_semibold),
-        )
-        .when_some(account, |view, account| {
-            view.child(small("account", account))
-        })
-        .child(small("received", received))
+pub(super) fn sender(row: &Row) -> Label {
+    Label::new(row.people())
+        .min_w_0()
+        .text_sm()
+        .truncate()
+        .when(row.unread > 0, StyledExt::font_semibold)
 }
 
-pub(super) fn row_subject(
-    row: &Row,
-    dismiss: Option<(Dismiss, i64)>,
-    chosen: bool,
-    index: usize,
-    cx: &App,
-) -> impl IntoElement {
+/// Labels made by one line need names of their own, or a screen reader sees only one of them.
+pub(super) fn small(id: &'static str, text: String, cx: &App) -> Label {
+    Label::new(text)
+        .id(id)
+        .flex_none()
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+}
+
+pub(super) fn subject(row: &Row) -> Label {
     let subject = if row.subject.trim().is_empty() {
         "(no subject)".to_owned()
     } else {
         row.subject.clone()
     };
+    Label::new(subject)
+        .min_w_0()
+        .text_size(px(13.))
+        .truncate()
+        .when(row.unread > 0, StyledExt::font_medium)
+}
+
+/// Takes a conversation from the top.
+pub(super) fn dismiss_button(
+    row: &Row,
+    dismiss: Dismiss,
+    chosen: bool,
+    index: usize,
+) -> impl IntoElement + use<> {
+    let id = row.id;
+    // Always there for a screen reader, and out of the way of everybody else.
     div()
+        .flex_none()
+        .when(!chosen, |button| {
+            button
+                .opacity(0.)
+                .group_hover(HOVERED, |button| button.opacity(1.))
+        })
+        .child(
+            Button::new(("dismiss-priority", index))
+                .ghost()
+                .xsmall()
+                .icon(IconName::Check)
+                .accessibility_label(format!("Dismiss priority for {}", row.subject))
+                .tooltip("Does not need attention")
+                .on_click(move |_, window, cx| {
+                    // The row underneath must not also open, since opening a
+                    // message marks it read.
+                    cx.stop_propagation();
+                    dismiss(id, window, cx);
+                }),
+        )
+}
+
+/// How many messages there are, and whether they have files or a star.
+pub(super) fn marks(row: &Row, cx: &App) -> impl IntoElement + use<> {
+    div()
+        .flex_none()
         .flex()
         .items_center()
         .gap_2()
-        .h(px(22.))
-        .child(
-            Label::new(subject)
-                .flex_1()
-                .min_w_0()
-                .text_size(px(13.))
-                .truncate()
-                .when(row.unread > 0, StyledExt::font_medium),
-        )
-        .when_some(dismiss, |view, (dismiss, id)| {
-            // Always there for a screen reader, and out of the way of everybody else.
-            let button = div().flex_none().when(!chosen, |button| {
-                button
-                    .opacity(0.)
-                    .group_hover(HOVERED, |button| button.opacity(1.))
-            });
-            view.child(
-                button.child(
-                    Button::new(("dismiss-priority", index))
-                        .ghost()
-                        .xsmall()
-                        .icon(IconName::Check)
-                        .accessibility_label(format!("Dismiss priority for {}", row.subject))
-                        .tooltip("Does not need attention")
-                        .on_click(move |_, window, cx| {
-                            // The row underneath must not also open, since opening a
-                            // message marks it read.
-                            cx.stop_propagation();
-                            dismiss(id, window, cx);
-                        }),
-                ),
-            )
-        })
         .when(row.messages > 1, |view| {
             view.child(
                 Tag::secondary()
@@ -167,47 +154,35 @@ pub(super) fn row_subject(
         })
 }
 
-pub(super) fn row_preview(
-    row: &Row,
-    excerpt: Option<&BodyExcerpt>,
-    due: Option<String>,
-    cx: &App,
-) -> impl IntoElement {
+/// Amber text is too faint on a light row; what is behind it carries the colour.
+pub(super) fn due_tag(due: String, cx: &App) -> Tag {
+    Tag::custom(
+        crate::look::attention(cx),
+        cx.theme().foreground,
+        gpui::transparent_black(),
+    )
+    .small()
+    .rounded_full()
+    .flex_none()
+    .text_size(px(11.))
+    .font_medium()
+    .child(due)
+}
+
+/// How the message begins, or where it has the words searched for.
+pub(super) fn snippet(row: &Row, excerpt: Option<&BodyExcerpt>, cx: &App) -> gpui::Div {
     let style = HighlightStyle {
         color: Some(cx.theme().blue),
         ..Default::default()
     };
     let matches = excerpt.map_or_else(Vec::new, |excerpt| excerpt.highlights(&row.preview));
     div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .when_some(due, |view, due| {
-            // Amber text is too faint on a light row; what is behind it carries the colour.
-            view.child(
-                Tag::custom(
-                    crate::look::attention(cx),
-                    cx.theme().foreground,
-                    gpui::transparent_black(),
-                )
-                .small()
-                .rounded_full()
-                .flex_none()
-                .text_size(px(11.))
-                .font_medium()
-                .child(due),
-            )
-        })
+        .flex_1()
+        .text_size(px(13.))
+        .text_color(cx.theme().muted_foreground)
+        .truncate()
         .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_size(px(13.))
-                .text_color(cx.theme().muted_foreground)
-                .truncate()
-                .child(
-                    StyledText::new(row.preview.clone())
-                        .with_highlights(matches.into_iter().map(|range| (range, style))),
-                ),
+            StyledText::new(row.preview.clone())
+                .with_highlights(matches.into_iter().map(|range| (range, style))),
         )
 }

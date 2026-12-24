@@ -3,6 +3,7 @@
 pub mod cells;
 pub mod dates;
 mod delegate;
+mod shape;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -20,10 +21,7 @@ use mailstronaut_search::excerpt::BodyExcerpt;
 use crate::faces::Faces;
 
 use dates::{date_heading, mailbox_today};
-
-const ROW_HEIGHT: Pixels = px(80.);
-
-const SECTION_HEIGHT: Pixels = px(36.);
+pub use shape::{Shape, reshape};
 
 #[derive(Clone)]
 pub struct Row {
@@ -217,6 +215,7 @@ pub struct Rows {
     /// Whether the user asked for every conversation that needs attention.
     pub show_all_priority: bool,
     pub loading: bool,
+    pub shape: Shape,
     pub searching: bool,
     pub indexing_words: bool,
     /// Mail is being fetched, so an empty list is probably only empty for now.
@@ -272,6 +271,18 @@ impl Rows {
             .skip(here)
             .find(|place| !gone(place))
             .or_else(|| places().take(here).filter(|place| !gone(place)).last())
+    }
+
+    /// The row before or after this one, as they are listed.
+    pub fn beside(&self, row: &Row, after: bool) -> Option<&Row> {
+        let rows = || (0..self.sections()).flat_map(|section| self.section(section));
+        let here = rows().position(|other| other.same_group(row))?;
+        let there = if after {
+            here.checked_add(1)
+        } else {
+            here.checked_sub(1)
+        }?;
+        rows().nth(there)
     }
 
     pub fn current(&self, target: &Row) -> Option<&Row> {
@@ -373,18 +384,19 @@ impl Rows {
 
     fn positions(&self) -> impl Iterator<Item = (&Row, Pixels)> {
         let header = if self.has_headings() {
-            SECTION_HEIGHT
+            self.shape.heading()
         } else {
             px(0.)
         };
+        let height = self.shape.row();
         let mut y = px(0.);
         (0..self.sections()).flat_map(move |section| {
             let first = y + header;
             let rows = self.section(section);
-            y = first + ROW_HEIGHT * rows.len();
+            y = first + height * rows.len();
             rows.iter()
                 .enumerate()
-                .map(move |(row, item)| (item, first + ROW_HEIGHT * row))
+                .map(move |(row, item)| (item, first + height * row))
         })
     }
 
@@ -393,7 +405,7 @@ impl Rows {
             return None;
         }
         self.positions()
-            .find(|(_, y)| *y + ROW_HEIGHT > -offset)
+            .find(|(_, y)| *y + self.shape.row() > -offset)
             .map(|(row, y)| (row.clone(), -offset - y))
     }
 
@@ -426,6 +438,22 @@ impl Rows {
     /// a heading or none does.
     const fn has_headings(&self) -> bool {
         !self.priority.rows.is_empty() || !self.dates.is_empty() || self.shows_related()
+    }
+
+    /// What stands over a section, or beside its first row.
+    fn heading(&self, section: usize) -> Option<String> {
+        if !self.has_headings() {
+            return None;
+        }
+        Some(if section >= self.related_section() {
+            "Related".into()
+        } else if let Some(group) = section.checked_sub(self.mailbox_section()) {
+            self.dates
+                .get(group)
+                .map_or_else(|| "Matches".into(), |(heading, _)| heading.clone())
+        } else {
+            "Needs attention".into()
+        })
     }
 
     pub fn row(&self, index: IndexPath) -> Option<&Row> {

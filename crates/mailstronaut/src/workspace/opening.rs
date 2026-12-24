@@ -8,7 +8,7 @@ use mailstronaut_mail::imap::FlagChange;
 use std::{fmt::Write as _, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
-use super::{ReaderMode, View, Workspace, invitation, translate};
+use super::{Layout, ReaderMode, View, Workspace, invitation, translate};
 use crate::notices::say;
 
 /// Images on the web that the open message shows.
@@ -61,10 +61,18 @@ impl Workspace {
             });
             if another {
                 self.page.set_offset(gpui::Point::default());
+                self.facts.set_offset(gpui::Point::default());
             } else {
-                self.page.scroll_to_top_of_item(self.open_place(row.id, cx));
+                let place = self.open_place(row.id, Layout::of(window), cx);
+                self.page.scroll_to_top_of_item(place);
             }
         }
+        // The list may become smaller for the message, and its row stays in sight.
+        self.list.update(cx, |list, cx| {
+            if let Some(place) = list.delegate().place(&row) {
+                list.scroll_to_item(place, gpui::ScrollStrategy::Nearest, window, cx);
+            }
+        });
         self.composer.update(cx, |composer, cx| composer.flush(cx));
         self.cancel_reader_requests();
         self.reading_generation = self.reading_generation.wrapping_add(1);

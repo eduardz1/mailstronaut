@@ -14,16 +14,14 @@ use std::{sync::Arc, time::Duration};
 
 use gpui::component::{
     ActiveTheme as _, IndexPath,
-    alert::Alert,
     input::{InputEvent, InputState, TextareaState},
-    resizable::{h_resizable, resizable_panel},
     select::{SearchableVec, SelectEvent, SelectState},
     status_bar::StatusBar,
 };
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, InteractiveElement as _,
     IntoElement, KeyBinding, ParentElement as _, Render, SharedString, Styled as _, Subscription,
-    Window, div, prelude::FluentBuilder as _, px,
+    Window, div, prelude::FluentBuilder as _,
 };
 use mailstronaut_config::{Account, Config};
 use mailstronaut_core::{
@@ -39,7 +37,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::account_actions::Access;
 use crate::assistant::Change;
-use crate::workspace::Panes;
+use crate::workspace::Layout;
 
 use draft::save_snapshot;
 
@@ -491,34 +489,7 @@ impl Composer {
 
 impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let narrow = Panes::of(window) == Panes::One;
-        let main = self.draft.as_ref().map_or_else(
-            || self.placeholder(cx).into_any_element(),
-            |draft| {
-                let editor = self.editor(draft, cx);
-                if self.inline || narrow {
-                    return editor.into_any_element();
-                }
-                // Like the messages one reads, it lies on a sheet of its own.
-                div()
-                    .size_full()
-                    .p_5()
-                    .bg(cx.theme().sidebar)
-                    .child(
-                        div()
-                            .size_full()
-                            .max_w(px(860.))
-                            .mx_auto()
-                            .overflow_hidden()
-                            .rounded(cx.theme().radius_lg)
-                            .border_1()
-                            .border_color(cx.theme().border)
-                            .bg(cx.theme().background)
-                            .child(editor),
-                    )
-                    .into_any_element()
-            },
-        );
+        let page = self.page(Layout::of(window), cx);
         div()
             .size_full()
             .key_context("Composer")
@@ -529,42 +500,7 @@ impl Render for Composer {
             .flex()
             .flex_col()
             .text_color(cx.theme().foreground)
-            .when_some(self.error.clone(), |view, error| {
-                view.child(
-                    div()
-                        .p_3()
-                        .child(Alert::error("composer-error", error).on_close(cx.listener(
-                            |this, _, _, cx| {
-                                this.error = None;
-                                cx.notify();
-                            },
-                        ))),
-                )
-            })
-            .child(div().flex_1().min_h_0().map(|view| {
-                if self.inline {
-                    view.child(main)
-                } else if narrow && self.draft.is_none() {
-                    view.child(self.lists(cx))
-                } else if narrow {
-                    view.flex()
-                        .flex_col()
-                        .child(self.lists_button(cx))
-                        .child(div().flex_1().min_h_0().child(main))
-                } else {
-                    view.child(
-                        h_resizable("composer-panes")
-                            .child(
-                                resizable_panel()
-                                    .size(px(300.))
-                                    .size_range(px(220.)..px(460.))
-                                    .fixed()
-                                    .child(self.lists(cx)),
-                            )
-                            .child(resizable_panel().child(main)),
-                    )
-                }
-            }))
+            .child(div().flex_1().min_h_0().child(page))
             // A message in the editor has this beside its buttons.
             .when(self.draft.is_none() && !self.status.is_empty(), |view| {
                 view.child(StatusBar::new().left(self.status.clone()))

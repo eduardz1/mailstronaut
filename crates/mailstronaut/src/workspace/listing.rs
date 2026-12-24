@@ -107,14 +107,15 @@ impl Workspace {
         .detach();
     }
 
-    fn page_status(&self, count: usize, cx: &App) -> String {
+    /// What a search came to, which is shown beside it.
+    fn count_found(&self, count: usize, cx: &App) -> String {
         let more = if self.browse.more { "+" } else { "" };
         let rows = self.list.read(cx).delegate();
         let related = rows.related.len();
         if self.query.trim().is_empty() && self.filter.is_empty() {
             String::new()
         } else if count == 0 && related > 0 {
-            format!("No mail with these words, {related} related")
+            format!("0 matches, {related} related")
         } else if count == 0 && rows.relating {
             "Searching…".into()
         } else {
@@ -190,8 +191,9 @@ impl Workspace {
         self.status = if self.accounts.is_empty() {
             "Add an account in Settings.".into()
         } else {
-            self.page_status(count, cx)
+            String::new()
         };
+        self.found = self.count_found(count, cx);
     }
 
     pub(super) fn refresh_rows(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -235,7 +237,7 @@ impl Workspace {
             cx.notify();
         });
         if !self.query.trim().is_empty() {
-            self.status = "Searching…".into();
+            self.found = "Searching…".into();
         }
         let job = self.runtime.spawn(
             Request {
@@ -309,7 +311,7 @@ impl Workspace {
                             .relate(rows.into_iter().map(Row::from).collect());
                         cx.notify();
                     });
-                    this.status = this.page_status(this.browse.loaded, cx);
+                    this.found = this.count_found(this.browse.loaded, cx);
                     cx.notify();
                 }
             });
@@ -419,7 +421,7 @@ impl Workspace {
                             delegate.more = this.browse.more;
                             cx.notify();
                         });
-                        this.status = this.page_status(this.browse.loaded, cx);
+                        this.found = this.count_found(this.browse.loaded, cx);
                     }
                     error => {
                         this.list.update(cx, |list, cx| {
