@@ -1,11 +1,14 @@
 use super::{
-    Priority, PriorityItem, ROW_HEIGHT, Row, Rows, SECTION_HEIGHT,
+    Priority, PriorityItem, Row, Rows, Shape,
     cells::display_text,
     cut_group,
     dates::{date, due_label},
 };
 use gpui::px;
 use std::collections::HashMap;
+
+const ROW: gpui::Pixels = Shape::Two.row();
+const HEADING: gpui::Pixels = Shape::Two.heading();
 
 fn row(account: &str, id: i64, conversation: Option<i64>) -> Row {
     Row {
@@ -205,8 +208,16 @@ fn rows_are_listed_under_how_long_ago_they_came_except_in_a_search() {
     let place = rows.position(old(2), &HashMap::new()).expect("place");
     assert_eq!((place.section, place.row), (1, 1));
     let offsets: Vec<_> = rows.positions().map(|(_, y)| y).collect();
-    let older = SECTION_HEIGHT * 2. + ROW_HEIGHT;
-    assert_eq!(offsets, [SECTION_HEIGHT, older, older + ROW_HEIGHT]);
+    let older = HEADING * 2. + ROW;
+    assert_eq!(offsets, [HEADING, older, older + ROW]);
+    rows.shape = Shape::Wide;
+    let offsets: Vec<_> = rows.positions().map(|(_, y)| y).collect();
+    let line = Shape::Wide.row();
+    assert_eq!(
+        offsets,
+        [px(0.), line, line * 2.],
+        "headings are beside the rows"
+    );
     rows.searching = true;
     rows.set_dates();
     assert!(!rows.has_headings() && rows.sections() == 1);
@@ -224,18 +235,18 @@ fn a_refresh_keeps_the_visible_original_and_intra_row_offset() {
         items: (1..=10).map(|id| row("a", id, None)).collect(),
         ..Rows::default()
     };
-    let anchor = rows.anchor(-px(200.)).expect("third row");
+    let anchor = rows.anchor(-px(130.)).expect("third row");
     assert_eq!(anchor.0.id, 3);
     rows.items.insert(0, row("a", 11, None));
     assert_eq!(
         rows.anchored_offset(anchor.clone(), &HashMap::new()),
-        Some(-px(200.) - ROW_HEIGHT)
+        Some(-px(130.) - ROW)
     );
     // A priority section adds two fixed header heights, without opening anything.
     rows.priority.rows.push(row("b", 12, None));
     assert_eq!(
         rows.anchored_offset(anchor, &HashMap::new()),
-        Some(-px(200.) - (ROW_HEIGHT + SECTION_HEIGHT) * 2.)
+        Some(-px(130.) - (ROW + HEADING) * 2.)
     );
     assert!(
         rows.anchor(px(0.)).is_none(),
@@ -250,8 +261,8 @@ fn merge_preserves_passive_selection_and_intra_row_offset_across_sections() {
         ..Rows::default()
     };
     let anchor = rows
-        .anchor(-ROW_HEIGHT - px(60.))
-        .expect("60 pixels into the losing group");
+        .anchor(-ROW - px(40.))
+        .expect("40 pixels into the losing group");
     let selected = rows.items[1].clone();
     rows.items.clear();
     // A new original now represents the merged group in the priority section.
@@ -263,7 +274,7 @@ fn merge_preserves_passive_selection_and_intra_row_offset_across_sections() {
     );
     assert_eq!(
         rows.anchored_offset(anchor.clone(), &aliases),
-        Some(-SECTION_HEIGHT - ROW_HEIGHT - px(60.))
+        Some(-HEADING - ROW - px(40.))
     );
     assert!(rows.priority.rows.iter().all(|row| !row.seen));
     rows.priority.rows[1].account = "b".into();
@@ -325,4 +336,20 @@ fn received_dates_use_declared_zone_across_the_autumn_clock_change() {
     assert_eq!(date(after, "Europe/Paris"), "25 Oct 2026, 02:30 CET");
     assert_eq!(date(after, "UTC"), "25 Oct 2026, 01:30 UTC");
     assert_eq!(date(i64::MAX, "UTC"), "Date unavailable");
+}
+
+#[test]
+fn reading_on_goes_through_the_sections_in_their_order() {
+    let mut rows = Rows {
+        items: vec![row("a", 2, None), row("a", 3, None)],
+        ..Rows::default()
+    };
+    rows.priority.rows = vec![row("a", 1, None)];
+    let next = |id, after| rows.beside(&row("a", id, None), after).map(|row| row.id);
+    assert_eq!(
+        [next(1, true), next(2, true), next(3, true)],
+        [Some(2), Some(3), None]
+    );
+    assert_eq!([next(1, false), next(2, false)], [None, Some(1)]);
+    assert_eq!(next(9, true), None, "it is no longer listed");
 }

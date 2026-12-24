@@ -7,14 +7,17 @@ use gpui::component::{
     label::Label,
     sidebar::{Sidebar, SidebarGroup, SidebarItem as _, SidebarMenu, SidebarMenuItem},
 };
-use gpui::{App, Context, IntoElement, ParentElement as _, Styled as _, Window, div};
+use gpui::{
+    App, Context, IntoElement, ParentElement as _, Styled, Window, div, prelude::FluentBuilder as _,
+};
+use mailstronaut_config::Account;
 use mailstronaut_core::{
     store::browse::Scope,
     store::folders::{Folder, FolderRole},
 };
 use std::collections::HashSet;
 
-use super::{ReaderMode, View, Workspace};
+use super::{Folders, ReaderMode, View, Workspace};
 
 const fn folder_icon(folder: &Folder) -> AssetIcon {
     match folder.role {
@@ -142,7 +145,7 @@ impl Workspace {
             )
     }
 
-    pub(super) fn account_label(&self, account: &mailstronaut_config::Account) -> String {
+    pub(super) fn account_label(&self, account: &Account) -> String {
         // One person's accounts often carry the same name; then only their short names in
         // the configuration tell them apart, and all are labelled alike.
         let duplicate = self.declaration.active().is_some_and(|config| {
@@ -160,114 +163,127 @@ impl Workspace {
         }
     }
 
+    fn folder_item(
+        &self,
+        folder: &Folder,
+        account: &Account,
+        cx: &Context<Self>,
+    ) -> SidebarMenuItem {
+        let scope = Scope::Folder {
+            account: account.id.clone(),
+            folder: folder.id,
+        };
+        let wire = folder.name.clone();
+        let unread = self.unread_badge(folder);
+        SidebarMenuItem::new(folder.label())
+            .icon(folder_icon(folder))
+            .suffix(move |_, cx| Self::count_label(unread, cx))
+            .accessibility_label(format!(
+                "{} · {} · {unread} unread",
+                account.display_name,
+                folder.label()
+            ))
+            .active(self.view == View::Mail && self.scope == scope)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                Self::hide_places(window, cx);
+                this.go_to(scope.clone(), window, cx);
+                // Standard folders already sync; this covers any other folder.
+                if let Scope::Folder { account, .. } = &scope {
+                    this.sync_session
+                        .read(cx)
+                        .include_folder(account, wire.clone());
+                }
+            }))
+    }
+
+    fn account_item(&self, account: &Account, cx: &Context<Self>) -> SidebarMenuItem {
+        let scope = Scope::Account(account.id.clone());
+        let unread = self
+            .account_folders(&account.id)
+            .filter(|folder| folder.inbox)
+            .map(|folder| self.unread_badge(folder))
+            .sum();
+        SidebarMenuItem::new(self.account_label(account))
+            .icon(AssetIcon::AtSign)
+            .suffix(move |_, cx| Self::count_label(unread, cx))
+            .accessibility_label(format!(
+                "All mail · {} · {}",
+                account.display_name, account.id
+            ))
+            .active(self.view == View::Mail && self.scope == scope)
+            .default_open(false)
+            .click_to_open(true)
+            .click_to_toggle(false)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                Self::hide_places(window, cx);
+                this.go_to(scope.clone(), window, cx);
+            }))
+            .children(
+                self.account_folders(&account.id)
+                    .map(|folder| self.folder_item(folder, account, cx)),
+            )
+    }
+
     pub(super) fn sidebar(
         &self,
+        shown: Folders,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let attention = self.composer.read(cx).attention();
+        let rail = shown == Folders::Rail;
+        let mut accounts = SidebarMenu::new().children(
+            self.declaration
+                .active()
+                .into_iter()
+                .flat_map(|config| &config.accounts)
+                .map(|account| self.account_item(account, cx)),
+        );
+        if rail {
+            // A line stands for the heading, which has no room.
+            accounts = accounts
+                .mt_2()
+                .pt_2()
+                .border_t_1()
+                .border_color(cx.theme().sidebar_border);
+        }
+        // Whatever it is in draws the line beside it.
         Sidebar::new("mail-sidebar")
-            .w_full()
-            .collapsible(false)
+            .border_r_0()
+            .map(|bar| {
+                if rail {
+                    bar.collapsed(true)
+                } else {
+                    bar.w_full().collapsible(false)
+                }
+            })
             .child(SidebarGroup::new("Mail").child(self.mail_routes(attention, cx)))
-            .child(
-                SidebarGroup::new("Accounts").child(
-                    SidebarMenu::new().children(
-                        self.declaration
-                            .active()
-                            .into_iter()
-                            .flat_map(|config| &config.accounts)
-                            .map(|account| {
-                                let scope = Scope::Account(account.id.clone());
-                                let unread = self
-                                    .folders
-                                    .iter()
-                                    .filter(|folder| folder.inbox && folder.account == account.id)
-                                    .map(|folder| self.unread_badge(folder))
-                                    .sum();
-                                SidebarMenuItem::new(self.account_label(account))
-                                    .icon(AssetIcon::AtSign)
-                                    .suffix(move |_, cx| Self::count_label(unread, cx))
-                                    .accessibility_label(format!(
-                                        "All mail · {} · {}",
-                                        account.display_name, account.id
-                                    ))
-                                    .active(self.view == View::Mail && self.scope == scope)
-                                    .default_open(false)
-                                    .click_to_open(true)
-                                    .click_to_toggle(false)
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        Self::hide_places(window, cx);
-                                        this.go_to(scope.clone(), window, cx);
-                                    }))
-                                    .children(
-                                        self.folders
-                                            .iter()
-                                            .filter(|folder| folder.account == account.id)
-                                            .map(|folder| {
-                                                let scope = Scope::Folder {
-                                                    account: account.id.clone(),
-                                                    folder: folder.id,
-                                                };
-                                                let wire = folder.name.clone();
-                                                let unread = self.unread_badge(folder);
-                                                SidebarMenuItem::new(folder.label())
-                                                    .icon(folder_icon(folder))
-                                                    .suffix(move |_, cx| {
-                                                        Self::count_label(unread, cx)
-                                                    })
-                                                    .accessibility_label(format!(
-                                                        "{} · {} · {unread} unread",
-                                                        account.display_name,
-                                                        folder.label()
-                                                    ))
-                                                    .active(
-                                                        self.view == View::Mail
-                                                            && self.scope == scope,
-                                                    )
-                                                    .on_click(cx.listener(
-                                                        move |this, _, window, cx| {
-                                                            Self::hide_places(window, cx);
-                                                            this.go_to(scope.clone(), window, cx);
-                                                            // Standard folders already sync;
-                                                            // this covers any other folder.
-                                                            if let Scope::Folder {
-                                                                account, ..
-                                                            } = &scope
-                                                            {
-                                                                this.sync_session
-                                                                    .read(cx)
-                                                                    .include_folder(
-                                                                        account,
-                                                                        wire.clone(),
-                                                                    );
-                                                            }
-                                                        },
-                                                    ))
-                                            }),
-                                    )
-                            }),
-                    ),
-                ),
-            )
-            .footer(self.sidebar_footer(window, cx))
+            .child(SidebarGroup::new("Accounts").child(accounts))
+            .footer(self.sidebar_footer(rail, window, cx))
     }
 
     fn sidebar_footer(
         &self,
+        rail: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        // In a short window it is only in the tooltip of the button that looks for mail.
+        let updated = self
+            .updated()
+            .filter(|_| !rail && !super::Layout::of(window).short);
         let commands = div()
             .w_full()
             .flex()
+            .when(rail, Styled::flex_col)
             .items_center()
             .gap_1()
             .child(
-                div().flex_1().min_w_0().child(
+                div().when(!rail, Styled::flex_1).min_w_0().child(
                     SidebarMenuItem::new("Settings")
                         .icon(IconName::Settings)
                         .active(self.view == View::Settings)
+                        .collapsed(rail)
                         .on_click(cx.listener(|this, _, window, cx| {
                             Self::hide_places(window, cx);
                             this.show_view(View::Settings, window, cx);
@@ -292,7 +308,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .gap_1()
-            .children(self.updated().map(|updated| {
+            .children(updated.map(|updated| {
                 Label::new(updated)
                     .px_2()
                     .text_xs()

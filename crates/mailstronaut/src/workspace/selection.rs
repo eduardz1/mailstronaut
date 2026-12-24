@@ -281,14 +281,13 @@ impl Workspace {
     }
 
     /// What can be done with several chosen rows: archive, trash, read and star, in this order.
-    fn choice_buttons(rows: &[Row], written: bool, cx: &Context<Self>) -> [AnyElement; 4] {
+    fn choice_buttons(rows: &[Row], cx: &Context<Self>) -> [AnyElement; 4] {
         let button = |id: &'static str, icon: AssetIcon, name: &'static str, keys: &str| {
-            let button = Button::new(id).icon(icon).tooltip(format!("{name}{keys}"));
-            if written {
-                button.outline().label(name)
-            } else {
-                button.ghost().accessibility_label(name)
-            }
+            Button::new(id)
+                .ghost()
+                .icon(icon)
+                .tooltip(format!("{name}{keys}"))
+                .accessibility_label(name)
         };
         let toggle = |flag: FlagChange| {
             cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
@@ -331,41 +330,13 @@ impl Workspace {
         ]
     }
 
-    /// Where the message would be, with everything written out.
-    pub(super) fn choice_commands(&self, cx: &Context<Self>) -> AnyElement {
-        let row = || div().flex().items_center().justify_center().gap_2();
-        let [archive, trash, read, star] = Self::choice_buttons(&self.chosen(cx), true, cx);
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(row().child(archive).child(trash))
-            .child(
-                row()
-                    .child(read)
-                    .child(star)
-                    .child(div().flex_none().child(self.move_picker_control(true))),
-            )
-            .child(
-                row().child(
-                    Button::new("choice-leave")
-                        .ghost()
-                        .label("Clear the selection")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.leave_choice(window, cx);
-                        })),
-                ),
-            )
-            .into_any_element()
-    }
-
-    /// Below the list, where there is no room beside it.
+    /// Below the list. Above it, it would push the next row to choose away from the pointer.
     pub(super) fn choice_bar(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let rows = self.chosen(cx);
         if rows.len() < 2 {
             return None;
         }
-        let [archive, trash, read, star] = Self::choice_buttons(&rows, false, cx);
+        let [archive, trash, read, star] = Self::choice_buttons(&rows, cx);
         Some(
             Toolbar::new("choice-actions")
                 .flex_none()

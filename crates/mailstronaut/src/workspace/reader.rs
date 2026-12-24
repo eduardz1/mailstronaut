@@ -1,5 +1,6 @@
 //! The open message: its commands, sender, conversation, attachments and body.
 
+mod facts;
 mod message;
 mod toolbar;
 
@@ -8,13 +9,9 @@ use gpui::base::StyledExt as _;
 use gpui::component::{
     ActiveTheme as _, Disableable as _, Icon, Sizable as _,
     button::{Button, ButtonVariants as _},
-    empty::{
-        Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant,
-        EmptyTitle,
-    },
     group_box::{GroupBox, GroupBoxVariants as _},
     label::Label,
-    resizable::{resizable_panel, v_resizable},
+    resizable::{h_resizable, resizable_panel, v_resizable},
     scroll::ScrollableElement as _,
 };
 use gpui::{
@@ -23,19 +20,17 @@ use gpui::{
 };
 use mailstronaut_core::reply::Kind;
 
-use super::{Panes, Workspace};
+use super::{Layout, Opened, Workspace};
 use crate::{conversation::Line, mailbox::Row};
 
 /// A message is no wider than this and stays in the middle, so that on a large screen the eye
-/// does not have to travel from the sender to the date. In a small one mail needs the width more
-/// than the space around it: much of it is made 600 px wide.
-fn column<E: Styled>(part: E, panes: Panes) -> E {
-    let beside = if panes == Panes::Three {
-        px(20.)
-    } else {
-        px(8.)
-    };
-    part.w_full().max_w(px(900.)).mx_auto().px(beside).py_1p5()
+/// does not have to travel from the sender to the date.
+fn column<E: Styled>(part: E, layout: Layout) -> E {
+    part.w_full()
+        .max_w(px(900.))
+        .mx_auto()
+        .px(layout.margin())
+        .py_1p5()
 }
 
 /// What one message lies on.
@@ -50,73 +45,55 @@ fn sheet(cx: &App) -> GroupBox {
     )
 }
 
-/// The picture of a page with nothing on it.
-fn picture(icon: AssetIcon) -> EmptyMedia {
-    EmptyMedia::new()
-        .with_variant(EmptyMediaVariant::Icon)
-        .child(Icon::new(icon))
-}
-
-/// One line about the open message, with what can be done about it at its end.
-pub(super) fn notice(icon: AssetIcon, colour: Hsla, behind: Hsla) -> Div {
+/// One line about the open message, with what can be done about it at its end, or below it in a
+/// narrow column.
+pub(super) fn notice(
+    icon: AssetIcon,
+    colour: Hsla,
+    behind: Hsla,
+    words: impl IntoElement,
+    commands: Div,
+) -> Div {
     div()
         .flex_none()
-        .mx_6()
-        .mt_2()
-        .mb_3()
         .pl_3()
         .pr_1()
         .py_1()
         .flex()
-        .items_center()
         .gap_2()
         .rounded_md()
         .bg(behind)
-        .child(Icon::new(icon).small().flex_none().text_color(colour))
+        .child(
+            div()
+                .flex_none()
+                .h_6()
+                .flex()
+                .items_center()
+                .child(Icon::new(icon).small().text_color(colour)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .min_h_6()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .child(div().flex_1().min_w(px(150.)).child(words))
+                // The names of the commands begin where the words do.
+                .child(commands.flex().flex_wrap().items_center().ml(px(-8.))),
+        )
 }
 
 impl Workspace {
-    pub(super) fn reader(&self, panes: Panes, cx: &Context<Self>) -> AnyElement {
-        let empty = |head: EmptyHeader, commands: Option<AnyElement>| {
-            div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .bg(cx.theme().sidebar)
-                .child(Self::head(true))
-                .child(
-                    Empty::new()
-                        .flex_1()
-                        .header(head)
-                        .children(commands.map(|commands| EmptyContent::new().child(commands))),
-                )
-                .into_any_element()
-        };
-        let chosen = self.chosen(cx).len();
-        if chosen > 1 {
-            return empty(
-                EmptyHeader::new()
-                    .media(picture(AssetIcon::ListChecks))
-                    .title(
-                        EmptyTitle::new()
-                            .child(Label::new(format!("{chosen} conversations selected"))),
-                    ),
-                Some(self.choice_commands(cx)),
-            );
-        }
+    pub(super) fn reader(&self, layout: Layout, covering: bool, cx: &Context<Self>) -> AnyElement {
         let Some(row) = &self.selected else {
-            return empty(
-                EmptyHeader::new()
-                    .media(picture(AssetIcon::Mail))
-                    .title(EmptyTitle::new().child("No message selected"))
-                    .description(
-                        EmptyDescription::new().child("Choose a message to read it here."),
-                    ),
-                None,
-            );
+            return div().into_any_element();
         };
-        let muted = cx.theme().muted_foreground;
-        let page = self.conversation_page(row, panes, cx);
+        let answering = self.answering(cx);
+        let page = self.conversation_page(row, layout, cx);
+        // At the end of the window, or below the list, which has the buttons of the window.
+        let last = covering || layout.opened == Opened::Beside;
         div()
             .id("reader-pane")
             .size_full()
@@ -124,7 +101,11 @@ impl Workspace {
             .flex_col()
             // Around the messages, which lie on it like sheets of paper.
             .bg(cx.theme().sidebar)
-            .child(Self::head(true).child(self.reader_toolbar(row, panes, cx)))
+            .child(
+                layout
+                    .bar(last)
+                    .child(self.reader_toolbar(row, covering, cx)),
+            )
             .when(self.unformatted == Some(self.reading_generation), |view| {
                 view.child(
                     Label::new("This message could not be formatted, so this is its plain text.")
@@ -132,28 +113,16 @@ impl Workspace {
                         .px_6()
                         .py_2()
                         .text_sm()
-                        .text_color(muted),
+                        .text_color(cx.theme().muted_foreground),
                 )
             })
             .child(div().flex_1().min_h_0().map(|view| {
-                if self.answering(cx) {
-                    view.child(
-                        v_resizable("reader-reply")
-                            .child(resizable_panel().child(page))
-                            .child(
-                                resizable_panel()
-                                    .size(px(340.))
-                                    .size_range(px(200.)..px(900.))
-                                    .child(
-                                        div()
-                                            .size_full()
-                                            .border_t_1()
-                                            .border_color(cx.theme().border)
-                                            .bg(cx.theme().background)
-                                            .child(self.composer.clone()),
-                                    ),
-                            ),
-                    )
+                if answering {
+                    view.child(self.with_answer(layout, page, cx))
+                } else if layout.facts {
+                    view.flex()
+                        .child(self.facts(row, cx))
+                        .child(div().flex_1().min_w_0().h_full().child(page))
                 } else {
                     view.child(page)
                 }
@@ -161,61 +130,114 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// An answer stands where the facts of the message were, or else below the message.
+    fn with_answer(
+        &self,
+        layout: Layout,
+        page: impl IntoElement,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let group = if layout.facts {
+            h_resizable("reader-answer").child(resizable_panel().child(page))
+        } else {
+            v_resizable("reader-reply").child(resizable_panel().child(page))
+        };
+        group.child(
+            resizable_panel()
+                .map(|panel| {
+                    if layout.facts {
+                        panel.size(layout.answer()).size_range(px(420.)..px(900.))
+                    } else {
+                        panel.size(px(340.)).size_range(px(200.)..px(900.))
+                    }
+                })
+                .child(
+                    div()
+                        .size_full()
+                        .bg(cx.theme().background)
+                        .child(self.composer.clone()),
+                ),
+        )
+    }
+
+    fn shown_subject(&self, row: &Row) -> Label {
+        Label::new(match self.reading.subject() {
+            Some(subject) => subject.to_owned(),
+            None if row.subject.trim().is_empty() => "(no subject)".to_owned(),
+            None => row.subject.clone(),
+        })
+        .font_semibold()
+    }
+
     /// The whole conversation as one page: its subject, earlier messages as lines, the open
-    /// message, later ones as lines, and ways to answer.
-    fn conversation_page(&self, row: &Row, panes: Panes, cx: &Context<Self>) -> impl IntoElement {
-        let (earlier, later) = self.conversation.read(cx).around(row.id);
+    /// message, later ones as lines, and ways to answer. With a column beside it, it is only
+    /// the letter and the ways to answer.
+    fn conversation_page(&self, row: &Row, layout: Layout, cx: &Context<Self>) -> impl IntoElement {
+        let page = div()
+            .id("conversation-page")
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.page);
+        let answering = self.answering(cx);
+        let answers = (!answering && !self.demo).then(|| self.answers(cx).into_any_element());
+        let page = if layout.facts {
+            page.bg(cx.theme().background)
+                .when(answering, |page| {
+                    page.child(self.shown_subject(row).truncate().px_6().pt_3())
+                })
+                .child(self.letter(cx).max_w(px(900.)))
+                .children(answers.map(|answers| div().px_6().pb_4().child(answers)))
+        } else {
+            let (earlier, later) = self.conversation.read(cx).around(row.id);
+            let member = |member| {
+                column(div(), layout)
+                    .child(sheet(cx).child(self.member_line(member, cx)))
+                    .into_any_element()
+            };
+            let about = div()
+                .px_6()
+                .pt_4()
+                .pb_2()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .children(self.about(row, false, cx));
+            page.child(
+                column(self.shown_subject(row), layout)
+                    .px_8()
+                    .pt_5()
+                    .pb_3()
+                    .text_size(px(22.))
+                    .line_height(px(28.)),
+            )
+            .children(earlier.into_iter().map(|line| match line {
+                Line::Message(message) => member(message),
+                Line::Folded(count) => {
+                    column(Self::folded_line(count, cx), layout).into_any_element()
+                }
+            }))
+            .child(
+                column(div(), layout)
+                    .child(sheet(cx).child(div().w_full().child(about).child(self.letter(cx)))),
+            )
+            .children(later.into_iter().map(member))
+            .children(answers.map(|answers| column(div(), layout).pb_4().child(answers)))
+        };
         div()
             .relative()
             .size_full()
-            .child(
-                div()
-                    .id("conversation-page")
-                    .size_full()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.page)
-                    .child(
-                        column(
-                            Label::new(match self.reading.subject() {
-                                Some(subject) => subject.to_owned(),
-                                None if row.subject.trim().is_empty() => "(no subject)".to_owned(),
-                                None => row.subject.clone(),
-                            }),
-                            panes,
-                        )
-                        .px_8()
-                        .pt_5()
-                        .pb_3()
-                        .text_size(px(22.))
-                        .line_height(px(28.))
-                        .font_semibold(),
-                    )
-                    .children(earlier.into_iter().map(|line| {
-                        match line {
-                            Line::Message(member) => column(div(), panes)
-                                .child(sheet(cx).child(self.member_line(member, cx)))
-                                .into_any_element(),
-                            Line::Folded(count) => {
-                                column(Self::folded_line(count, cx), panes).into_any_element()
-                            }
-                        }
-                    }))
-                    .child(column(div(), panes).child(sheet(cx).child(self.open_message(row, cx))))
-                    .children(later.into_iter().map(|member| {
-                        column(div(), panes)
-                            .child(sheet(cx).child(self.member_line(member, cx)))
-                            .into_any_element()
-                    }))
-                    .when(!self.answering(cx) && !self.demo, |view| {
-                        view.child(column(div(), panes).pb_4().child(self.answers(cx)))
-                    }),
-            )
+            .child(page)
             .vertical_scrollbar(&self.page)
     }
 
-    /// Where the open message is among the page's children, below the subject.
-    pub(super) fn open_place(&self, open: i64, cx: &gpui::App) -> usize {
-        1 + self.conversation.read(cx).around(open).0.len()
+    /// Where the open message is among the page's children: below the subject and what came
+    /// before it, unless those are beside it.
+    pub(super) fn open_place(&self, open: i64, layout: Layout, cx: &App) -> usize {
+        if layout.facts {
+            0
+        } else {
+            1 + self.conversation.read(cx).around(open).0.len()
+        }
     }
 
     /// Ways to answer at the end of the conversation, or to go on with an answer begun before.

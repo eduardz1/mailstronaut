@@ -17,7 +17,7 @@ use gpui::{
     Context, ParentElement as _, Styled as _, Task, Window, div, prelude::FluentBuilder as _, px,
 };
 
-use super::{Panes, View, Workspace};
+use super::{View, Workspace};
 use crate::mail_sync::{Failure, Fetch, Update};
 
 const FIRST_MAIL_INTERVAL: Duration = Duration::from_secs(1);
@@ -190,9 +190,9 @@ impl Workspace {
         (!self.sync.updated.is_empty()).then(|| format!("Updated {}", self.sync.updated))
     }
 
-    /// Below everything, only while there is something to say. The folders say when mail was
-    /// last looked for, where they are beside the mail.
-    pub(super) fn status_line(&self, panes: Panes, cx: &Context<Self>) -> Option<StatusBar> {
+    /// Below everything, only while there is something to say. When mail was last looked for is
+    /// below the folders, and in the tooltip of the button that looks again.
+    pub(super) fn status_line(&self, cx: &Context<Self>) -> Option<StatusBar> {
         // The composer says what became of the draft in a line of its own.
         if self.view == View::Compose {
             return None;
@@ -203,11 +203,7 @@ impl Workspace {
             .map_or(0, crate::mail_search::MailSearch::queued);
         let reading = queued > 0 && self.view == View::Mail && !self.query.trim().is_empty();
         let history = self.history_line(cx);
-        let status = if self.status.is_empty() && panes != Panes::Three {
-            self.updated().unwrap_or_default()
-        } else {
-            self.status.clone()
-        };
+        let status = self.status.clone();
         if status.is_empty() && !reading && history.is_none() && self.sync.partial.is_empty() {
             return None;
         }

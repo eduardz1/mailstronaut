@@ -1,0 +1,224 @@
+//! How much of a row goes into one line, which the room for the list decides.
+
+use gpui::base::StyledExt as _;
+use gpui::component::{ActiveTheme as _, Sizable as _, label::Label, list::ListState};
+use gpui::{
+    AnyElement, App, Context, IntoElement as _, ParentElement as _, Pixels, ScrollStrategy,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px, relative,
+};
+use mailstronaut_search::excerpt::BodyExcerpt;
+
+use super::{
+    Dismiss, Row, Rows,
+    cells::{dismiss_button, due_tag, marks, sender, small, snippet, subject, unread_mark},
+};
+use crate::faces::{self, Faces};
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Shape {
+    /// One line, with the headings beside the rows rather than over them.
+    Wide,
+    /// One line without the beginning of the text.
+    Line,
+    /// Two lines.
+    #[default]
+    Two,
+}
+
+impl Shape {
+    pub(super) const fn row(self) -> Pixels {
+        match self {
+            Self::Wide => px(38.),
+            Self::Line => px(34.),
+            Self::Two => px(58.),
+        }
+    }
+
+    pub(super) const fn heading(self) -> Pixels {
+        match self {
+            Self::Wide => px(0.),
+            Self::Line => px(28.),
+            Self::Two => px(32.),
+        }
+    }
+}
+
+/// What is shown of a row beside what it says itself.
+pub(super) struct Beside<'a> {
+    pub(super) faces: Option<&'a Faces>,
+    pub(super) excerpt: Option<&'a BodyExcerpt>,
+    pub(super) account: Option<String>,
+    pub(super) received: String,
+    pub(super) due: Option<String>,
+    pub(super) dismiss: Option<Dismiss>,
+    pub(super) chosen: bool,
+    pub(super) index: usize,
+}
+
+impl Beside<'_> {
+    pub(super) fn arrange(self, row: &Row, shape: Shape, cx: &App) -> AnyElement {
+        match shape {
+            Shape::Two => self.two(row, cx),
+            Shape::Wide | Shape::Line => self.line(row, shape == Shape::Wide, cx),
+        }
+    }
+
+    fn face(&self, row: &Row, size: f32) -> impl gpui::IntoElement + use<> {
+        faces::avatar(self.faces, row.face(), row.address.as_deref()).with_size(px(size))
+    }
+
+    /// Everything in columns, so that the eye can run down one of them.
+    fn line(self, row: &Row, wide: bool, cx: &App) -> AnyElement {
+        let face = self.face(row, 24.);
+        let written = if wide {
+            words(row, self.excerpt, cx)
+        } else {
+            subject(row).flex_1().into_any_element()
+        };
+        let index = self.index;
+        let chosen = self.chosen;
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap_2p5()
+            .child(unread_mark(row.unread > 0, cx))
+            .child(face)
+            .child(
+                sender(row)
+                    .flex_none()
+                    .w(relative(0.16))
+                    .min_w(px(124.))
+                    .max_w(px(200.)),
+            )
+            .child(written)
+            .children(
+                self.dismiss
+                    .map(|dismiss| dismiss_button(row, dismiss, chosen, index)),
+            )
+            .child(marks(row, cx))
+            .children(self.due.map(|due| due_tag(due, cx)))
+            .children(
+                self.account
+                    .filter(|_| wide)
+                    .map(|account| small("account", account, cx).w(px(56.)).truncate()),
+            )
+            .child(small("received", self.received, cx).w(px(60.)).text_right())
+            .into_any_element()
+    }
+
+    /// Who, when and until when; and below it, what about.
+    fn two(self, row: &Row, cx: &App) -> AnyElement {
+        let line = || div().flex().items_center().gap_2();
+        let face = self.face(row, 34.);
+        let index = self.index;
+        let chosen = self.chosen;
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(unread_mark(row.unread > 0, cx))
+            .child(face)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        line()
+                            .h(px(22.))
+                            .child(sender(row).flex_1())
+                            .children(self.due.map(|due| due_tag(due, cx)))
+                            .children(self.account.map(|account| small("account", account, cx)))
+                            .child(small("received", self.received, cx)),
+                    )
+                    .child(
+                        line()
+                            .h(px(20.))
+                            .child(words(row, self.excerpt, cx))
+                            .children(
+                                self.dismiss
+                                    .map(|dismiss| dismiss_button(row, dismiss, chosen, index)),
+                            )
+                            .child(marks(row, cx)),
+                    ),
+            )
+            .into_any_element()
+    }
+}
+
+/// The subject, and the beginning of the text where enough of it fits beside that: the next
+/// line is out of sight.
+fn words(row: &Row, excerpt: Option<&BodyExcerpt>, cx: &App) -> AnyElement {
+    div()
+        .flex_1()
+        .min_w_0()
+        .h(px(20.))
+        .flex()
+        .flex_wrap()
+        .gap_x_2()
+        .overflow_hidden()
+        .child(subject(row).flex_none().max_w_full())
+        .child(snippet(row, excerpt, cx).min_w(px(80.)))
+        .into_any_element()
+}
+
+/// The heading of a section, in a column beside its rows.
+pub(super) fn margin(heading: Option<String>, attention: bool, cx: &App) -> gpui::Div {
+    div()
+        .w(px(124.))
+        .flex_none()
+        .pl_3()
+        .children(heading.map(|heading| {
+            Label::new(heading)
+                .text_xs()
+                .font_semibold()
+                .truncate()
+                .when(!attention, |title| {
+                    title.text_color(cx.theme().muted_foreground)
+                })
+        }))
+}
+
+/// Lay out the rows anew. The open row, or else the first one in sight, stays where it is; a list
+/// that shows its beginning goes on showing it.
+pub fn reshape(
+    list: &mut ListState<Rows>,
+    shape: Shape,
+    open: Option<&Row>,
+    window: &mut Window,
+    cx: &mut Context<ListState<Rows>>,
+) {
+    if list.delegate().shape == shape {
+        return;
+    }
+    let rows = list.delegate();
+    let lead = list.selected_index().and_then(|place| rows.row(place));
+    let open = open.or(lead);
+    let mut offset = list.scroll_handle().offset();
+    let height = list.scroll_handle().bounds().size.height;
+    let seen = open.and_then(|open| {
+        let (row, y) = rows.positions().find(|(row, _)| row.same_group(open))?;
+        let top = y + offset.y;
+        (top >= px(0.) && top < height).then(|| (row.clone(), -top))
+    });
+    let place = open
+        .filter(|_| seen.is_some())
+        .and_then(|open| rows.place(open));
+    let kept = if offset.y < px(0.) {
+        seen.or_else(|| rows.anchor(offset.y))
+    } else {
+        None
+    };
+    list.delegate_mut().shape = shape;
+    if let Some(y) = kept.and_then(|kept| list.delegate().anchored_offset(kept, &[].into())) {
+        offset.y = y.min(px(0.));
+        list.scroll_handle().set_offset(offset);
+    }
+    if let Some(place) = place {
+        list.scroll_to_item(place, ScrollStrategy::Nearest, window, cx);
+    }
+    cx.notify();
+}

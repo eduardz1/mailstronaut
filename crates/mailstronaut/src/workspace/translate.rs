@@ -131,46 +131,40 @@ impl Workspace {
                 }))
         };
         let workspace = cx.entity().downgrade();
-        Some(
-            super::reader::notice(
-                AssetIcon::Languages,
-                cx.theme().muted_foreground,
-                cx.theme().muted,
-            )
-            .mb_3()
-            .child(
-                div()
-                    .id("message-language")
-                    .role(Role::Note)
-                    .aria_label(words.clone())
-                    .flex_1()
-                    .min_w_0()
-                    .child(Label::new(words).truncate().text_sm().font_medium()),
-            )
-            .child(button.ghost().small())
-            .when(!others.is_empty(), |view| {
-                view.child(
-                    Button::new("translate-other")
-                        .ghost()
-                        .small()
-                        .icon(AssetIcon::ChevronDown)
-                        .accessibility_label("Translate to another language")
-                        .tooltip("Translate to another language")
-                        .dropdown_menu(move |menu, _, _| {
-                            others.iter().fold(menu, |menu, to| {
-                                let (workspace, to) = (workspace.clone(), to.clone());
-                                menu.item(PopupMenuItem::new(name(&to).to_owned()).on_click(
-                                    move |_, window, cx| {
-                                        _ = workspace.update(cx, |this, cx| {
-                                            this.translate_to(&to, window, cx);
-                                        });
-                                    },
-                                ))
-                            })
-                        }),
-                )
-            }),
-        )
+        Some(super::reader::notice(
+            AssetIcon::Languages,
+            cx.theme().muted_foreground,
+            cx.theme().muted,
+            div()
+                .id("message-language")
+                .role(Role::Note)
+                .aria_label(words.clone())
+                .child(Label::new(words).text_sm().font_medium()),
+            div()
+                .child(button.ghost().small())
+                .when(!others.is_empty(), |view| {
+                    view.child(
+                        Button::new("translate-other")
+                            .ghost()
+                            .small()
+                            .icon(AssetIcon::ChevronDown)
+                            .accessibility_label("Translate to another language")
+                            .tooltip("Translate to another language")
+                            .dropdown_menu(move |menu, _, _| {
+                                others.iter().fold(menu, |menu, to| {
+                                    let (workspace, to) = (workspace.clone(), to.clone());
+                                    menu.item(PopupMenuItem::new(name(&to).to_owned()).on_click(
+                                        move |_, window, cx| {
+                                            _ = workspace.update(cx, |this, cx| {
+                                                this.translate_to(&to, window, cx);
+                                            });
+                                        },
+                                    ))
+                                })
+                            }),
+                    )
+                }),
+        ))
     }
 
     /// Alt+T: read the message in the other language, and back.
