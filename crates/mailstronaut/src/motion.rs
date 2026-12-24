@@ -3,17 +3,59 @@
 //! Everything here ends by itself and then asks for no more frames. Kit reads from the desktop
 //! whether motion should be reduced, and then all of it is where it ends from the start.
 
-use std::time::Duration;
+use std::{
+    fmt::Debug,
+    ops::{Add, Mul, Sub},
+    time::Duration,
+};
 
+use gpui::component::animation::cubic_bezier;
 use gpui::{
-    Animation, AnimationElement, AnimationExt as _, AnyElement, App, ElementId, IntoElement,
-    Pixels, SpringConfig, SpringState, Styled, Window, px,
+    Animation, AnimationElement, AnimationExt as _, AnyElement, App, Bounds, ElementId,
+    IntoElement, Pixels, SpringConfig, SpringState, Styled, Window, point, px, size,
 };
 
 /// Something that comes, or goes somewhere else.
 pub const LONG: Duration = Duration::from_millis(250);
 /// Something that goes. It is out of the way before the rest has taken its place.
 pub const SHORT: Duration = Duration::from_millis(150);
+
+/// A message that was sent. It has the whole window to cross and holds up nothing.
+pub const FOLD: Duration = Duration::from_millis(420);
+
+/// Set down with care: it gets under way within a few frames, and takes its time to arrive.
+pub fn folding(progress: f32) -> f32 {
+    cubic_bezier(0.3, 0., 0.1, 1.)(progress)
+}
+
+/// How much is done of what goes on between two moments of a longer motion.
+pub fn part(progress: f32, from: f32, to: f32) -> f32 {
+    ((progress - from) / (to - from)).clamp(0., 1.)
+}
+
+/// Where something is on its way from one place to another.
+pub fn between<T>(from: Bounds<T>, to: Bounds<T>, progress: f32) -> Bounds<T>
+where
+    T: Copy
+        + Debug
+        + Default
+        + PartialEq
+        + Add<Output = T>
+        + Sub<Output = T>
+        + Mul<f32, Output = T>,
+{
+    let mix = |from: T, to: T| from + (to - from) * progress;
+    Bounds::new(
+        point(
+            mix(from.origin.x, to.origin.x),
+            mix(from.origin.y, to.origin.y),
+        ),
+        size(
+            mix(from.size.width, to.size.width),
+            mix(from.size.height, to.size.height),
+        ),
+    )
+}
 
 /// Fast at first, and slow where it ends.
 pub fn settle(progress: f32) -> f32 {

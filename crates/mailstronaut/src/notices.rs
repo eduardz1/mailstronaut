@@ -5,8 +5,8 @@ use gpui::component::{
     notification::{Notification, NotificationType},
 };
 use gpui::{
-    App, InteractiveElement as _, IntoElement as _, ParentElement as _, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div,
+    AnyElement, App, InteractiveElement as _, IntoElement as _, ParentElement as _, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 
 /// What the reader is doing is told one notice at a time.
@@ -18,19 +18,21 @@ pub fn notice(
     text: impl Into<SharedString>,
 ) -> Notification {
     let text = text.into();
-    let notice = Notification::new().content(move |_, _, _| {
-        div()
-            .id("notice")
-            .role(Role::Alert)
-            .aria_label(text.clone())
-            .text_sm()
-            .child(text.clone())
-            .into_any_element()
-    });
+    let notice = Notification::new().content(move |_, _, _| words(text.clone()));
     match kind.into() {
         Some(kind) => notice.with_type(kind),
         None => notice,
     }
+}
+
+pub fn words(text: SharedString) -> AnyElement {
+    div()
+        .id("notice")
+        .role(Role::Alert)
+        .aria_label(text.clone())
+        .text_sm()
+        .child(text)
+        .into_any_element()
 }
 
 /// Say that something went well.

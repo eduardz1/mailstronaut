@@ -227,6 +227,9 @@ impl Composer {
     }
 
     pub(super) fn edited(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.activity == Activity::Leaving {
+            return;
+        }
         let (to, cc, bcc, subject, body) = (
             self.to.read(cx).value().to_string(),
             self.cc.read(cx).value().to_string(),
@@ -322,6 +325,10 @@ impl Composer {
         };
         if self.busy() {
             return;
+        }
+        if self.activity == Activity::Leaving {
+            self.draft = None;
+            self.sheet.left = None;
         }
         self.autosave.cancel();
         self.generation = self.generation.wrapping_add(1);

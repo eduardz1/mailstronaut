@@ -383,7 +383,11 @@ impl Render for Workspace {
         let foreground = cx.theme().foreground;
         let layout = Layout::of(window);
         let still = cx.reduce_motion();
-        if self.shift.follow(layout, window.viewport_size(), still) {
+        let answering = self.answering(cx);
+        if self
+            .shift
+            .follow(layout, window.viewport_size(), answering, still)
+        {
             self.entrance.end();
         }
         if self.shift.before().is_some() {
@@ -406,6 +410,15 @@ impl Render for Workspace {
             let folders = self.folders_pane(before, window, cx).into_any_element();
             self.shift.left(Pane::Folders, folders)
         });
+        let sent = (self.view != View::Compose)
+            .then(|| {
+                self.composer
+                    .update(cx, |composer, cx| composer.leaving(window, cx))
+            })
+            .flatten();
+        if sent.is_some() {
+            window.request_animation_frame();
+        }
         Self::with_actions(div(), cx)
             .size_full()
             .key_context("Mailstronaut")
@@ -449,6 +462,6 @@ impl Render for Workspace {
             )
             .children(self.status_line(cx))
             .children(self.parting(window, cx))
-            .children(self.departure(cx))
+            .children(sent)
     }
 }
