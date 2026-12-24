@@ -12,11 +12,8 @@ use std::{
     time::Duration,
 };
 
-use gpui::component::{Sizable as _, avatar::Avatar};
-use gpui::{
-    IntoElement, ParentElement as _, Pixels, RenderImage, Styled as _, div,
-    prelude::FluentBuilder as _,
-};
+use gpui::component::{Sizable as _, StyledExt as _, avatar::Avatar};
+use gpui::{App, IntoElement, ParentElement as _, Pixels, RenderImage, Styled as _, div};
 use image::RgbaImage;
 use mailstronaut_mail::{
     faces::{Directory, Unavailable, key},
@@ -205,28 +202,44 @@ pub fn avatar(
     name: &str,
     address: Option<&str>,
     size: Pixels,
+    cx: &App,
 ) -> impl IntoElement + use<> {
-    let avatar = Avatar::new()
-        .name(crate::mailbox::face(name))
-        .with_size(size);
+    let name = crate::mailbox::face(name);
     let picture = faces
         .zip(address)
         .and_then(|(faces, address)| faces.picture(address));
-    let drawn = picture.is_none();
-    div()
-        .flex_none()
+    let place = div().flex_none().size(size);
+    if let Some(picture) = picture {
+        return place.child(Avatar::new().name(name).with_size(size).src(picture));
+    }
+    // Kit draws initials too, but in colours of its own.
+    let (behind, ink) = crate::look::face(&name, cx);
+    place
         .relative()
-        .size(size)
-        .child(match picture {
-            Some(picture) => avatar.src(picture),
-            None => avatar,
-        })
-        .when(drawn, |view| {
-            view.children(
-                crate::look::sunlit()
-                    .map(|light| div().absolute().inset_0().rounded_full().bg(light)),
-            )
-        })
+        .rounded_full()
+        .bg(behind)
+        .shadow(vec![crate::look::lying(cx)])
+        .children(
+            crate::look::sunlit().map(|light| div().absolute().inset_0().rounded_full().bg(light)),
+        )
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(size * 0.38)
+        .line_height(size)
+        .font_medium()
+        .text_color(ink)
+        .child(initials(&name))
+}
+
+/// The first letters of the first two words, or of the only one.
+fn initials(name: &str) -> String {
+    let words = name.split(' ').filter_map(|word| word.chars().next());
+    let mut letters: String = words.take(2).collect();
+    if letters.chars().count() < 2 {
+        letters = name.chars().take(2).collect();
+    }
+    letters.to_uppercase()
 }
 
 /// A picture as GPUI wants it: small, and blue first.

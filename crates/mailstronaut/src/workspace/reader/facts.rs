@@ -109,6 +109,7 @@ impl Workspace {
                 &row.sender,
                 row.address.as_deref(),
                 px(24.),
+                cx,
             ))
             .child(
                 Label::new(row.sender.clone())
@@ -187,6 +188,7 @@ impl Workspace {
                         &row.sender,
                         row.address.as_deref(),
                         px(38.),
+                        cx,
                     ))
                     .child(
                         div()
@@ -281,6 +283,7 @@ impl Workspace {
                                 &member.sender,
                                 member.address.as_deref(),
                                 px(24.),
+                                cx,
                             )),
                     )
                     .child(
@@ -417,7 +420,13 @@ impl Workspace {
             .flex()
             .items_center()
             .gap_2()
-            .child(faces::avatar(Some(&self.faces), sender, address, px(24.)))
+            .child(faces::avatar(
+                Some(&self.faces),
+                sender,
+                address,
+                px(24.),
+                cx,
+            ))
             .child(
                 div()
                     .flex_1()
