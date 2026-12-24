@@ -228,6 +228,12 @@ impl Preferences {
         self.editable() || self.unwritten()
     }
 
+    /// Whether there is no account yet, and nothing in the way of the first.
+    pub fn first_account(&self) -> bool {
+        let config = self.snapshot.config.as_ref();
+        config.is_none_or(|config| config.accounts.is_empty()) && self.takes_accounts()
+    }
+
     pub fn dirty(&self) -> bool {
         self.initial != self.draft
     }

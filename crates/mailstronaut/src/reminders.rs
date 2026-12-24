@@ -11,14 +11,13 @@ pub mod desktop;
 
 use std::sync::Arc;
 
-use gpui::assets::IconName as AssetIcon;
 use gpui::base::StyledExt as _;
 use gpui::component::{
-    ActiveTheme as _, Disableable as _, Icon, Sizable as _, WindowExt as _,
+    ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _,
     alert::Alert,
     button::{Button, ButtonVariants as _},
     date_picker::{DatePicker, DatePickerState, DateTime},
-    empty::{Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle},
+    empty::{Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle},
     label::Label,
     tag::Tag,
     time_field::TimePrecision,
@@ -403,7 +402,6 @@ impl Render for Reminders {
             .id("reminder-list")
             .size_full()
             .overflow_y_scroll()
-            .bg(cx.theme().sidebar)
             .p_5()
             .flex()
             .flex_col()
@@ -427,11 +425,7 @@ impl Render for Reminders {
                 view.child(
                     Empty::new().header(
                         EmptyHeader::new()
-                            .media(
-                                EmptyMedia::new()
-                                    .with_variant(EmptyMediaVariant::Icon)
-                                    .child(Icon::new(AssetIcon::AlarmClock)),
-                            )
+                            .media(EmptyMedia::new().child(crate::scene::Scene::Clear))
                             .title(EmptyTitle::new().child("No reminders"))
                             .description(
                                 EmptyDescription::new()

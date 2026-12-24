@@ -5,7 +5,7 @@ use gpui::base::{SelectionKey, StyledExt};
 use gpui::component::{
     ActiveTheme as _, Icon, IndexPath, Sizable as _,
     button::{Button, ButtonVariants as _},
-    empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle},
+    empty::{Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle},
     label::Label,
     list::{ListDelegate, ListItem, ListState},
     menu::ContextMenuExt as _,
@@ -21,6 +21,7 @@ use super::{
     dates::{due_label, mailbox_today, short_date},
     shape::{Beside, margin},
 };
+use crate::scene::Scene;
 
 fn show_all_button(show_all: super::ShowAll) -> Button {
     Button::new("show-all-priority")
@@ -220,8 +221,16 @@ impl ListDelegate for Rows {
     ) -> impl IntoElement {
         let relating = self.searching && self.relating;
         let incomplete = self.searching && self.indexing_words;
+        let scene = if self.searching {
+            Scene::Search
+        } else if self.has_accounts && !self.fetching {
+            Scene::Clear
+        } else {
+            Scene::Launch
+        };
         Empty::new().header(
             EmptyHeader::new()
+                .media(EmptyMedia::new().child(scene))
                 .title(EmptyTitle::new().child(if relating || incomplete {
                     "Still searching"
                 } else if self.searching {

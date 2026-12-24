@@ -116,6 +116,13 @@ impl Workspace {
                 self.finish_sync(&account);
             }
         }
+        // An empty list says that mail is on the way only while it is.
+        let over = self.sync.running.is_empty();
+        self.list.update(cx, |list, cx| {
+            if over && std::mem::take(&mut list.delegate_mut().fetching) {
+                cx.notify();
+            }
+        });
         cx.notify();
     }
 
