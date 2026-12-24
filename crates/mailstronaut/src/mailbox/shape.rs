@@ -78,13 +78,13 @@ impl Beside<'_> {
         }
     }
 
-    fn face(&self, row: &Row, size: f32) -> impl gpui::IntoElement + use<> {
-        faces::avatar(self.faces, row.face(), row.address.as_deref(), px(size))
+    fn face(&self, row: &Row, size: f32, cx: &App) -> impl gpui::IntoElement + use<> {
+        faces::avatar(self.faces, row.face(), row.address.as_deref(), px(size), cx)
     }
 
     /// Everything in columns, so that the eye can run down one of them.
     fn line(self, row: &Row, wide: bool, cx: &App) -> AnyElement {
-        let face = self.face(row, 24.);
+        let face = self.face(row, 24., cx);
         let index = self.index;
         let count = small("messages", row.messages.to_string(), cx).into_any_element();
         // Beside an open message the subject needs all the room there is.
@@ -145,7 +145,7 @@ impl Beside<'_> {
     /// Who, when and until when; and below it, what about.
     fn two(self, row: &Row, cx: &App) -> AnyElement {
         let line = || div().flex().items_center().gap_2();
-        let face = self.face(row, 34.);
+        let face = self.face(row, 34., cx);
         let index = self.index;
         let count = Tag::secondary()
             .small()

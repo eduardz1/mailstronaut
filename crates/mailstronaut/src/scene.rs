@@ -1,12 +1,11 @@
 //! Small drawings for places with nothing in them. The files in `assets/scenes` have shapes and
-//! no colours; the style sheet beside them that suits the theme is put in when one is drawn.
+//! no colours; a style sheet with those of the theme is put in when one is drawn.
 
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, PoisonError},
 };
 
-use gpui::component::ActiveTheme as _;
 use gpui::{
     App, IntoElement, ParentElement as _, RenderImage, RenderOnce, Styled as _, Window, div, img,
     px,
@@ -48,17 +47,17 @@ impl Scene {
     }
 
     /// Drawn for exactly the pixels it covers, so that thin lines stay clean, and kept.
-    fn pictures(self, dark: bool, height: u32) -> [Arc<RenderImage>; 2] {
-        type Drawn = HashMap<(Scene, bool, u32), [Arc<RenderImage>; 2]>;
+    fn pictures(self, style: String, height: u32) -> [Arc<RenderImage>; 2] {
+        type Drawn = HashMap<(Scene, String, u32), [Arc<RenderImage>; 2]>;
         static DRAWN: Mutex<Option<Drawn>> = Mutex::new(None);
         DRAWN
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get_or_insert_default()
-            .entry((self, dark, height))
-            .or_insert_with(|| {
+            .entry((self, style, height))
+            .or_insert_with_key(|(_, style, _)| {
                 self.layers().map(|layer| {
-                    let pixels = draw(&coloured(layer, dark), height).unwrap_or_default();
+                    let pixels = draw(&coloured(layer, style), height).unwrap_or_default();
                     Arc::new(RenderImage::new([image::Frame::new(pixels)]))
                 })
             })
@@ -80,12 +79,7 @@ fn draw(drawing: &str, height: u32) -> Option<image::RgbaImage> {
     image::RgbaImage::from_raw(pixels.width(), pixels.height(), bytes.collect())
 }
 
-fn coloured(drawing: &str, dark: bool) -> String {
-    let style = if dark {
-        include_str!("../../../assets/scenes/dark.css")
-    } else {
-        include_str!("../../../assets/scenes/light.css")
-    };
+fn coloured(drawing: &str, style: &str) -> String {
     drawing.replacen("<defs/>", &format!("<style>{style}</style>"), 1)
 }
 
@@ -100,7 +94,7 @@ impl RenderOnce for Scene {
             reason = "A few hundred pixels."
         )]
         let pixels = (height.as_f32() * window.scale_factor()).round() as u32;
-        let [far, near] = self.pictures(cx.theme().mode.is_dark(), pixels);
+        let [far, near] = self.pictures(crate::look::scene(cx), pixels);
         let layer = |id: &'static str, from, picture| {
             let picture = div().size_full().child(img(picture).size_full());
             div().absolute().inset_0().child(arrive(id, from, picture))
@@ -123,8 +117,8 @@ mod tests {
     fn every_scene_can_be_drawn_in_both_themes() {
         for scene in [Scene::Drift, Scene::Clear, Scene::Search, Scene::Launch] {
             for layer in scene.layers() {
-                for dark in [false, true] {
-                    let picture = draw(&coloured(layer, dark), 80).expect("a drawing");
+                for style in crate::look::scenes() {
+                    let picture = draw(&coloured(layer, &style), 80).expect("a drawing");
                     assert_eq!(picture.dimensions(), (128, 80));
                     let coloured = |pixel: &image::Rgba<u8>| pixel[3] > 0 && pixel[0] > 0;
                     assert!(picture.pixels().any(coloured));

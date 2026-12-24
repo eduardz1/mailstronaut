@@ -64,7 +64,9 @@ goes where there is room to spare, and nothing stands on top of a letter where h
   `aria_label`. Labels made by one line of code under the same parent have the same identity: give the
   row or the label an `.id(…)`, or a debug build stops and a release build leaves one of them out.
 - **Both themes.** Take colours from the theme, never as numbers. `look.rs` gives the theme its
-  surfaces, text, accent and corners, and is the only place with colours written out.
+  surfaces, text, accent and corners, and is the only place with colours written out. They are those of
+  Kanagawa: Dragon in the dark, and the inks of Lotus on white in the light, where a yellow paper would
+  fill most of the window. A `Look` has the few colours to choose, and all others are mixed from them.
 - **Three weights of text.** What is read first (sender, subject) is dark, what goes with it is
   `muted_foreground`, and only something unread or a heading is bold.
 - **One main button in a view.** It is blue; the others are outlined or bare. While something is
@@ -85,14 +87,16 @@ of what.
 - **Light.** `look::sky` lies behind the folders, the bars and the sheets of the open message, never
   behind the list. The main button glows, and a chosen row has a light of its own that goes with the
   choice.
-- **A colour for each account** (`hues.rs`) stands beside its name, in the folders and in the rows. The
+- **A colour for each account** (`look::account`) stands beside its name, in the folders and in the rows. The
   letters or the name say the same without it.
+- **Initials** (`faces.rs`) lie on the row like a button: strongly coloured, lit from above and with a
+  shadow, so that they stand out from a chosen row too. A picture is shown as it is.
 - **A deadline** (`countdown.rs`) has a ring that closes over its last two weeks, and goes from amber to
   red with its tag. The line above the letter stays grey. The ring is not in the accessibility tree, as
   the words beside it say the same.
-- **Empty places** show a drawing from `assets/scenes`, which `scene.rs` colours for the theme. The
+- **Empty places** show a drawing from `assets/scenes`, which take their colours from `look::scene`. The
   drawings have no words in them.
-- **Motion** (`motion.rs`) ends within 250 ms, is fast at first and never makes anyone wait. Only opacity,
+- **Motion** (`motion.rs`) ends within 250 ms, or 420 ms for a letter that was sent, is fast at first and never makes anyone wait. Only opacity,
   colour and an offset change. What moves is a picture above parts that have their new places already
   and take the pointer and the keys.
 - **Rows** (`mailbox/glide.rs`) go on from place and speed when the list changes on the way. Kit's `List`
@@ -112,6 +116,10 @@ of what.
   picture has to be divided as the last was. What is inside a pane is not laid out again on the way: the
   pane is cut off where it ends for now. A pane that goes is seen until others have covered it. While a
   window is resized by hand, only panes that get another place do this.
+  They go to their places in the same way when an answer takes the room of the list or gives it back.
+- **A message that was sent** (`composer/leaving.rs`) folds down into the notice "Sent to …", with its
+  words fading on it. The mailbox is there at once and can be used. Kit slides a notice in from below,
+  so this one is not seen until the letter lies on its place.
 - **At rest no frame is drawn.** Whatever moves asks for frames only until it ends.
 - **Reduced motion** is a setting of the desktop, which Kit reads. What has a clock of its own, as the
   rows, the panes and the open message, asks `cx.reduce_motion()` by itself.
