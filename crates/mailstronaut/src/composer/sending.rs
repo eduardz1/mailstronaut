@@ -98,6 +98,7 @@ impl Composer {
         self.activity = Activity::SendingDraft;
         self.error = None;
         self.status = "Sending…".into();
+        self.sender.clone_from(&account.id);
         self.send_cancel = CancellationToken::new();
         let declaration = self.declaration.clone();
         let (access, cancel) = (self.access.clone(), self.send_cancel.clone());
@@ -187,6 +188,7 @@ impl Composer {
         self.activity = Activity::SubmittingQueued;
         self.error = None;
         self.status = "Sending…".into();
+        self.sender.clone_from(&account.id);
         self.send_cancel = CancellationToken::new();
         let declaration = self.declaration.clone();
         let (access, cancel, id) = (

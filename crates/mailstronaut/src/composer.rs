@@ -147,7 +147,9 @@ pub struct Composer {
     autosave: CancellationToken,
     /// When something was first typed that is not saved yet.
     unsaved_since: Option<Instant>,
-    /// Only the reader stops a message on its way, by asking for it.
+    /// The account of the message on its way.
+    sender: String,
+    /// Only the reader stops it: by asking for it, or by giving up the account.
     send_cancel: CancellationToken,
     activity: Activity,
     sheet: leaving::Sheet,
@@ -256,6 +258,7 @@ impl Composer {
             access,
             autosave: lifetime.child_token(),
             unsaved_since: None,
+            sender: String::new(),
             send_cancel: CancellationToken::new(),
             declaration: lifetime.child_token(),
             lifetime,
@@ -311,6 +314,10 @@ impl Composer {
         self.outgoing.clear();
         self.error = None;
         self.status = "".into();
+        let address = |config: &Config| Some(config.account(&self.sender)?.address.clone());
+        if self.config.as_deref().and_then(address) != address(config) {
+            self.send_cancel.cancel();
+        }
         self.config = Some(config.clone());
         self.load_spelling(&config.spelling, cx);
         self.store = store;
