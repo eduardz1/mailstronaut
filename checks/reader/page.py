@@ -154,6 +154,16 @@ with App(watch) as app:
     wait("nothing of the message before", lambda: not colour(*YELLOW), 2)
     say("no message shows a part of another one")
 
+    # Light words on a picture that is left out have something dark behind them.
+    sky = f"<div style='background:url({web}/sky) center/cover;padding:40px'><h1 style='color:#fff'>Sale</h1></div>"
+    deliver("work", "Epsilon <epsilon@example.test>", "Page epsilon", "Plain words of epsilon.", html=sky)
+    app.click("Page epsilon", ROW)
+    app.page("Plain words of epsilon.")
+    wait("a surface in place of the picture", lambda: colour(75, 83, 98))
+    app.find("Load images", BUTTON)
+    app.picture("behind")
+    say("words on a picture that is left out stay readable")
+
     # Asked for its pictures, the application still leaves this computer and its network alone.
     show("alpha", GREEN)
     app.click("Load images", BUTTON)

@@ -1,5 +1,6 @@
 //! Draws the HTML of a message. It opens no files and fetches nothing.
 
+mod backdrops;
 mod fonts;
 mod links;
 mod night;
@@ -139,6 +140,7 @@ fn sanitize(input: &str, images: Arc<resources::Images>) -> Result<String, Error
             "width",
             "height",
             "bgcolor",
+            "background",
             "border",
             "cellpadding",
             "cellspacing",
