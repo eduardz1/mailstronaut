@@ -8,7 +8,7 @@ use mailstronaut_core::{store::reminders::Reminder, worker::Handle};
 use tokio::{runtime::Runtime, sync::Notify};
 use tokio_util::sync::CancellationToken;
 
-use super::service::{Service, Update};
+use super::service::{Desktop, Service, Update};
 
 pub struct Session {
     runtime: Arc<Runtime>,
@@ -16,6 +16,7 @@ pub struct Session {
     service: Option<Service>,
     generation: u64,
     wake: Arc<Notify>,
+    desktop: Desktop,
     pub(super) records: Vec<Reminder>,
     /// Why the desktop did not show a notification.
     pub(super) status: String,
@@ -39,6 +40,7 @@ impl Session {
             service: None,
             generation: 0,
             wake: Arc::default(),
+            desktop: Desktop::default(),
             records: Vec::new(),
             status: String::new(),
             error: None,
@@ -65,6 +67,7 @@ impl Session {
             store,
             config.clone(),
             self.wake.clone(),
+            self.desktop.clone(),
             &self.lifetime,
         );
         self.service = Some(service);

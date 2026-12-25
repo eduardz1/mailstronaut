@@ -242,7 +242,8 @@ impl Workspace {
             _ = this.update_in(cx, |this, window, cx| {
                 this.refresh_rows(window, cx);
                 if late {
-                    this.status = "Too late to undo: the server already has this change.".into();
+                    let text = "Too late to undo: the server already has this change.";
+                    crate::notices::say(text, window, cx);
                 }
                 cx.notify();
             });

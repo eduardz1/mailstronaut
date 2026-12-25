@@ -28,7 +28,7 @@ fn the_scheduler_reports_new_reminders_without_a_window() {
         let handle = owner.handle();
         let config = serde_json::from_value(serde_json::json!({"schemaVersion":1,"accounts":[{"id":"a","provider":"icloud","address":"a@example.test","displayName":"A","userName":"a","auth":{"kind":"password","secretRef":"a"}}]})).expect("config");
         let wake = Arc::new(Notify::new());
-        let (service, mut updates) = super::service::Service::start(runtime.handle(), handle.clone(), Arc::new(config), wake.clone(), &CancellationToken::new());
+        let (service, mut updates) = super::service::Service::start(runtime.handle(), handle.clone(), Arc::new(config), wake.clone(), super::service::Desktop::default(), &CancellationToken::new());
         let mut has_message = async || match updates.recv().await.expect("service alive") {
             Update::Current(records, _) => records.iter().any(|record| record.message == message),
             _ => false,
@@ -70,6 +70,7 @@ async fn reminder_engine_stops_when_its_update_consumer_stalls() {
         owner.handle(),
         Arc::new(config),
         Arc::new(Notify::new()),
+        super::service::Desktop::default(),
         updates,
         cancel.clone(),
     ));

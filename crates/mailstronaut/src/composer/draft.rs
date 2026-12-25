@@ -185,6 +185,25 @@ impl Composer {
             .cloned()
     }
 
+    /// Whether there is nothing in it but what every new message has.
+    pub(super) fn blank(&self, draft: &Draft) -> bool {
+        let content = &draft.content;
+        let signature = self.account(&draft.account);
+        let signature = signature.and_then(|account| account.signature);
+        [
+            &content.to,
+            &content.cc,
+            &content.bcc,
+            &content.subject,
+            &content.quote,
+        ]
+        .iter()
+        .all(|text| text.is_empty())
+            && content.in_reply_to.is_none()
+            && content.body == reply::with_signature("", signature.as_deref())
+            && self.untouched(draft)
+    }
+
     pub(super) const fn untouched(&self, draft: &Draft) -> bool {
         self.saved_revision == 0 && draft.revision == 1
     }
@@ -293,6 +312,10 @@ impl Composer {
             (self.autosave.clone(), draft.revision, self.generation);
         let since = self.unsaved_since.get_or_insert_with(Instant::now);
         let delay = AUTOSAVE_DELAY.min(AUTOSAVE_LATEST.saturating_sub(since.elapsed()));
+        if delay.is_zero() {
+            // What is typed from here on waits for the next save.
+            *since = Instant::now();
+        }
         let job = self.runtime.spawn(async move {
             cancel
                 .run_until_cancelled(tokio::time::sleep(delay))

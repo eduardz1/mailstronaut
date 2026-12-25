@@ -219,10 +219,13 @@ impl Workspace {
                 match result {
                     Ok(Ok(())) => {}
                     Ok(Err(error)) => {
-                        this.status = error.to_string();
+                        crate::notices::complain(error.to_string(), window, cx);
                         this.show_mark(&shown, flag, !desired);
                     }
-                    Err(_) => this.status = "Unable to save the message's state.".into(),
+                    Err(_) => {
+                        let text = "Unable to save the message's state.";
+                        crate::notices::complain(text, window, cx);
+                    }
                 }
                 this.refresh_rows(window, cx);
                 this.open

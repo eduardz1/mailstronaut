@@ -56,6 +56,22 @@ with App() as app:
     say("a message goes out in the name that is chosen")
     app.gone("Message body")
 
+    app.open("Seminars", "Dear colleagues")
+    key("alt", "r")
+    app.click("Write on a full page")
+    app.click("Sending identity")
+    app.click("home@example.test")
+    time.sleep(1)
+    app.focus("Message body")
+    write("Good.")
+    key("ctrl", "Return")
+    message = sent()
+    assert "home@example.test" in message["From"] and message["Subject"].startswith("Re: Seminar"), message.as_string()
+    assert "Dear colleagues" in message.get_body(("plain",)).get_content(), message.as_string()
+    say("an answer in another name is still an answer")
+    app.gone("Message body")
+    key("Escape")
+
     for number in (1, 2):
         compose("refused@elsewhere.test", f"Refused {number}", "Hello.")
         key("ctrl", "Return")
