@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use async_imap::{
     Client, Session,
-    imap_proto::{Capability, MailboxDatum, Response, Status},
+    imap_proto::{Capability, Response, Status},
 };
 use mailstronaut_config::{Endpoint, Sasl, Security, Tls};
 use secrecy::{ExposeSecret as _, SecretString};
@@ -15,6 +15,8 @@ use tokio::{
 };
 use tokio_rustls::TlsConnector;
 use tokio_util::sync::CancellationToken;
+
+mod answers;
 
 mod read;
 pub use read::{Folder, MAX_BATCH, MAX_ORIGINAL, MAX_SPAN, MessageData, Metadata};
@@ -410,34 +412,6 @@ async fn capabilities<T: AsyncRead + AsyncWrite + Unpin + fmt::Debug + Send>(
         return Err(Error::Protocol);
     }
     Ok(capabilities)
-}
-/// The library takes a refused search for one that found nothing, and mail that was not found
-/// is taken for deleted. So the answer is read here, to its end.
-async fn uid_search(
-    session: &mut Session<Wire>,
-    query: &str,
-) -> Result<BTreeSet<core::num::NonZeroU32>, Error> {
-    let asked = session
-        .run_command(format!("UID SEARCH {query}"))
-        .await
-        .map_err(protocol_error)?;
-    let mut found = BTreeSet::new();
-    loop {
-        let answer = session.read_response().await.map_err(|_| Error::Network)?;
-        match answer.ok_or(Error::Disconnected)?.parsed() {
-            Response::MailboxData(MailboxDatum::Search(uids)) => {
-                found.extend(uids.iter().copied().filter_map(core::num::NonZeroU32::new));
-            }
-            Response::Done { tag, status, .. } if *tag == asked => {
-                return match status {
-                    Status::Ok => Ok(found),
-                    Status::No => Err(Error::Refused),
-                    _ => Err(Error::Protocol),
-                };
-            }
-            _ => {}
-        }
-    }
 }
 fn protocol_capability_name(value: &Capability<'_>) -> String {
     match value {

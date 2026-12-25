@@ -6,12 +6,15 @@ use core::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-use async_imap::types::{Fetch, Flag, NameAttribute};
+use async_imap::imap_proto::{MailboxDatum, NameAttribute, Response};
 use chrono::NaiveDate;
-use futures_util::TryStreamExt as _;
 use tokio_util::sync::CancellationToken;
 
-use super::{Connection, Error, limited, protocol_error, uid_search, within};
+use super::{
+    Connection, Error, OPERATION_TIMEOUT,
+    answers::{self, Item},
+    limited,
+};
 
 /// Maximum original accepted by the MIME/store boundary, in bytes.
 pub const MAX_ORIGINAL: u32 = 32 * 1024 * 1024;
@@ -68,34 +71,35 @@ impl Connection {
     /// name cannot be sent back is left out: the others still have mail.
     ///
     /// # Errors
-    /// Returns a redacted protocol/limit error and drops the connection.
+    /// Returns a redacted protocol/limit error and drops the connection, unless the server only
+    /// refused. There is always an inbox, so that a list of nothing is no list.
     pub async fn folders(&mut self, cancel: &CancellationToken) -> Result<Vec<Folder>, Error> {
         let mut session = self.session.take().ok_or(Error::Disconnected)?;
-        let folders = limited(cancel, async {
-            let mut names = session
-                .list(Some(""), Some("*"))
-                .await
-                .map_err(protocol_error)?;
-            let mut result = Vec::new();
-            while let Some(name) = names.try_next().await.map_err(protocol_error)? {
-                if result.len() >= 4096 || name.attributes().len() > 64 {
-                    return Err(Error::ResponseLimit);
-                }
-                let wire_name = unquoted(name.name());
-                if validate_mailbox(&wire_name).is_err() {
-                    continue;
-                }
-                result.push(Folder {
+        let mut folders = Vec::new();
+        let command = "LIST \"\" \"*\"".to_owned();
+        let listing = answers::ask(&mut session, command, OPERATION_TIMEOUT, |answer| {
+            let Response::MailboxData(MailboxDatum::List(entry)) = answer else {
+                return Ok(());
+            };
+            if folders.len() >= 4096 || entry.name_attributes.len() > 64 {
+                return Err(Error::ResponseLimit);
+            }
+            let wire_name = unquoted(&entry.name);
+            if validate_mailbox(&wire_name).is_ok() {
+                folders.push(Folder {
                     wire_name,
-                    selectable: !name.attributes().contains(&NameAttribute::NoSelect),
-                    delimiter: name.delimiter().map(unquoted),
-                    attributes: name.attributes().iter().map(attribute).collect(),
+                    selectable: !entry.name_attributes.contains(&NameAttribute::NoSelect),
+                    delimiter: entry.delimiter.as_deref().map(unquoted),
+                    attributes: entry.name_attributes.iter().map(attribute).collect(),
                 });
             }
-            Ok(result)
-        })
-        .await?;
-        self.session = Some(session);
+            Ok(())
+        });
+        let listed = limited(cancel, listing).await;
+        self.keep(session, listed)?;
+        if folders.is_empty() {
+            return Err(Error::Refused);
+        }
         Ok(folders)
     }
 
@@ -110,21 +114,18 @@ impl Connection {
         cancel: &CancellationToken,
     ) -> Result<Option<NonZeroU32>, Error> {
         let mut session = self.session.take().ok_or(Error::Disconnected)?;
-        let found = limited(cancel, async {
-            let mut stream = session
-                .fetch(position.to_string(), "(UID)")
-                .await
-                .map_err(protocol_error)?;
-            let mut found = None;
-            while let Some(fetch) = stream.try_next().await.map_err(protocol_error)? {
-                if fetch.message == position.get() {
-                    found = fetch.uid.and_then(NonZeroU32::new).or(found);
-                }
+        let mut found = None;
+        let command = format!("FETCH {position} (UID)");
+        let limits = (1000, OPERATION_TIMEOUT);
+        let asked = answers::fetch(&mut session, command, limits, |item| {
+            if item.position == position.get() {
+                found = item.uid().or(found);
             }
-            Ok(found)
-        })
-        .await;
-        self.keep(session, found)
+            Ok(())
+        });
+        let asked = limited(cancel, asked).await;
+        self.keep(session, asked)?;
+        Ok(found)
     }
 
     /// Search a closed span of UIDs with at most [`MAX_SPAN`] messages, optionally restricted
@@ -154,7 +155,7 @@ impl Connection {
             ))
         );
         let mut session = self.session.take().ok_or(Error::Disconnected)?;
-        let found = limited(cancel, uid_search(&mut session, &query)).await;
+        let found = limited(cancel, answers::search(&mut session, &query)).await;
         let found = self.keep(session, found)?.into_iter();
         let found: Vec<_> = found.filter(|uid| (first..=last).contains(uid)).collect();
         if found.len() > MAX_SPAN {
@@ -168,7 +169,8 @@ impl Connection {
     /// metadata is unusable is left out rather than failing its whole batch.
     ///
     /// # Errors
-    /// Rejects invalid batches or malformed responses, which also drop the connection.
+    /// Rejects invalid batches or malformed responses, which also drop the connection. A server
+    /// that refuses only one of them refuses the batch.
     pub async fn metadata(
         &mut self,
         uids: &[NonZeroU32],
@@ -190,40 +192,26 @@ impl Connection {
             "(UID FLAGS RFC822.SIZE INTERNALDATE)"
         };
         let mut session = self.session.take().ok_or(Error::Disconnected)?;
-        let result = limited(cancel, async {
-            let mut stream = session
-                .uid_fetch(sequence, query)
-                .await
-                .map_err(protocol_error)?;
-            let mut result = BTreeMap::new();
-            let mut responses = 0;
-            while let Some(fetch) = stream.try_next().await.map_err(protocol_error)? {
-                responses += 1;
-                if responses > 1000 || fetch.body().is_some() {
-                    return Err(Error::ResponseLimit);
-                }
-                let Some(uid) = fetch
-                    .uid
-                    .and_then(NonZeroU32::new)
-                    .filter(|uid| ids.contains(uid))
-                else {
-                    continue;
-                };
-                // Servers may emit unrelated FLAGS-only updates; do not replace
-                // complete metadata with a partial unsolicited response.
-                if fetch.size.is_none() {
-                    continue;
-                }
-                // A repeated record carries the newer flags.
-                if let Ok(entry) = metadata(&fetch, gmail) {
-                    result.insert(uid, entry);
-                }
+        let mut result = BTreeMap::new();
+        let command = format!("UID FETCH {sequence} {query}");
+        let limits = (1000, OPERATION_TIMEOUT);
+        let asked = answers::fetch(&mut session, command, limits, |item| {
+            if item.section(None).is_some() {
+                return Err(Error::ResponseLimit);
             }
-            Ok(result.into_values().collect())
-        })
-        .await?;
-        self.session = Some(session);
-        Ok(result)
+            // Servers may emit unrelated FLAGS-only updates; do not replace complete metadata
+            // with a partial unsolicited response. A repeated record carries the newer flags.
+            if let Some(uid) = item.uid().filter(|uid| ids.contains(uid))
+                && item.size().is_some()
+                && let Ok(entry) = metadata(&item, gmail)
+            {
+                result.insert(uid, entry);
+            }
+            Ok(())
+        });
+        let asked = limited(cancel, asked).await;
+        self.keep(session, asked)?;
+        Ok(result.into_values().collect())
     }
 
     /// Fetch preflighted originals using BODY.PEEK[], never BODY[], in one round trip. An
@@ -271,34 +259,16 @@ impl Connection {
             .collect::<Vec<_>>()
             .join(",");
         let mut session = self.session.take().ok_or(Error::Disconnected)?;
-        let mut stream = limited(cancel, async {
-            session
-                .uid_fetch(sequence, query)
-                .await
-                .map_err(protocol_error)
-        })
-        .await?;
-        let mut unrelated = 0;
-        while let Some(fetch) = within(patience, cancel, async {
-            stream.try_next().await.map_err(protocol_error)
-        })
-        .await?
-        {
-            let Some(entry) = fetch
-                .uid
-                .and_then(NonZeroU32::new)
-                .and_then(|uid| wanted.get(&uid))
-            else {
-                unrelated += 1;
-                if unrelated > 1000 {
-                    return Err(Error::ResponseLimit);
-                }
-                continue;
+        let command = format!("UID FETCH {sequence} {query}");
+        let limits = (1000 + wanted.len(), patience);
+        let asked = answers::fetch(&mut session, command, limits, |item| {
+            let (Some(entry), Some(body)) = (
+                item.uid().and_then(|uid| wanted.get(&uid)),
+                item.section(None),
+            ) else {
+                return Ok(());
             };
-            let Some(body) = fetch.body() else {
-                continue;
-            };
-            let observed = metadata(&fetch, gmail)?;
+            let observed = metadata(&item, gmail)?;
             let size = u32::try_from(body.len())
                 .ok()
                 .filter(|size| *size <= MAX_ORIGINAL)
@@ -306,49 +276,36 @@ impl Connection {
             if observed.gmail_id != entry.gmail_id {
                 return Err(Error::Protocol);
             }
-            if arrived
-                .iter()
-                .all(|message| message.metadata.uid != entry.uid)
-            {
+            let known = |message: &MessageData| message.metadata.uid == entry.uid;
+            if !arrived.iter().any(known) {
                 arrived.push(MessageData {
                     metadata: Metadata { size, ..observed },
                     original: body.to_vec(),
                 });
             }
-        }
-        drop(stream);
-        self.session = Some(session);
-        Ok(())
+            Ok(())
+        });
+        let asked = cancel.run_until_cancelled(asked).await;
+        self.keep(session, asked.unwrap_or(Err(Error::Cancelled)))
     }
 }
 
-pub(super) fn metadata(fetch: &Fetch, gmail: bool) -> Result<Metadata, Error> {
-    let uid = fetch.uid.and_then(NonZeroU32::new).ok_or(Error::Protocol)?;
-    let size = fetch.size.ok_or(Error::Protocol)?;
-    let received_at = fetch.internal_date().ok_or(Error::Protocol)?.timestamp();
-    let seen = fetch.flags().any(|flag| flag == Flag::Seen);
-    let starred = fetch.flags().any(|flag| flag == Flag::Flagged);
-    let gmail_id = if gmail {
-        Some(
-            fetch
-                .gmail_msg_id()
-                .copied()
-                .and_then(NonZeroU64::new)
-                .ok_or(Error::Protocol)?,
-        )
-    } else {
-        None
-    };
+pub(super) fn metadata(item: &Item<'_>, gmail: bool) -> Result<Metadata, Error> {
+    let gmail_id = item.gmail_id().filter(|_| gmail);
+    if gmail && gmail_id.is_none() {
+        return Err(Error::Protocol);
+    }
     Ok(Metadata {
-        uid,
-        size,
-        received_at,
-        seen,
-        starred,
+        uid: item.uid().ok_or(Error::Protocol)?,
+        size: item.size().ok_or(Error::Protocol)?,
+        received_at: item.received_at().ok_or(Error::Protocol)?,
+        seen: item.has_flag("\\Seen"),
+        starred: item.has_flag("\\Flagged"),
         gmail_id,
     })
 }
-/// The library leaves a quoted name as it was sent, and quotes it again itself.
+
+/// The parser leaves a quoted name as it was sent, and the library quotes it again itself.
 fn unquoted(name: &str) -> String {
     let mut characters = name.chars();
     let mut result = String::with_capacity(name.len());

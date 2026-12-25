@@ -276,17 +276,10 @@ async fn window(
     // is awaited.
     let descending = uids.into_iter().rev().collect::<Vec<_>>();
     for batch in descending.chunks(imap::MAX_BATCH) {
-        let mut metadata = connection.metadata(batch, cancel).await?;
-        // The library does not say when a server refused. Not all of them can be gone.
-        if metadata.is_empty()
-            && let [newest, .., oldest] = batch
-            && !connection
-                .search(*oldest, *newest, None, cancel)
-                .await?
-                .is_empty()
-        {
-            return Err(imap::Error::Refused.into());
-        }
+        let (passed, batch): (Vec<_>, Vec<_>) =
+            (batch.iter().copied()).partition(|uid| request.unreadable.contains(uid));
+        page.skipped += u32::try_from(passed.len()).unwrap_or(u32::MAX);
+        let mut metadata = describe(connection, &batch, cancel).await?;
         metadata.sort_unstable_by_key(|entry| core::cmp::Reverse(entry.uid));
         let mut wanted = Vec::new();
         for observed in metadata {
@@ -299,9 +292,7 @@ async fn window(
                 .await?
             {
                 page.refreshed += 1;
-            } else if observed.received_at < request.earliest
-                || request.unreadable.contains(&observed.uid)
-            {
+            } else if observed.received_at < request.earliest {
                 page.skipped += 1;
             } else if observed.size > request.max_original {
                 // Too large to keep, but it still arrived: show what can be read.
@@ -340,6 +331,28 @@ async fn window(
     }
     page.reviewed = u32::try_from(descending.len()).unwrap_or(u32::MAX);
     Ok(page)
+}
+
+/// What the server says about these messages. If it refuses that for all of them together, each
+/// is asked for alone, so that only the one at fault is left behind.
+async fn describe(
+    connection: &mut Connection,
+    batch: &[NonZeroU32],
+    cancel: &CancellationToken,
+) -> Result<Vec<Metadata>, Error> {
+    if batch.is_empty() {
+        return Ok(Vec::new());
+    }
+    match connection.metadata(batch, cancel).await {
+        Err(imap::Error::Refused) => {}
+        answer => return Ok(answer?),
+    }
+    let mut described = Vec::new();
+    for uid in batch {
+        let answer = connection.metadata(&[*uid], cancel).await;
+        described.extend(answer.map_err(|error| while_reading(*uid, error))?);
+    }
+    Ok(described)
 }
 
 const fn count(page: &mut Page, kept: bool) {

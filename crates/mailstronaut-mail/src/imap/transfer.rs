@@ -4,7 +4,7 @@ use core::num::NonZeroU32;
 
 use tokio_util::sync::CancellationToken;
 
-use super::{Connection, Error, limited, protocol_error, read::validate_mailbox, uid_search};
+use super::{Connection, Error, answers, limited, protocol_error, read::validate_mailbox};
 
 impl Connection {
     /// Create a folder and show it in other mail programs too. False means that the server
@@ -103,19 +103,23 @@ impl Connection {
 
     /// Whether the selected mailbox already holds this exact Message-ID.
     ///
+    /// One that no search can name, as some programs write them, counts as missing.
+    ///
     /// # Errors
-    /// Rejects an identifier that cannot be quoted safely. Any other failure drops the connection.
+    /// Any failure but a refusal drops the connection.
     pub async fn has_message_id(
         &mut self,
         message_id: &str,
         cancel: &CancellationToken,
     ) -> Result<bool, Error> {
-        if !crate::compose::valid_id(message_id) || message_id.contains('"') {
-            return Err(Error::Configuration);
+        let plain = |letter: char| letter.is_ascii() && !letter.is_ascii_control();
+        if message_id.is_empty() || message_id.len() > 998 || !message_id.chars().all(plain) {
+            return Ok(false);
         }
+        let message_id = message_id.replace('\\', "\\\\").replace('"', "\\\"");
         let mut session = self.session.take().ok_or(Error::Disconnected)?;
         let query = format!("HEADER Message-ID \"<{message_id}>\"");
-        let found = limited(cancel, uid_search(&mut session, &query)).await;
+        let found = limited(cancel, answers::search(&mut session, &query)).await;
         let found = self.keep(session, found)?;
         Ok(!found.is_empty())
     }

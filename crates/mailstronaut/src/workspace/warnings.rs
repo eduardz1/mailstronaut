@@ -22,29 +22,33 @@ fn sentence(error: &str) -> String {
 }
 
 impl Workspace {
-    /// A move that will be tried again keeps its warning until it works. One this server
+    /// A change that will be tried again keeps its warning until it works. A move this server
     /// can never do is reported once and given up on, so it is shown until dismissed.
-    pub(super) fn report_move_failure(
+    pub(super) fn report_changes(
         &mut self,
         account: &str,
-        failure: Option<mailstronaut_mail::imap::Error>,
+        move_failure: Option<mailstronaut_mail::imap::Error>,
+        mark_failure: Option<mailstronaut_mail::imap::Error>,
     ) {
         use mailstronaut_mail::imap::Error;
-        match failure {
-            None | Some(Error::MoveUnavailable) => {
+        let message = match move_failure {
+            Some(error) if error != Error::MoveUnavailable => {
+                format!("A message could not be moved. {error}.")
+            }
+            _ if mark_failure.is_some() => {
+                "The server does not take a message as read, unread or starred.".into()
+            }
+            _ => {
                 self.sync.errors.remove(account);
+                return;
             }
-            Some(error) => {
-                self.sync.errors.insert(
-                    account.to_owned(),
-                    crate::mail_sync::Failure {
-                        message: format!("A message could not be moved. {error}."),
-                        retry_after: None,
-                        help: Help::Retry,
-                    },
-                );
-            }
-        }
+        };
+        let failure = crate::mail_sync::Failure {
+            message,
+            retry_after: None,
+            help: Help::Retry,
+        };
+        self.sync.errors.insert(account.to_owned(), failure);
     }
 
     pub(super) fn sync_alert(&self, cx: &Context<Self>) -> impl IntoElement {

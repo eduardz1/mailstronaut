@@ -243,6 +243,10 @@ impl Store {
     /// # Errors
     /// Reports a locked or unavailable store.
     pub async fn ready(&self) -> Result<(), Error> {
+        self.within(IO_TIMEOUT, self.unlocked()).await
+    }
+
+    async fn unlocked(&self) -> Result<(), Error> {
         if self
             .keyring
             .is_locked()
