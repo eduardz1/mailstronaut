@@ -1,6 +1,7 @@
 //! Folders and messages as the server has them.
 
 use core::num::NonZeroU32;
+use std::collections::HashMap;
 
 use rusqlite::{OptionalExtension as _, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -431,15 +432,19 @@ impl Store {
         rows: impl IntoIterator<Item = &'a mut Summary>,
         outgoing: bool,
     ) -> Result<(), Error> {
+        let rows: Vec<_> = rows.into_iter().collect();
+        let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
         let mut query = self.connection.prepare_cached(
-            "SELECT json_extract(metadata,CASE WHEN ?2 THEN '$.headers.to[0].address' ELSE '$.headers.from[0].address' END)
-             FROM messages WHERE id=?1 AND json_valid(metadata)",
+            "SELECT id,json_extract(metadata,CASE WHEN ?2 THEN '$.headers.to[0].address' ELSE '$.headers.from[0].address' END)
+             FROM messages WHERE id IN (SELECT value FROM json_each(?1)) AND json_valid(metadata)",
         )?;
+        let mut found = query
+            .query_map(params![serde_json::to_string(&ids)?, outgoing], |found| {
+                Ok((found.get(0)?, found.get(1)?))
+            })?
+            .collect::<Result<HashMap<i64, Option<String>>, _>>()?;
         for row in rows {
-            row.address = query
-                .query_row(params![row.id, outgoing], |found| found.get(0))
-                .optional()?
-                .flatten();
+            row.address = found.remove(&row.id).flatten();
         }
         Ok(())
     }

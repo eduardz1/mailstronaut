@@ -2,7 +2,7 @@
 
 use super::{Error, Store, folders::Folder, mailbox::Cursor};
 use rusqlite::params;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// One explicit local scope. All reads remain restricted to enabled accounts.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -484,14 +484,20 @@ impl Store {
         if !outgoing {
             return Ok(());
         }
+        let ids: Vec<_> = rows.iter().map(|row| row.latest.id).collect();
         let mut query = self.connection.prepare_cached(
-            "SELECT group_concat(name,', ') FROM (
+            "SELECT m.id,(SELECT group_concat(name,', ') FROM (
                SELECT COALESCE(json_extract(person.value,'$.name'),json_extract(person.value,'$.address')) AS name
-               FROM messages m, json_each(CASE WHEN json_valid(m.metadata) THEN m.metadata ELSE '{}' END,'$.headers.to') person
-               WHERE m.id=?1 ORDER BY person.key LIMIT 8)",
+               FROM json_each(m.metadata,'$.headers.to') person ORDER BY person.key LIMIT 8))
+             FROM messages m WHERE m.id IN (SELECT value FROM json_each(?1)) AND json_valid(m.metadata)",
         )?;
+        let mut found = query
+            .query_map([serde_json::to_string(&ids)?], |found| {
+                Ok((found.get(0)?, found.get(1)?))
+            })?
+            .collect::<Result<HashMap<i64, Option<String>>, _>>()?;
         for row in rows {
-            row.recipients = query.query_row([row.latest.id], |found| found.get(0))?;
+            row.recipients = found.remove(&row.latest.id).flatten();
         }
         Ok(())
     }
