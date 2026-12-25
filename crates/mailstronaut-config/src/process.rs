@@ -17,8 +17,9 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{Config, MAX_SOURCE_BYTES, helper};
 
-/// Wall time for the complete exchange, including pipe writes and process exit.
-pub const EVALUATION_TIMEOUT: Duration = Duration::from_secs(2);
+/// Wall time for the complete exchange, including pipe writes and process exit. What computes without
+/// end is stopped after two seconds of work; a computer that is busy may take longer to do those.
+pub const EVALUATION_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Redacted failures: no source, evaluator diagnostics or configuration values.
 #[derive(Clone, Debug, Eq, PartialEq)]
