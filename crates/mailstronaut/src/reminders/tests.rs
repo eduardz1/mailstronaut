@@ -1,11 +1,11 @@
-use super::service::{MAX_SLEEP, Update, sleep_for};
+use super::service::{MAX_SLEEP, PAUSE, Update, sleep_for};
 use std::time::Duration;
 
 #[test]
 fn the_loop_wakes_for_the_earliest_reminder_and_never_sleeps_unbounded() {
     assert_eq!(sleep_for(None, 100), MAX_SLEEP);
-    assert_eq!(sleep_for(Some(130), 100), Duration::from_secs(30));
-    assert_eq!(sleep_for(Some(100 + 86_400), 100), MAX_SLEEP);
+    assert_eq!(sleep_for(Some(120), 100), Duration::from_secs(20));
+    assert_eq!(sleep_for(Some(100 + 86_400), 100), PAUSE);
     // Overdue work retries soon rather than spinning.
     assert_eq!(sleep_for(Some(50), 100), Duration::from_secs(1));
 }

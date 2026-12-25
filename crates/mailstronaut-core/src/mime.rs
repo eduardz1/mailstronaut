@@ -291,6 +291,33 @@ impl Projection {
     /// Rejects a changed original, an unknown index, a part that no longer matches its
     /// descriptor and one of which nothing can be decoded.
     pub fn attachment_file(&self, index: usize) -> Result<(Vec<u8>, bool), Error> {
+        let (bytes, problems) = self.attachment(index, |part| {
+            let (bytes, problems) = part.decoded_checked();
+            (bytes.into_owned(), !problems.is_empty())
+        })?;
+        if bytes.is_empty() && problems {
+            return Err(Error::InlineResources);
+        }
+        Ok((bytes, !problems))
+    }
+
+    /// The words of an attachment that is text, in whatever character set it came.
+    #[must_use]
+    pub fn attachment_text(&self, index: usize) -> Option<String> {
+        self.attachment(index, |part| {
+            part.text().map_or_else(
+                || String::from_utf8_lossy(&part.decoded()).into_owned(),
+                std::borrow::Cow::into_owned,
+            )
+        })
+        .ok()
+    }
+
+    fn attachment<T>(
+        &self,
+        index: usize,
+        read: impl FnOnce(&MessagePart<'_>) -> T,
+    ) -> Result<T, Error> {
         let descriptor = self.attachments.get(index).ok_or(Error::InlineResources)?;
         if self.original.len() > MAX_INPUT_BYTES || content_digest(&self.original) != self.revision
         {
@@ -308,11 +335,7 @@ impl Projection {
         {
             return Err(Error::InlineResources);
         }
-        let (bytes, problems) = part.decoded_checked();
-        if bytes.is_empty() && !problems.is_empty() {
-            return Err(Error::InlineResources);
-        }
-        Ok((bytes.into_owned(), problems.is_empty()))
+        Ok(read(&part))
     }
 
     /// The whole body as one HTML page, whichever alternatives the sender wrote. Parts of

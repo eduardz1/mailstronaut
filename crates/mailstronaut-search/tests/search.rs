@@ -192,6 +192,38 @@ fn accents_and_case_do_not_matter_in_either_direction() {
 }
 
 #[test]
+fn accents_written_apart_and_writing_without_spaces_are_found() {
+    let (_root, index) = fixture();
+    let add = |id, body| Change::Put(document(id, "work", 1000 + id, "Untitled", body));
+    index
+        .apply(vec![
+            add(50, "Le re\u{301}sume\u{301} est pre\u{302}t."),
+            add(51, "明日の会議室はA棟です。"),
+            add(52, "การประชุมพรุ่งนี้"),
+        ])
+        .expect("apply");
+    for (query, expected) in [
+        ("résumé", 50),
+        ("re\u{301}sume\u{301}", 50),
+        ("resume", 50),
+        ("会議", 51),
+        ("会議室", 51),
+        ("棟", 51),
+        ("で", 51),
+        ("す", 51),
+        ("\"会議室は\"", 51),
+        ("明日", 51),
+        ("ประชุม", 52),
+        ("พรุ่งนี้", 52),
+    ] {
+        assert_eq!(search(&index, query), [expected], "{query}");
+    }
+    for query in ["会室", "議会", "\"明日会議\""] {
+        assert_eq!(search(&index, query), Vec::<i64>::new(), "{query}");
+    }
+}
+
+#[test]
 fn typos_are_forgiven_according_to_word_length() {
     let (_root, index) = fixture();
     for (query, expected) in [
@@ -366,6 +398,21 @@ fn the_index_persists_and_a_damaged_one_is_rebuilt_while_a_busy_one_is_left_alon
     std::fs::write(path.join("meta.json"), b"not json").expect("damage");
     let opened = Index::open(&path).expect("recreated");
     assert!(opened.fresh, "the caller must refill it from the store");
+    assert_eq!(search(&opened.index, "riunione"), Vec::<i64>::new());
+    // Damage within a file, such as after a power cut.
+    opened.index.apply(corpus()).expect("refill");
+    drop(opened);
+    let terms = std::fs::read_dir(&path)
+        .expect("files")
+        .map(|file| file.expect("file").path())
+        .find(|file| file.extension().is_some_and(|kind| kind == "term"))
+        .expect("terms");
+    let mut bytes = std::fs::read(&terms).expect("read");
+    bytes[10] ^= 0xff;
+    std::fs::remove_file(&terms).expect("replace");
+    std::fs::write(&terms, bytes).expect("damage");
+    let opened = Index::open(&path).expect("recreated");
+    assert!(opened.fresh, "one damaged file spoils the index");
     assert_eq!(search(&opened.index, "riunione"), Vec::<i64>::new());
 }
 

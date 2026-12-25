@@ -78,9 +78,7 @@ fn generations_scope_restart_and_late_delivery_cannot_change_another_reminder() 
         .expect("claim")
         .expect("due");
     store.finish_reminder(&next, true, 500).expect("ack");
-    store
-        .edit_reminder("a", &first.id, 2, false)
-        .expect("cancel");
+    store.cancel_reminder("a", &first.id, 2).expect("cancel");
     assert!(matches!(
         store.finish_reminder(&next, true, 501),
         Err(Error::OperationConflict)
@@ -155,15 +153,14 @@ fn failures_missing_targets_and_read_history_remain_independent() {
     store
         .finish_reminder(&attempt, false, 200)
         .expect("failure");
-    assert!(
-        store
-            .claim_reminder(&["a".into()], 201)
-            .expect("no automatic failure retry")
-            .is_none()
-    );
+    let attempt = store
+        .claim_reminder(&["a".into()], 201)
+        .expect("claim")
+        .expect("still due after the desktop refused");
+    assert_eq!(attempt.reminder.id, record.id);
     store
-        .edit_reminder("a", &record.id, 1, true)
-        .expect("explicit retry");
+        .finish_reminder(&attempt, false, 201)
+        .expect("failure");
     store
         .connection
         .execute("UPDATE messages SET read_cleared=1 WHERE id=?1", [message])
@@ -189,7 +186,7 @@ fn failures_missing_targets_and_read_history_remain_independent() {
     assert!(!record.available);
     assert_eq!(record.state, State::Unavailable);
     store
-        .edit_reminder("a", &record.id, record.generation, false)
+        .cancel_reminder("a", &record.id, record.generation)
         .expect("can cancel unavailable target");
     assert!(!format!("{record:?}").contains("Europe/Paris"));
 }
@@ -222,7 +219,7 @@ fn invalid_times_stale_desktop_actions_and_foreign_edits_do_not_change_state() {
             .is_none()
     );
     assert!(matches!(
-        store.edit_reminder("b", &first.id, first.generation, false),
+        store.cancel_reminder("b", &first.id, first.generation),
         Err(Error::OperationConflict)
     ));
     let next = store
@@ -245,7 +242,7 @@ fn invalid_times_stale_desktop_actions_and_foreign_edits_do_not_change_state() {
         Err(Error::OperationConflict)
     ));
     store
-        .edit_reminder("a", &next.id, next.generation, false)
+        .cancel_reminder("a", &next.id, next.generation)
         .expect("cancel");
     assert!(
         store

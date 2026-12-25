@@ -67,11 +67,8 @@ impl Client {
         store: &worker::Handle,
         preview: bool,
     ) -> Result<(), &'static str> {
-        let body = if preview {
-            let projection = store
-                .message(record.account.clone(), record.message)
-                .await
-                .map_err(|_| "Reminder message unavailable.")?;
+        let message = store.message(record.account.clone(), record.message);
+        let body = if preview && let Ok(projection) = message.await {
             let title = projection
                 .headers
                 .subject

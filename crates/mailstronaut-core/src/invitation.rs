@@ -186,6 +186,8 @@ pub struct Invitation {
     pub event: String,
     /// Which version of the event this is.
     pub sequence: i64,
+    /// How many other events came along.
+    pub others: usize,
     calendar: ICalendar,
     component: usize,
 }
@@ -224,10 +226,7 @@ impl Invitation {
                         || kind.eq_ignore_ascii_case("text/calendar")
                         || kind.eq_ignore_ascii_case("application/ics"))
             })
-            .find_map(|(index, _)| {
-                let bytes = message.attachment_bytes(index).ok()?;
-                Some((index, Self::parse(&String::from_utf8_lossy(&bytes))?))
-            })
+            .find_map(|(index, _)| Some((index, Self::parse(&message.attachment_text(index)?)?)))
     }
 
     /// Read calendar data. `None` if there is no event in it.
@@ -290,8 +289,27 @@ impl Invitation {
                 .property(&ICalendarProperty::Sequence)
                 .and_then(|entry| entry.values.first()?.as_integer())
                 .unwrap_or_default(),
+            others: events()
+                .filter(|(other, event)| {
+                    *other != component && !event.has_property(&ICalendarProperty::RecurrenceId)
+                })
+                .count(),
             component,
             calendar,
+        })
+    }
+
+    /// Who gets the answer, with their address if the message is from another one.
+    #[must_use]
+    pub fn asker(&self, message: &Projection) -> Option<String> {
+        let who = self.organizer.as_ref()?;
+        let sent = message.headers.from.iter().any(|from| {
+            let from = from.address.as_deref();
+            from.is_some_and(|from| reply::same_address(from, &who.address))
+        });
+        Some(match &who.name {
+            Some(name) if !sent => format!("{name} ({})", who.address),
+            _ => who.shown().to_owned(),
         })
     }
 

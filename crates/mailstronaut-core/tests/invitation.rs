@@ -37,10 +37,13 @@ fn read(method: &str, lines: &str) -> Invitation {
 }
 
 fn mail(calendar: &str) -> mime::Projection {
-    let raw = format!(
+    mime::project(mail_text(calendar).as_bytes()).expect("message")
+}
+
+fn mail_text(calendar: &str) -> String {
+    format!(
         "From: Ada Rossi <ada@example.test>\r\nTo: team@example.test\r\nSubject: Invitation: Observing plan\r\nMessage-ID: <invite@example.test>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=m\r\n\r\n--m\r\nContent-Type: multipart/alternative; boundary=a\r\n\r\n--a\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nPlease come.\r\n--a\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Please come.</p>\r\n--a\r\nContent-Type: text/calendar; charset=\"UTF-8\"; method=REQUEST\r\nContent-Transfer-Encoding: 7bit\r\n\r\n{calendar}\r\n--a--\r\n--m\r\nContent-Type: application/ics; name=\"invite.ics\"\r\nContent-Disposition: attachment; filename=\"invite.ics\"\r\n\r\n{calendar}\r\n--m--\r\n"
-    );
-    mime::project(raw.as_bytes()).expect("message")
+    )
 }
 
 #[test]
@@ -70,6 +73,33 @@ fn an_invitation_says_when_in_the_readers_own_time() {
         "Tuesday 5 January 2027, 22:00–23:00"
     );
     assert_eq!(invitation.known(&account()), None);
+}
+
+#[test]
+fn an_invitation_is_read_in_its_character_set_and_tells_of_other_events() {
+    let calendar = event("REQUEST", "DTSTART:20270105T130000Z").replace("Observing", "Réunion");
+    let raw = mail_text(&calendar).replace("charset=\"UTF-8\"", "charset=\"iso-8859-1\"");
+    let raw: Vec<u8> = raw
+        .chars()
+        .map(|letter| u8::try_from(u32::from(letter)).expect("Latin 1"))
+        .collect();
+    let message = mime::project(&raw).expect("message");
+    let (_, invitation) = Invitation::of(&message).expect("invitation");
+    assert_eq!(invitation.title, "Réunion plan, part 2");
+    assert_eq!(invitation.others, 0);
+    assert_eq!(invitation.asker(&message).as_deref(), Some("Ada Rossi"));
+    let elsewhere = calendar.replace("Rossi:mailto:ada@", "Rossi:mailto:eve@");
+    assert_eq!(
+        Invitation::parse(&elsewhere).and_then(|invitation| invitation.asker(&message)),
+        Some("Ada Rossi (eve@example.test)".into()),
+        "the answer would go elsewhere than to the sender"
+    );
+
+    let end = calendar.find("BEGIN:VEVENT").expect("event");
+    let again = calendar[end..].replace("abc123", "another");
+    let both = format!("{}{again}", calendar.trim_end_matches("END:VCALENDAR\r\n"));
+    let invitation = Invitation::parse(&both).expect("invitation");
+    assert_eq!(invitation.others, 1);
 }
 
 #[test]

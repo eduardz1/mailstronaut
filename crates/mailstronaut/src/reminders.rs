@@ -248,7 +248,7 @@ impl Reminders {
         });
     }
 
-    fn change(&self, record: &Reminder, retry: bool, cx: &Context<Self>) {
+    fn cancel(&self, record: &Reminder, cx: &Context<Self>) {
         let Some(store) = self.store.clone() else {
             return;
         };
@@ -256,7 +256,7 @@ impl Reminders {
             (record.account.clone(), record.id.clone(), record.generation);
         let job = self
             .runtime
-            .spawn(async move { store.edit_reminder(account, id, generation, retry).await });
+            .spawn(async move { store.cancel_reminder(account, id, generation).await });
         let session = self.session.clone();
         cx.spawn(async move |_, cx| {
             let changed = matches!(job.await, Ok(Ok(())));
@@ -276,7 +276,6 @@ impl Reminders {
             State::Pending if record.due_at <= now() => Some("Overdue"),
             State::Pending | State::Delivering | State::Unavailable => None,
             State::Delivered => Some("Notified"),
-            State::Failed => Some("Notification failed"),
             State::Cancelled => Some("Cancelled"),
         };
         let when = crate::mailbox::dates::day_and_time(record.due_at, &self.zone, now());
@@ -330,7 +329,7 @@ impl Reminders {
     }
 
     fn commands(index: usize, record: &Reminder, cx: &Context<Self>) -> impl IntoElement {
-        let (open, cancel, retry) = (record.clone(), record.clone(), record.clone());
+        let (open, cancel) = (record.clone(), record.clone());
         let reschedule = record.clone();
         div()
             .flex()
@@ -355,17 +354,6 @@ impl Reminders {
                         this.ask_custom(reschedule.account.clone(), reschedule.message, window, cx);
                     })),
             )
-            .when(record.state == State::Failed, |view| {
-                view.child(
-                    Button::new(("retry-reminder", index))
-                        .ghost()
-                        .small()
-                        .label("Retry")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.change(&retry, true, cx);
-                        })),
-                )
-            })
             .child(
                 Button::new(("cancel-reminder", index))
                     .ghost()
@@ -376,7 +364,7 @@ impl Reminders {
                         "Remove"
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.change(&cancel, false, cx);
+                        this.cancel(&cancel, cx);
                     })),
             )
     }

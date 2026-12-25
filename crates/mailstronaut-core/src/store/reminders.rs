@@ -13,8 +13,6 @@ pub enum State {
     Delivering,
     /// The desktop accepted the notification; entry remains visible in the app.
     Delivered,
-    /// Delivery failed; explicit retry is required.
-    Failed,
     /// Explicitly cancelled/dismissed.
     Cancelled,
     /// Its message is gone, so somebody has to decide.
@@ -26,7 +24,6 @@ impl State {
             "pending" => Self::Pending,
             "delivering" => Self::Delivering,
             "delivered" => Self::Delivered,
-            "failed" => Self::Failed,
             "cancelled" => Self::Cancelled,
             _ => Self::Unavailable,
         }
@@ -197,24 +194,13 @@ impl Store {
         self.reminder_for(&request.account, request.message)?
             .ok_or(Error::MissingMessage)
     }
-    /// Cancel or retry the exact current revision, including unavailable originals.
+    /// Cancel the exact current revision, including unavailable originals.
     /// # Errors
-    /// Rejects stale/cross-account edits; retry requires the original to exist.
-    pub fn edit_reminder(
-        &mut self,
-        account: &str,
-        id: &str,
-        generation: i64,
-        retry: bool,
-    ) -> Result<(), Error> {
-        let sql = if retry {
-            "UPDATE reminders SET state='pending',generation=generation+1,attempt=NULL,delivered_at=NULL WHERE account_id=?1 AND id=?2 AND generation=?3 AND generation<9223372036854775807 AND EXISTS(SELECT 1 FROM messages m WHERE m.id=reminders.message_id AND m.account_id=reminders.account_id)"
-        } else {
-            "UPDATE reminders SET state='cancelled',generation=generation+1,attempt=NULL,withdraw_pending=(notification_id IS NOT NULL) WHERE account_id=?1 AND id=?2 AND generation=?3 AND generation<9223372036854775807"
-        };
+    /// Rejects stale/cross-account edits.
+    pub fn cancel_reminder(&self, account: &str, id: &str, generation: i64) -> Result<(), Error> {
         if self
             .connection
-            .execute(sql, params![account, id, generation])?
+            .execute("UPDATE reminders SET state='cancelled',generation=generation+1,attempt=NULL,withdraw_pending=(notification_id IS NOT NULL) WHERE account_id=?1 AND id=?2 AND generation=?3 AND generation<9223372036854775807", params![account, id, generation])?
             != 1
         {
             return Err(Error::OperationConflict);
@@ -252,7 +238,7 @@ impl Store {
         tx.commit()?;
         Ok(Some(Attempt { reminder, token }))
     }
-    /// Commit only this exact desktop attempt. Failures remain visible for retry.
+    /// Commit only this exact desktop attempt. One that the desktop did not take stays due.
     /// # Errors
     /// Rejects late acknowledgments after cancel/reschedule or storage failure.
     pub fn finish_reminder(
@@ -261,7 +247,7 @@ impl Store {
         accepted: bool,
         now: i64,
     ) -> Result<(), Error> {
-        let state = if accepted { "delivered" } else { "failed" };
+        let state = if accepted { "delivered" } else { "pending" };
         if self.connection.execute("UPDATE reminders SET state=?5,delivered_at=?6,attempt=NULL WHERE account_id=?1 AND id=?2 AND generation=?3 AND attempt=?4 AND state='delivering'",params![attempt.reminder.account,attempt.reminder.id,attempt.reminder.generation,attempt.token,state,accepted.then_some(now)])?!=1{return Err(Error::OperationConflict);}
         Ok(())
     }
@@ -288,13 +274,13 @@ impl Store {
         if self.connection.execute("UPDATE reminders SET state='pending',attempt=NULL WHERE id=?1 AND generation=?2 AND attempt=?3 AND state='delivering'",params![attempt.reminder.id,attempt.reminder.generation,attempt.token])?!=1{return Err(Error::OperationConflict);}
         Ok(())
     }
-    /// Requeue interrupted attempts only after obtaining the exclusive profile lock.
+    /// Requeue interrupted and failed attempts only after obtaining the exclusive profile lock.
     /// Stable notification IDs make possible post-acceptance retries replacements.
     /// # Errors
     /// Returns storage failures.
     pub(crate) fn recover_reminders(&self) -> Result<(), Error> {
         self.connection.execute(
-            "UPDATE reminders SET state='pending',attempt=NULL WHERE state='delivering'",
+            "UPDATE reminders SET state='pending',attempt=NULL WHERE state IN ('delivering','failed')",
             [],
         )?;
         Ok(())

@@ -14,6 +14,9 @@ use tokio_util::sync::CancellationToken;
 
 /// A sleeping loop still rechecks this often, in case the clock or timezone moved.
 pub(super) const MAX_SLEEP: Duration = Duration::from_secs(600);
+/// With a reminder to come it does so sooner, because a timer does not count the time that the
+/// computer sleeps. This is also the pause after the desktop refused one.
+pub(super) const PAUSE: Duration = Duration::from_secs(30);
 
 pub(super) enum Update {
     /// Every reminder as it is now, and why the desktop did not show one.
@@ -51,8 +54,7 @@ impl Service {
 /// How long to sleep before the next due reminder.
 pub(super) fn sleep_for(next: Option<i64>, now: i64) -> Duration {
     next.map_or(MAX_SLEEP, |due| {
-        Duration::from_secs(u64::try_from(due.saturating_sub(now)).unwrap_or(0).max(1))
-            .min(MAX_SLEEP)
+        Duration::from_secs(u64::try_from(due.saturating_sub(now)).unwrap_or(0).max(1)).min(PAUSE)
     })
 }
 
@@ -75,7 +77,7 @@ pub(super) async fn handle_action(
         desktop::Kind::Open => Ok(Some(record)),
         desktop::Kind::Dismiss => {
             store
-                .edit_reminder(record.account, record.id, record.generation, false)
+                .cancel_reminder(record.account, record.id, record.generation)
                 .await
                 .map_err(|_| "This reminder changed. Try again.")?;
             Ok(None)
@@ -117,6 +119,11 @@ pub(super) async fn engine(
     let mut client = None;
     loop {
         let (records, status, next) = step(&store, &config, &mut client, &cancel).await;
+        let pause = if status.is_empty() {
+            sleep_for(next, now())
+        } else {
+            PAUSE
+        };
         if !crate::cancellable_send::send(&updates, Update::Current(records, status), &cancel).await
         {
             return;
@@ -133,7 +140,7 @@ pub(super) async fn engine(
         tokio::select! {
             () = cancel.cancelled() => return,
             () = wake.notified() => {}
-            () = tokio::time::sleep(sleep_for(next, now())) => {}
+            () = tokio::time::sleep(pause) => {}
             action = action => {
                 if let Some(action) = action {
                     let update = match handle_action(&store, &config, action).await {

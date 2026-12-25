@@ -512,7 +512,13 @@ fn canonical(
     if let Some(message_id) = message_id.filter(|value| !value.is_empty()) {
         return tx.query_row("SELECT id FROM messages WHERE account_id=?1 AND message_id=?2 AND blob_hash=?3 ORDER BY id LIMIT 1", params![account, message_id, hash], |row| row.get(0)).optional().map_err(Error::from);
     }
-    Ok(None)
+    // Without an ID, the same bytes in two places may be two messages. But if there is one that
+    // left its folder, it was moved here.
+    let left: Vec<i64> = tx.prepare_cached("SELECT m.id FROM messages m WHERE m.account_id=?1 AND m.message_id IS NULL AND m.blob_hash=?2 AND NOT EXISTS(SELECT 1 FROM memberships s WHERE s.message_id=m.id) LIMIT 2")?.query_map(params![account, hash], |row| row.get(0))?.collect::<Result<_, _>>()?;
+    Ok(match left[..] {
+        [id] => Some(id),
+        _ => None,
+    })
 }
 fn display_sender(headers: &Headers) -> String {
     headers.from.first().map_or_else(String::new, |sender| {

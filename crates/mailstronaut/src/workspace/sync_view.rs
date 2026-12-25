@@ -67,6 +67,8 @@ impl Workspace {
                 }
             }
             Update::Arrived => {
+                // Mail can be searched while a new account still fetches the rest.
+                self.wake_cache_indexes();
                 self.show_arrivals(window, cx);
                 return;
             }

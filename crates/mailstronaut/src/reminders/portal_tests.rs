@@ -232,7 +232,7 @@ async fn private_portal_reminders_replace_after_crash_and_honor_actions_privacy_
             .await
             .is_err()
     );
-    let replacement = handle
+    handle
         .schedule_reminder(Schedule {
             account: "a".into(),
             message,
@@ -261,21 +261,9 @@ async fn private_portal_reminders_replace_after_crash_and_honor_actions_privacy_
     config.notifications.enabled = true;
     calls.deny.store(true, Ordering::SeqCst);
     let denied = snapshot_for(&handle, &config, Some(client.clone())).await;
-    assert_eq!(denied.records[0].state, State::Failed);
+    assert_eq!(denied.records[0].state, State::Pending);
     assert_ne!(denied.status, "");
-    let count = calls.adds.lock().expect("receipts").len();
-    let _unchanged = snapshot_for(&handle, &config, Some(client.clone())).await;
-    assert_eq!(calls.adds.lock().expect("receipts").len(), count);
     calls.deny.store(false, Ordering::SeqCst);
-    handle
-        .edit_reminder(
-            "a".into(),
-            replacement.id.clone(),
-            replacement.generation,
-            true,
-        )
-        .await
-        .expect("explicit retry");
     let retried = snapshot_for(&handle, &config, Some(client.clone())).await;
     assert_eq!(retried.records[0].state, State::Delivered);
     let record = &retried.records[0];
@@ -293,7 +281,7 @@ async fn private_portal_reminders_replace_after_crash_and_honor_actions_privacy_
             .contains("SYNTHETIC-PRIVATE-SUBJECT")
     );
     handle
-        .edit_reminder("a".into(), record.id.clone(), record.generation, false)
+        .cancel_reminder("a".into(), record.id.clone(), record.generation)
         .await
         .expect("cancel");
     config.notifications.enabled = false;

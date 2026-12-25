@@ -474,6 +474,34 @@ fn raw_messages_without_identifiers_do_not_collapse_and_corruption_is_rejected()
         .cache_message("a", membership(&inbox, 2, false), 1, None, raw)
         .expect("second");
     assert_ne!(one, two);
+    // One of them leaves the folder and turns up in another: it was moved there.
+    let archive = folder(&mut store, "a", "Archive", false);
+    let mut arrive = |uid| {
+        store
+            .cache_message("a", membership(&archive, uid, false), 1, None, raw)
+            .expect("elsewhere")
+    };
+    let three = arrive(1);
+    assert!(
+        three != one && three != two,
+        "both are still where they were"
+    );
+    store
+        .reconcile_span(
+            "a",
+            &UidSnapshot {
+                folder: inbox.id,
+                uid_validity: nonzero(42),
+                first: nonzero(1),
+                last: nonzero(2),
+                present: vec![nonzero(1)],
+            },
+        )
+        .expect("moved away");
+    let moved = store
+        .cache_message("a", membership(&archive, 2, false), 1, None, raw)
+        .expect("moved here");
+    assert_eq!(moved, two);
     let blob = fs::read_dir(root.path().join("blobs"))
         .expect("blobs")
         .next()
