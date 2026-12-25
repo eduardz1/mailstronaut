@@ -55,6 +55,8 @@ pub struct Cycle {
     pub actions: u32,
     /// Why a queued move could not be done, with the message back in its folder.
     pub move_failure: Option<imap::Error>,
+    /// The server does not take a message as read or starred, which is tried again.
+    pub mark_failure: Option<imap::Error>,
     /// There is more history to fetch or more changes to send, and the next cycle should go
     /// on with it soon.
     pub unfinished: bool,
@@ -128,6 +130,7 @@ impl Access {
                 .failure
                 .or_else(|| archive_refused.then_some(imap::Error::ArchiveUnavailable))
                 .or_else(|| destination_gone.then_some(imap::Error::FolderGone)),
+            mark_failure: marks.failure.filter(|error| *error == imap::Error::Refused),
             unfinished: marks.more || moves.more,
             ..Cycle::default()
         };

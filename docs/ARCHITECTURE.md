@@ -78,8 +78,10 @@ open, and begins with the newest messages of each. If more arrived than a few pa
 interrupted before they meet the mail that is known, the gap is written down and the walk through the
 history starts again from there.
 
-**No answer is not an empty answer.** A server that refuses a search or a page, or a connection that
-breaks in the middle, leaves the mail in the list as it is. What a server no longer lists in a folder is
+**No answer is not an empty answer.** A server that refuses something, or a connection that breaks in
+the middle, leaves the mail in the list as it is. The IMAP library passes over a refusal at the end of an
+answer, so `imap/answers.rs` reads the answers to LIST, FETCH and SEARCH itself. If a page is refused, its
+messages are asked for one by one, and only the one at fault is left for later. What a server no longer lists in a folder is
 taken out of that folder only after a complete answer. A folder that is gone is forgotten with the changes
 that waited for it, while the original messages stay.
 

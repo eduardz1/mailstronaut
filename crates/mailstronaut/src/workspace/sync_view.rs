@@ -98,7 +98,7 @@ impl Workspace {
                         } else {
                             self.sync.partial.remove(&account);
                         }
-                        self.report_move_failure(&account, cycle.move_failure);
+                        self.report_changes(&account, cycle.move_failure, cycle.mark_failure);
                         self.sync.updated = chrono::Local::now().format("%H:%M").to_string();
                         if cycle.downloaded > 0
                             || cycle.refreshed > 0

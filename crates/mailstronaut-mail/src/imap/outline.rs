@@ -5,10 +5,9 @@ use core::{num::NonZeroU32, time::Duration};
 use std::collections::BTreeMap;
 
 use async_imap::imap_proto::{BodyStructure, MessageSection, SectionPath};
-use futures_util::TryStreamExt as _;
 use tokio_util::sync::CancellationToken;
 
-use super::{Connection, Error, Metadata, limited, protocol_error, read};
+use super::{Connection, Error, Metadata, OPERATION_TIMEOUT, answers, limited, read, within};
 
 /// Beyond this, a text part is not something a reader would read as mail.
 const MAX_TEXT_OCTETS: u32 = 1024 * 1024;
@@ -111,7 +110,7 @@ impl Connection {
     /// that this cannot mark it read. Returns None if it has since been expunged.
     ///
     /// # Errors
-    /// A malformed or excessive response drops the connection.
+    /// A malformed or excessive response drops the connection, a refusal does not.
     pub async fn outline(
         &mut self,
         expected: &Metadata,
@@ -124,37 +123,26 @@ impl Connection {
             "(UID FLAGS RFC822.SIZE INTERNALDATE BODYSTRUCTURE BODY.PEEK[HEADER])"
         };
         let mut session = self.session.take().ok_or(Error::Disconnected)?;
-        let first = limited(cancel, async {
-            let mut stream = session
-                .uid_fetch(expected.uid.to_string(), query)
-                .await
-                .map_err(protocol_error)?;
-            let mut result = None;
-            let mut responses = 0;
-            while let Some(fetch) = stream.try_next().await.map_err(protocol_error)? {
-                responses += 1;
-                if responses > 200 {
-                    return Err(Error::ResponseLimit);
-                }
-                let (Some(structure), Some(header)) = (fetch.bodystructure(), fetch.header())
-                else {
-                    continue;
-                };
-                let observed = read::metadata(&fetch, gmail)?;
-                if result.is_some() || observed.uid != expected.uid {
-                    return Err(Error::Protocol);
-                }
-                if header.len() > MAX_HEADER_BYTES {
-                    return Err(Error::ResponseLimit);
-                }
-                let mut found = Walk::default();
-                walk(structure, &[], &mut found);
-                result = Some((observed, header.to_vec(), found));
+        let mut first = None;
+        let command = format!("UID FETCH {} {query}", expected.uid);
+        let asked = answers::fetch(&mut session, command, (200, OPERATION_TIMEOUT), |item| {
+            let (Some(structure), Some(header)) = (item.structure(), item.header()) else {
+                return Ok(());
+            };
+            let observed = read::metadata(&item, gmail)?;
+            if first.is_some() || observed.uid != expected.uid {
+                return Err(Error::Protocol);
             }
-            Ok(result)
-        })
-        .await?;
-        self.session = Some(session);
+            if header.len() > MAX_HEADER_BYTES {
+                return Err(Error::ResponseLimit);
+            }
+            let mut found = Walk::default();
+            walk(structure, &[], &mut found);
+            first = Some((observed, header.to_vec(), found));
+            Ok(())
+        });
+        let asked = limited(cancel, asked).await;
+        self.keep(session, asked)?;
         let Some((metadata, header, found)) = first else {
             return Ok(None);
         };
@@ -214,39 +202,28 @@ impl Connection {
         if wanted.is_empty() {
             return Ok(BTreeMap::new());
         }
-        let query = format!("(UID {})", wanted.join(" "));
+        let command = format!("UID FETCH {uid} (UID {})", wanted.join(" "));
         let mut session = self.session.take().ok_or(Error::Disconnected)?;
-        let fetched = limited(cancel, async {
-            let mut stream = session
-                .uid_fetch(uid.to_string(), query)
-                .await
-                .map_err(protocol_error)?;
-            let mut fetched = BTreeMap::new();
-            let mut responses = 0;
-            while let Some(fetch) = stream.try_next().await.map_err(protocol_error)? {
-                responses += 1;
-                if responses > 200 {
-                    return Err(Error::ResponseLimit);
-                }
-                if fetch.uid.and_then(NonZeroU32::new) != Some(uid) {
-                    continue;
-                }
-                for (path, _) in parts.iter().chain(text) {
-                    let mime = SectionPath::Part(path.clone(), Some(MessageSection::Mime));
-                    if let Some(bytes) = fetch.section(&mime) {
-                        fetched.insert(section_name(path), bytes.to_vec());
-                    }
-                }
-                if let Some((path, _)) = text
-                    && let Some(bytes) = fetch.section(&SectionPath::Part(path.clone(), None))
-                {
-                    fetched.insert(format!("{}.content", section_name(path)), bytes.to_vec());
+        let mut fetched = BTreeMap::new();
+        let asked = answers::fetch(&mut session, command, (200, OPERATION_TIMEOUT), |item| {
+            if item.uid() != Some(uid) {
+                return Ok(());
+            }
+            for (path, _) in parts.iter().chain(text) {
+                let mime = SectionPath::Part(path.clone(), Some(MessageSection::Mime));
+                if let Some(bytes) = item.section(Some(&mime)) {
+                    fetched.insert(section_name(path), bytes.to_vec());
                 }
             }
-            Ok(fetched)
-        })
-        .await?;
-        self.session = Some(session);
+            if let Some((path, _)) = text
+                && let Some(bytes) = item.section(Some(&SectionPath::Part(path.clone(), None)))
+            {
+                fetched.insert(format!("{}.content", section_name(path)), bytes.to_vec());
+            }
+            Ok(())
+        });
+        let asked = limited(cancel, asked).await;
+        self.keep(session, asked)?;
         Ok(fetched)
     }
 
@@ -255,7 +232,7 @@ impl Connection {
     ///
     /// # Errors
     /// Rejects a malformed section number and a part over [`MAX_PART_OCTETS`]; a failed
-    /// transfer drops the connection.
+    /// transfer drops the connection, a refused one does not.
     pub async fn part(
         &mut self,
         uid: NonZeroU32,
@@ -271,36 +248,25 @@ impl Connection {
             return Err(Error::Configuration);
         }
         let name = section_name(&path);
-        let query = format!("(UID BODY.PEEK[{name}.MIME] BODY.PEEK[{name}])");
+        let command = format!("UID FETCH {uid} (UID BODY.PEEK[{name}.MIME] BODY.PEEK[{name}])");
+        let mime = SectionPath::Part(path.clone(), Some(MessageSection::Mime));
+        let content = SectionPath::Part(path, None);
         let mut session = self.session.take().ok_or(Error::Disconnected)?;
-        let operation = async {
-            let mut stream = session
-                .uid_fetch(uid.to_string(), query)
-                .await
-                .map_err(protocol_error)?;
-            let mut result = None;
-            while let Some(fetch) = stream.try_next().await.map_err(protocol_error)? {
-                if fetch.uid.and_then(NonZeroU32::new) != Some(uid) {
-                    continue;
+        let mut result = None;
+        let asked = answers::fetch(&mut session, command, (1000, DOWNLOAD_TIMEOUT), |item| {
+            if item.uid() == Some(uid)
+                && let Some(mime) = item.section(Some(&mime))
+                && let Some(content) = item.section(Some(&content))
+            {
+                if content.len() > MAX_PART_OCTETS as usize {
+                    return Err(Error::ResponseLimit);
                 }
-                let mime =
-                    fetch.section(&SectionPath::Part(path.clone(), Some(MessageSection::Mime)));
-                let content = fetch.section(&SectionPath::Part(path.clone(), None));
-                if let (Some(mime), Some(content)) = (mime, content) {
-                    if content.len() > MAX_PART_OCTETS as usize {
-                        return Err(Error::ResponseLimit);
-                    }
-                    result = Some((mime.to_vec(), content.to_vec()));
-                }
+                result = Some((mime.to_vec(), content.to_vec()));
             }
-            Ok(result)
-        };
-        let result = cancel
-            .run_until_cancelled(tokio::time::timeout(DOWNLOAD_TIMEOUT, operation))
-            .await
-            .ok_or(Error::Cancelled)?
-            .map_err(|_| Error::TimedOut)??;
-        self.session = Some(session);
+            Ok(())
+        });
+        let asked = within(DOWNLOAD_TIMEOUT, cancel, asked).await;
+        self.keep(session, asked)?;
         Ok(result)
     }
 }
