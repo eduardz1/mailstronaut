@@ -310,7 +310,16 @@ impl Rows {
     /// The row before or after this one, as they are listed.
     pub fn beside(&self, row: &Row, after: bool) -> Option<&Row> {
         let rows = || (0..self.sections()).flat_map(|section| self.section(section));
-        let here = rows().position(|other| other.same_group(row))?;
+        let Some(here) = rows().position(|other| other.same_group(row)) else {
+            // It has left the list. The others are still sorted by date around its place.
+            let when = |row: &Row| (row.received_at, row.id);
+            let newer = |other: &&Row| when(other) > when(row);
+            return if after {
+                self.items.iter().find(|other| !newer(other))
+            } else {
+                self.items.iter().take_while(newer).last()
+            };
+        };
         let there = if after {
             here.checked_add(1)
         } else {

@@ -173,7 +173,7 @@ impl Workspace {
         self.open
             .conversation
             .update(cx, |conversation, cx| conversation.refresh(window, cx));
-        self.watch_priority_expiry(&group.items, window, cx);
+        self.watch_clock(&group.items, window, cx);
         let excerpt = BodyExcerpt::for_words(&self.query);
         let workspace = cx.entity().downgrade();
         let revision = self.declaration.revision();

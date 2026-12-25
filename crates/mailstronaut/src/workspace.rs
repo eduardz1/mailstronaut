@@ -230,7 +230,7 @@ pub struct Workspace {
     /// Only while `priority.enabled` is set in the configuration.
     priority: Option<crate::mail_priority::PriorityEngine>,
     /// Refreshes the list when the first thing in the priority group expires.
-    priority_expiry: Task<()>,
+    clock: Task<()>,
     /// How far back older mail has been fetched, by account and folder wire name. Absent
     /// means not yet asked for, and `None` means the beginning of the folder was reached.
     older_reached: HashMap<(String, String), Option<mailstronaut_core::sync::Position>>,
@@ -375,7 +375,7 @@ impl Workspace {
             meaning: None,
             search_pause: Task::ready(()),
             priority: None,
-            priority_expiry: Task::ready(()),
+            clock: Task::ready(()),
             older_reached: HashMap::new(),
             older_fetch: None,
             announcer: None,
