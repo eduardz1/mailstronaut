@@ -20,6 +20,7 @@ anyrender.workspace = true
 anyrender_vello_cpu.workspace = true
 parley.workspace = true
 peniko.workspace = true
+stylo.workspace = true
 image.workspace = true
 unicode-normalization.workspace = true
 uuid.workspace = true

@@ -201,8 +201,16 @@ fn pages_made_to_take_long_are_drawn_soon() {
         marks,
         dots("dotted red"),
         dots("dashed red;border-radius:9px;position:absolute"),
+        dots("none;outline:.01px dotted red"),
+        dots("dotted red;/*"),
+        "<p style='position:absolute;border:1px dotted;width:4900px;height:4900px'>".repeat(5_000),
     ] {
         render(&html, 400, 300, false).expect("page");
     }
+    let drawn = "<style>p::before{content:'x';display:block;border:1px dotted;width:990000px;height:990000px}</style><p>x";
+    assert!(
+        render(drawn, 400, 300, false).is_err(),
+        "told as plain text"
+    );
     assert!(began.elapsed().as_secs() < 20, "{:?}", began.elapsed());
 }

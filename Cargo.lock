@@ -5926,6 +5926,7 @@ dependencies = [
  "image",
  "parley",
  "peniko",
+ "stylo",
  "unicode-normalization",
  "uuid",
 ]

@@ -25,10 +25,34 @@ use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
 };
+use style::values::computed::{BorderStyle, OutlineStyle};
 
-/// The way around a box, in pixels, that only the longest messages have.
-const LONG_BORDER: f32 = 20_000.0;
+/// The pixels of dotted and dashed lines that a page can have.
+const MOST_DOTTED: f32 = 400_000.0;
 const MAX_DOCUMENT_SIDE: f64 = 1_000_000.0;
+
+/// How long the dotted and dashed lines around a box are.
+fn dotted(node: &blitz_dom::Node) -> f32 {
+    let Some(style) = node.primary_styles() else {
+        return 0.0;
+    };
+    let dots = |style| matches!(style, BorderStyle::Dotted | BorderStyle::Dashed);
+    let size = node.final_layout().size;
+    let border = style.get_border();
+    let outline = style.get_outline();
+    let around = matches!(outline.outline_style, OutlineStyle::BorderStyle(style) if dots(style));
+    let offset = outline.outline_offset.to_f32_px().max(0.0) * 8.0;
+    [
+        (dots(border.border_top_style), size.width),
+        (dots(border.border_bottom_style), size.width),
+        (dots(border.border_left_style), size.height),
+        (dots(border.border_right_style), size.height),
+        (around, 2.0f32.mul_add(size.width + size.height, offset)),
+    ]
+    .into_iter()
+    .filter_map(|(dotted, length)| dotted.then_some(length))
+    .sum()
+}
 
 /// One raster of a document: its physical size, and where it starts in CSS pixels.
 ///
@@ -347,53 +371,37 @@ impl Document {
         })
     }
 
-    /// Draw the borders of enormous boxes as lines. As dots, each of which is a shape, a few of them
-    /// would take all memory. Returns whether there are any.
-    fn close_long_borders(&mut self) -> bool {
-        let mut total = 0.0;
-        let mut long = Vec::new();
-        self.dom.visit(|id, node| {
-            let Some(style) = node.primary_styles() else {
-                return;
-            };
-            let border = style.get_border();
-            let sides = [
-                ("top", border.border_top_style),
-                ("right", border.border_right_style),
-                ("bottom", border.border_bottom_style),
-                ("left", border.border_left_style),
-            ];
-            let mut drawn = sides
-                .into_iter()
-                .filter(|(_, style)| !style.none_or_hidden())
-                .map(|(side, _)| format!(";border-{side}-style:solid!important"))
-                .peekable();
-            let size = node.final_layout().size;
-            let around = 2.0 * (size.width + size.height);
-            if drawn.peek().is_some() {
-                total += around;
-                if around > LONG_BORDER {
-                    long.push((id, drawn.collect::<String>()));
+    /// Draw dotted and dashed borders as lines if a page has more of them than can be meant. Each
+    /// dot is a shape of its own, and enough of them take all memory.
+    fn limit_dots(&mut self) -> Result<(), Error> {
+        for _ in 0..3 {
+            let mut length = 0.0;
+            let mut found = Vec::new();
+            self.dom.visit(|id, node| {
+                let own = node.element_data();
+                let drawn = own.into_iter().flat_map(|own| [own.before, own.after]);
+                let drawn = drawn.flatten().filter_map(|id| self.dom.get_node(id));
+                let dotted: f32 = drawn.chain([node]).map(dotted).sum();
+                if dotted > 0.0 {
+                    length += dotted;
+                    found.push(id);
                 }
-            }
-        });
-        if total < LONG_BORDER * 20.0 || long.is_empty() {
-            return false;
-        }
-        for (id, lines) in long {
-            let name =
-                blitz_dom::QualName::new(None, blitz_dom::ns!(), blitz_dom::local_name!("style"));
-            let style = self.dom.get_node(id).and_then(|node| {
-                node.data
-                    .attr(blitz_dom::local_name!("style"))
-                    .map(str::to_owned)
             });
-            let style = style.unwrap_or_default();
-            if !style.ends_with(&lines) {
-                self.dom.mutate().set_attribute(id, name, &(style + &lines));
+            if length < MOST_DOTTED {
+                return Ok(());
             }
+            for id in found {
+                let name = blitz_dom::QualName::new(
+                    None,
+                    blitz_dom::ns!(),
+                    blitz_dom::local_name!("style"),
+                );
+                let plain = "border-style:solid!important;outline-style:none!important";
+                self.dom.mutate().set_attribute(id, name, plain);
+            }
+            self.dom.resolve_at_frame_time();
         }
-        true
+        Err(Error::ContentLimit)
     }
 
     /// Lay out for this view and scroll to it. Returns the clamped origin and content size.
@@ -414,9 +422,7 @@ impl Document {
         if std::mem::take(&mut self.rewritten) || folded || self.dom.viewport() != &viewport {
             self.dom.set_viewport(viewport);
             self.dom.resolve_at_frame_time();
-            if self.close_long_borders() {
-                self.dom.resolve_at_frame_time();
-            }
+            self.limit_dots()?;
         }
         let layout = self.dom.root_element().final_layout();
         let content_width = f64::from(

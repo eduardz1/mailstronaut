@@ -210,7 +210,7 @@ impl HtmlReader {
 
     pub fn show(&mut self, content: Arc<Content>, epoch: u64, cx: &mut Context<Self>) {
         self.leave(cx);
-        if self.busy.longer_than(BUSY) {
+        if self.sender.is_none() || self.busy.longer_than(BUSY) {
             // With the message before, which nobody waits for any more.
             self.start_worker(cx);
         }

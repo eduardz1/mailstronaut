@@ -23,6 +23,8 @@ blitz-paint = { version = "=0.3.0-beta.8", default-features = false }
 blitz-traits = { version = "=0.3.0-beta.8", default-features = false }
 anyrender = "=0.16.0"
 peniko = "=0.6.1"
+# The names of styles, as Blitz computes them.
+stylo = { version = "=0.26.0", default-features = false }
 anyrender_vello_cpu = { version = "=0.20.0", features = ["multithreading"] }
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 parley = { version = "=0.14.0", default-features = false, features = ["std"] }
