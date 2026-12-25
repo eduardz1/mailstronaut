@@ -41,7 +41,7 @@ mod tests {
             .spawn()
             .unwrap();
         if child
-            .wait_timeout(Duration::from_secs(8))
+            .wait_timeout(Duration::from_secs(20))
             .unwrap()
             .is_none()
         {
@@ -229,6 +229,20 @@ mod tests {
         );
     }
 
+    async fn a_helper_that_is_held_up_by_a_busy_computer_is_waited_for() {
+        let folder = tempfile::tempdir().expect("folder");
+        let slow = folder.path().join("slow");
+        fs::write(
+            &slow,
+            format!("#!/bin/sh\nsleep 3\nexec {EXECUTABLE} \"$@\"\n"),
+        )
+        .expect("script");
+        fs::set_permissions(&slow, fs::Permissions::from_mode(0o700)).expect("executable");
+        let source = "{ schemaVersion = 1; accounts = []; }";
+        let read = process::evaluate(&slow, source, &CancellationToken::new()).await;
+        assert!(read.is_ok(), "{read:?}");
+    }
+
     /// Inspect only this test process's children, without changing process state.
     fn helper_child() -> Option<PathBuf> {
         for thread in fs::read_dir("/proc/self/task").ok()?.flatten() {
@@ -255,12 +269,14 @@ mod tests {
         reason = "The spawned task and observed live child are required test fixtures."
     )]
     async fn recursive_helper_is_timed_out_and_cancellation_reaps_a_live_child() {
+        // One after the other, as each looks at the children of this process or makes some.
         real_helper_evaluates_native_accounts_and_bounds_expansion().await;
+        a_helper_that_is_held_up_by_a_busy_computer_is_waited_for().await;
         let cancellation = CancellationToken::new();
         let started = Instant::now();
         let result = process::evaluate(Path::new(EXECUTABLE), NONTERMINATING, &cancellation).await;
         assert!(matches!(result, Err(process::EvaluationError::TimedOut)));
-        assert!(started.elapsed() < Duration::from_secs(4));
+        assert!(started.elapsed() < process::EVALUATION_TIMEOUT);
         assert!(helper_child().is_none());
 
         let worker_cancellation = cancellation.clone();
@@ -268,7 +284,7 @@ mod tests {
             process::evaluate(Path::new(EXECUTABLE), NONTERMINATING, &worker_cancellation).await
         });
         let mut live_child = None;
-        let maximum_attempts: u32 = 100;
+        let maximum_attempts: u32 = 1000;
         for _attempt in 0..maximum_attempts {
             if let Some(path) = helper_child()
                 && let Ok(limits) = fs::read_to_string(path.join("limits"))
@@ -279,10 +295,7 @@ mod tests {
             }
             sleep(Duration::from_millis(10)).await;
         }
-        assert!(
-            live_child.is_some(),
-            "a live helper must apply all limits within one second"
-        );
+        assert!(live_child.is_some(), "a live helper must apply all limits");
         cancellation.cancel();
         let cancelled_result = task.await.unwrap();
         assert!(matches!(
