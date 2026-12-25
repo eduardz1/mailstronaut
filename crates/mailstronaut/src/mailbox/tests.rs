@@ -172,6 +172,39 @@ fn list_dates_say_only_what_tells_them_apart() {
 }
 
 #[test]
+fn the_next_day_begins_at_midnight_of_the_zone() {
+    let time = |text: &str| {
+        let time = chrono::DateTime::parse_from_rfc3339(text);
+        time.expect("time").timestamp()
+    };
+    for (zone, now, begins) in [
+        (
+            "Europe/Paris",
+            "2026-12-31T22:59:59Z",
+            "2026-12-31T23:00:00Z",
+        ),
+        (
+            "Europe/Paris",
+            "2026-12-31T23:00:00Z",
+            "2027-01-01T23:00:00Z",
+        ),
+        // This day has no midnight: the clocks go from 24:00 to 01:00.
+        (
+            "America/Havana",
+            "2026-03-07T20:00:00Z",
+            "2026-03-08T05:00:00Z",
+        ),
+        ("no zone", "2026-12-31T12:00:00Z", "2027-01-01T00:00:00Z"),
+    ] {
+        assert_eq!(
+            super::dates::tomorrow(zone, time(now)),
+            time(begins),
+            "{zone}"
+        );
+    }
+}
+
+#[test]
 fn rows_are_listed_under_how_long_ago_they_came_except_in_a_search() {
     let today: chrono::NaiveDate = "2026-12-23".parse().expect("a Wednesday");
     for (days, expected) in [
@@ -356,7 +389,16 @@ fn reading_on_goes_through_the_sections_in_their_order() {
         [Some(2), Some(3), None]
     );
     assert_eq!([next(1, false), next(2, false)], [None, Some(1)]);
-    assert_eq!(next(9, true), None, "it is no longer listed");
+    // One that has left the list goes on from where it was.
+    let mail = |id, received_at| Row {
+        received_at,
+        ..row("a", id, None)
+    };
+    rows.items = vec![mail(4, 40), mail(3, 30), mail(1, 10)];
+    let next = |at, after| rows.beside(&mail(9, at), after).map(|row| row.id);
+    assert_eq!([next(20, true), next(20, false)], [Some(1), Some(3)]);
+    assert_eq!([next(50, true), next(50, false)], [Some(4), None]);
+    assert_eq!([next(5, true), next(5, false)], [None, Some(1)]);
 }
 
 #[test]

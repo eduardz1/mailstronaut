@@ -1,7 +1,7 @@
 //! What needs attention first, at the top of the inbox.
 
-use crate::mailbox::{Priority, Row};
-use gpui::{Context, Task, Window};
+use crate::mailbox::{Priority, Row, dates::tomorrow};
+use gpui::{Context, Window};
 use mailstronaut_config::Config;
 use mailstronaut_core::{
     store::{
@@ -62,26 +62,26 @@ pub(super) async fn priority_rows(
 }
 
 impl Workspace {
-    /// Nothing else happens when a priority's time runs out, so the list must look again.
-    pub(super) fn watch_priority_expiry(
+    /// Nothing else happens when a priority's time runs out or a day ends, so the list must look
+    /// again.
+    pub(super) fn watch_clock(
         &mut self,
         items: &[PriorityItem],
         window: &Window,
         cx: &Context<Self>,
     ) {
-        let now = chrono::Utc::now().timestamp();
-        self.priority_expiry = items.iter().map(|item| item.expires_at).min().map_or_else(
-            || Task::ready(()),
-            |expires_at| {
-                let wait = u64::try_from(expires_at - now).unwrap_or_default() + 1;
-                cx.spawn_in(window, async move |this, cx| {
-                    cx.background_executor()
-                        .timer(Duration::from_secs(wait))
-                        .await;
-                    _ = this.update_in(cx, |this, window, cx| this.refresh_rows(window, cx));
-                })
-            },
-        );
+        let now = || chrono::Utc::now().timestamp();
+        let tomorrow = tomorrow(&self.list.read(cx).delegate().time_zone, now());
+        let ends = items.iter().map(|item| item.expires_at + 1);
+        let next = ends.fold(tomorrow, i64::min);
+        self.clock = cx.spawn_in(window, async move |this, cx| {
+            // In small steps, as timers stand still while the computer sleeps.
+            while let Ok(left @ 1..) = u64::try_from(next - now()) {
+                let step = Duration::from_secs(left.min(60));
+                cx.background_executor().timer(step).await;
+            }
+            _ = this.update_in(cx, |this, window, cx| this.refresh_rows(window, cx));
+        });
     }
 
     /// Asks for every conversation that needs attention, rather than the first few.

@@ -119,6 +119,20 @@ pub fn due_brief(due: &str, today: chrono::NaiveDate) -> String {
     }
 }
 
+/// When the next day begins in a zone.
+pub fn tomorrow(zone: &str, now: i64) -> i64 {
+    let next = || {
+        let zone = zone.parse::<chrono_tz::Tz>().unwrap_or(chrono_tz::UTC);
+        let day = civil(now, zone.name())?.date_naive().succ_opt()?;
+        // Where the clocks go forward at midnight, the day begins at one.
+        (0..3).find_map(|hour| {
+            let begins = day.and_hms_opt(hour, 0, 0)?.and_local_timezone(zone);
+            Some(begins.earliest()?.timestamp())
+        })
+    };
+    next().unwrap_or(now + 3600)
+}
+
 pub fn mailbox_today(zone: &str) -> chrono::NaiveDate {
     let zone = zone.parse::<chrono_tz::Tz>().unwrap_or(chrono_tz::UTC);
     chrono::Utc::now().with_timezone(&zone).date_naive()
