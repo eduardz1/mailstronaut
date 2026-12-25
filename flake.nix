@@ -103,7 +103,7 @@
           };
           # fetchCargoVendor hashes its staging output. Keep its source limited
           # to Cargo.lock so application edits do not change dependency inputs.
-          cargoHash = "sha256-QiKqUF+2zctuS/SD4zM5zTi2H5jrO6tvrilATPMBBwQ=";
+          cargoHash = "sha256-QcdKcrYMfS5XFEBVEbbea4vQPO7WzssjqipHHJdZKus=";
           cargoDeps =
             (pkgs.rustPlatform.fetchCargoVendor {
               inherit pname version;
