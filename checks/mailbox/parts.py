@@ -33,6 +33,9 @@ def unheard(what, act, *places):
     _, _, anew = settled()
     points = (at for at in range(0, len(anew), 3) if reused[at : at + 3] != anew[at : at + 3])
     other = [] if reused == anew else [(at // 3 % width, at // 3 // width) for at in points]
+    # The minute can have changed in between.
+    for left, top, wide, high in (node.box for node in app.all("Updated")):
+        other = [(x, y) for x, y in other if not (left <= x < left + wide and top <= y < top + high)]
     # A text cursor may be there in one of them.
     if len(other) > 60:
         app.picture("anew")
