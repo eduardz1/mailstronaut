@@ -21,7 +21,7 @@ use crate::{Config, MAX_SOURCE_BYTES, helper};
 pub const EVALUATION_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Redacted failures: no source, evaluator diagnostics or configuration values.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum EvaluationError {
     /// Cancellation was requested; the child was killed and waited for.
@@ -30,8 +30,9 @@ pub enum EvaluationError {
     InvalidResponse,
     /// Spawning requires an absolute path to this installed executable.
     RelativeExecutable,
-    /// Evaluation or schema validation rejected the source.
-    Rejected,
+    /// Evaluation or schema validation rejected the source, for this reason. It names lines and
+    /// settings, never a value.
+    Rejected(String),
     /// Source exceeded the documented input limit.
     SourceTooLarge,
     /// The operating system could not start the helper.
@@ -44,10 +45,10 @@ pub enum EvaluationError {
 
 impl fmt::Display for EvaluationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match *self {
+        f.write_str(match self {
             Self::Cancelled => "Reading the configuration was cancelled",
-            Self::Rejected => {
-                "The configuration file has a syntax error, or a setting that does not exist or is out of range"
+            Self::Rejected(reason) => {
+                return write!(f, "The configuration cannot be used: {reason}");
             }
             Self::SourceTooLarge => "The configuration file is too long",
             Self::TimedOut => "Reading the configuration took too long",
@@ -85,8 +86,13 @@ pub async fn evaluate(
     )
     .await?
     {
-        helper::Response::Success(config) if config.validate().is_empty() => Ok(*config),
-        helper::Response::Success(_) | helper::Response::Rejected => Err(EvaluationError::Rejected),
+        helper::Response::Success(config) => {
+            if let Some(problem) = config.validate().first() {
+                return Err(EvaluationError::Rejected(problem.to_string()));
+            }
+            Ok(*config)
+        }
+        helper::Response::Rejected(reason) => Err(EvaluationError::Rejected(reason)),
         helper::Response::Raw(_) => Err(EvaluationError::InvalidResponse),
     }
 }
@@ -103,7 +109,7 @@ pub async fn evaluate_raw(
 ) -> Result<serde_json::Value, EvaluationError> {
     match run(executable, "--internal-evaluate-raw", source, cancellation).await? {
         helper::Response::Raw(value) => Ok(value),
-        helper::Response::Rejected => Err(EvaluationError::Rejected),
+        helper::Response::Rejected(reason) => Err(EvaluationError::Rejected(reason)),
         helper::Response::Success(_) => Err(EvaluationError::InvalidResponse),
     }
 }

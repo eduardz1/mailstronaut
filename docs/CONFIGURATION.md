@@ -105,7 +105,9 @@ keyring keeps them: you enter the password, or sign in, on the account's page in
 
 The file is pure data: `let`, conditionals, lists and builtins work, but not `import`, `fetchurl`,
 `getEnv` or anything else that looks outside the file. `mailstronaut config check` says whether a file is
-valid. If it is not, Mailstronaut keeps running with the last valid one and shows what is wrong.
+valid. If it is not, Mailstronaut keeps running with the last valid one and says what is wrong: the line
+of a mistake, or the setting that it does not know. A new version is read without disturbing what you are
+doing: an account that did not change keeps its page, with what you were typing or signing in to there.
 
 ## Themes
 

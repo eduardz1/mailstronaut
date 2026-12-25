@@ -138,6 +138,8 @@ with App() as app:
     app.reload()
 
     app.rows()
+    app.click("Clear")
+    wait("the pages", lambda: app.all("work", 91))
     max((node for node in app.all("work", 91) if node.name == "work"), key=lambda node: node.box[0]).click()
     app.click("Incoming login")
     write("another-login", replace=True)

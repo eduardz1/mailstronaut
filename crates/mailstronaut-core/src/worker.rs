@@ -43,8 +43,12 @@ pub enum Error {
     MessageUnavailable,
     /// The original cannot be projected within the MIME budget.
     UnsupportedMessage,
-    /// The database requires a different application/schema or migration repair.
-    Schema,
+    /// Another version of the application made the database.
+    OtherVersion,
+    /// The database could not be brought up to date.
+    Migration,
+    /// The folder of the mail cannot be written.
+    Unwritable,
     /// The mailbox generation changed; resynchronize before retrying.
     StaleMailbox,
     /// Local filesystem/database access failed.
@@ -62,7 +66,15 @@ impl fmt::Display for Error {
             Self::MessageUnavailable => "cached message unavailable or damaged",
             Self::MessageGone => "this message is no longer here",
             Self::UnsupportedMessage => "message exceeds supported MIME limits",
-            Self::Schema => "mail database upgrade or recovery required",
+            Self::OtherVersion => {
+                "The mail on this computer was last used by another version of Mailstronaut, and this one cannot read it"
+            }
+            Self::Migration => {
+                "The mail on this computer could not be brought up to date. Nothing was changed"
+            }
+            Self::Unwritable => {
+                "Mailstronaut may not write in its folder. Look at the permissions of ~/.local/share/mailstronaut"
+            }
             Self::StaleMailbox => "mailbox generation changed; resynchronization required",
             Self::Storage => "mail storage operation failed",
         })
@@ -80,7 +92,16 @@ impl From<store::Error> for Error {
             store::Error::MissingMessage => Self::MessageGone,
             store::Error::CorruptBlob => Self::MessageUnavailable,
             store::Error::StaleMailbox => Self::StaleMailbox,
-            store::Error::UnsupportedSchema | store::Error::Migration(_) => Self::Schema,
+            store::Error::UnsupportedSchema => Self::OtherVersion,
+            store::Error::Migration(_) => Self::Migration,
+            store::Error::Io(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem
+                ) =>
+            {
+                Self::Unwritable
+            }
             store::Error::Mime(_) => Self::UnsupportedMessage,
             store::Error::Io(_) | store::Error::Sql(_) | store::Error::Metadata(_) => Self::Storage,
         }
@@ -238,8 +259,9 @@ impl Worker {
 // queue drains. Independent Store handles used for integrity/GC retain their
 // SQLite transaction coordination, but cannot become a second app worker.
 fn open_profile(root: &Path) -> Result<(fs::File, Store), Error> {
-    fs::create_dir_all(root).map_err(|_| Error::Storage)?;
-    fs::set_permissions(root, fs::Permissions::from_mode(0o700)).map_err(|_| Error::Storage)?;
+    let io = |error: std::io::Error| Error::from(store::Error::Io(error));
+    fs::create_dir_all(root).map_err(io)?;
+    fs::set_permissions(root, fs::Permissions::from_mode(0o700)).map_err(io)?;
     let lock = fs::File::from(
         rustix::fs::open(
             root.join("profile.lock"),
@@ -250,7 +272,7 @@ fn open_profile(root: &Path) -> Result<(fs::File, Store), Error> {
                 | rustix::fs::OFlags::NONBLOCK,
             rustix::fs::Mode::from_bits_truncate(0o600),
         )
-        .map_err(|_| Error::Storage)?,
+        .map_err(|error| io(error.into()))?,
     );
     if !lock.metadata().map_err(|_| Error::Storage)?.is_file() {
         return Err(Error::Storage);

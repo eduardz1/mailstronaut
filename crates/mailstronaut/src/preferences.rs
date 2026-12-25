@@ -165,6 +165,10 @@ impl Preferences {
             self.initial = snapshot.config.as_deref().map(Values::from_config);
             self.draft = self.initial.clone();
         }
+        // The pages of Settings are kept by their place, which is another one with other accounts.
+        if !snapshot.names().eq(self.snapshot.names()) {
+            self.shown_account.1 += 1;
+        }
         self.snapshot = snapshot;
         self.reset_fields(window, cx);
         cx.emit(Event::Changed);

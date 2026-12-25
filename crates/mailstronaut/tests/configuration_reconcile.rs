@@ -109,7 +109,7 @@ async fn activation_preserves_omissions_replaces_lists_and_round_trips_native_da
     assert_eq!(after.sync.poll_seconds, 120);
     assert_eq!(after.sync.initial_days, Some(7));
     assert!(after.notifications.show_preview);
-    assert!(after.accounts.is_empty());
+    assert_eq!(after.accounts.len(), 0);
     let before = fs::read(&path).expect("valid original");
     for invalid in [
         "[]",

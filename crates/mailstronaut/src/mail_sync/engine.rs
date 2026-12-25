@@ -261,13 +261,13 @@ async fn watch(access: Access, account: Account, wake: Arc<Notify>, cancel: Canc
                 cancel.cancelled().await;
                 return;
             }
-            // The account's loop starts another one after its next good cycle.
-            Err(
-                SyncFailure::Locked(_)
-                | SyncFailure::SignIn(_)
-                | SyncFailure::Stop(_)
-                | SyncFailure::Cancelled,
-            ) => return,
+            // The account's loop starts another one after its next good cycle. It also tells of
+            // a password that is not taken any more, and has to do so now.
+            Err(SyncFailure::SignIn(_)) => {
+                wake.notify_one();
+                return;
+            }
+            Err(SyncFailure::Locked(_) | SyncFailure::Stop(_) | SyncFailure::Cancelled) => return,
             Err(SyncFailure::Retry(_)) => {}
         }
         if began.elapsed() >= MAX_RETRY {

@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 /// A configured mailbox; credentials are referenced, never embedded.
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[non_exhaustive]
 pub struct Account {
@@ -102,7 +102,7 @@ impl Account {
 }
 
 /// Supported endpoint presets.
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 #[non_exhaustive]
 pub enum Provider {
@@ -115,7 +115,7 @@ pub enum Provider {
 }
 
 /// Mail server endpoint.
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[non_exhaustive]
 pub struct Endpoint {
@@ -128,7 +128,7 @@ pub struct Endpoint {
 }
 
 /// Required transport encryption.
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 #[non_exhaustive]
 pub enum Security {
@@ -140,7 +140,7 @@ pub enum Security {
 
 /// The part of a desktop registration that Google calls a client secret. It is part of the
 /// application, not of an account, and grants no access to mail. Debug omits it all the same.
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(transparent)]
 pub struct ClientSecret(String);
 
@@ -159,7 +159,7 @@ impl core::fmt::Debug for ClientSecret {
 }
 
 /// Authentication metadata. Secret values are held in a credential service.
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(
     try_from = "RawAuth",
     tag = "kind",
@@ -264,7 +264,7 @@ impl TryFrom<RawAuth> for Auth {
 }
 
 /// OAuth provider.
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 #[non_exhaustive]
 pub enum OAuthProvider {
@@ -277,7 +277,7 @@ pub enum OAuthProvider {
 }
 
 /// OAuth SASL mechanism.
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 #[non_exhaustive]
 pub enum Sasl {
@@ -288,7 +288,7 @@ pub enum Sasl {
 }
 
 /// Additional trusted certificate files.
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 #[non_exhaustive]
 pub struct Tls {
@@ -297,7 +297,7 @@ pub struct Tls {
 }
 
 /// Explicit server mailbox mappings.
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 #[non_exhaustive]
 pub struct Folders {
