@@ -121,24 +121,27 @@ pub(super) fn renew_previews(tx: &rusqlite::Transaction<'_>) -> rusqlite::Result
 
 impl Store {
     /// Find out for some of the newest mail cached before this was recorded whether it has
-    /// files. Returns whether there was any left to look at.
+    /// files, and which event it is about. Returns whether there was any left to look at.
     ///
     /// # Errors
     /// Reports storage failures. An unreadable original counts as having none.
     pub fn look_for_files(&self, limit: u32) -> Result<bool, Error> {
-        let waiting: Vec<(i64, String)> = self
+        let waiting: Vec<(i64, String, String)> = self
             .connection
             .prepare_cached(
-                "SELECT id,blob_hash FROM messages WHERE files IS NULL
+                "SELECT id,blob_hash,account_id FROM messages WHERE files IS NULL
                  ORDER BY received_at DESC LIMIT ?1",
             )?
-            .query_map([limit], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .query_map([limit], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
             .collect::<Result<_, _>>()?;
-        for (id, hash) in &waiting {
-            let files = super::read_blob(&self.blobs, hash)
+        for (id, hash, account) in &waiting {
+            let message = super::read_blob(&self.blobs, hash)
                 .ok()
-                .and_then(|original| mime::project(&original).ok())
-                .is_some_and(|message| !message.listed_attachments().is_empty());
+                .and_then(|original| mime::project(&original).ok());
+            if let Some(message) = &message {
+                super::events::note(&self.connection, account, *id, message)?;
+            }
+            let files = message.is_some_and(|message| !message.listed_attachments().is_empty());
             self.connection.execute(
                 "UPDATE messages SET files=?2 OR omitted IS NOT NULL WHERE id=?1 AND blob_hash=?3",
                 params![id, files, hash],
@@ -378,6 +381,7 @@ impl Store {
             tx.execute("INSERT INTO provider_ids(account_id, provider_id, message_id) VALUES (?1,?2,?3) ON CONFLICT(account_id, provider_id) DO NOTHING", params![account, provider.0.get().to_string(), id])?;
         }
         tx.execute("INSERT INTO memberships(account_id, folder_id, uidvalidity, uid, message_id, seen, starred) VALUES (?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(account_id, folder_id, uidvalidity, uid) DO UPDATE SET seen=excluded.seen, starred=excluded.starred", params![account, membership.folder, membership.uid_validity.get(), membership.uid.get(), id, membership.flags.seen, membership.flags.starred])?;
+        super::events::note(&tx, account, id, &projection)?;
         tx.execute("DELETE FROM message_search WHERE rowid=?1", params![id])?;
         tx.execute(
             "INSERT INTO message_search(rowid, subject, addresses, body) VALUES (?1,?2,?3,?4)",

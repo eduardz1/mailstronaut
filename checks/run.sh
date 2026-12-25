@@ -12,7 +12,7 @@ checks=(
   window bus speed accounts/{adding,keyring,oauth,reload} accessibility/names background/{gui,instance,lifecycle,reopening,sync}
   compose/{actions:full,actions:no-move,actions:neither,attachments,delivery,discard,failures,forward,gui,identity,safe,sent-copy}
   mailbox/{aim,parts,reading,recovery,tiles} package/{portals,sandbox}
-  priority/gui reminders/choose settings/{settings,themes} reader/{files,hostile,page,privacy,speed} search/{filters,gui}
+  priority/gui reminders/choose settings/{settings,themes} reader/{files,hostile,meeting,page,privacy,speed} search/{filters,gui}
   sync/{archive,faults,gui,history,idle,step,multi-progress,notify:private,notify:preview,notify:disabled,older}
 )
 # This one also needs the model, and a program built for speed.

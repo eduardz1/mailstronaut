@@ -1,11 +1,17 @@
 //! Invitations as the common calendars write them, and the answers they get.
 
+use core::num::NonZeroU32;
+
 use chrono::{DateTime, Utc};
 use mailstronaut_config::Account;
 use mailstronaut_core::{
     invitation::{Invitation, Purpose},
     mime,
-    store::Store,
+    store::{
+        Store,
+        events::Later,
+        mailbox::{Flags, Membership},
+    },
 };
 use mailstronaut_mail::compose::Choice;
 
@@ -338,4 +344,68 @@ fn an_organiser_is_found_however_the_calendar_writes_the_address() {
             .collect();
         assert_eq!(recipients, [address]);
     }
+}
+
+#[test]
+fn an_invitation_knows_what_a_later_message_made_of_its_event() {
+    let root = tempfile::tempdir().expect("folder");
+    let mut store = Store::open(root.path()).expect("store");
+    store.ensure_account("work").expect("account");
+    let one = NonZeroU32::MIN;
+    let folder = store.ensure_folder("work", "INBOX", true).expect("folder");
+    store
+        .select_folder("work", folder.id, one)
+        .expect("selected");
+    let mut uid = 0;
+    // The later a message comes, the higher its number.
+    let mut come = |store: &mut Store, method: &str, lines: &str| {
+        uid += 1;
+        let place = Membership {
+            folder: folder.id,
+            uid_validity: one,
+            uid: NonZeroU32::new(uid).expect("UID"),
+            flags: Flags::default(),
+        };
+        let raw = mail_text(&event(method, lines)).replace("invite@", &format!("{uid}@"));
+        store
+            .cache_message("work", place, uid.into(), None, raw.as_bytes())
+            .expect("cached")
+    };
+    let later = |store: &Store, id| {
+        let message = store.message("work", id).expect("message");
+        let (_, invitation) = Invitation::of(&message).expect("invitation");
+        store.later("work", id, &invitation).expect("read")
+    };
+    let day = "DTSTART:20270105T130000Z";
+    let first = come(&mut store, "REQUEST", day);
+    assert_eq!(later(&store, first), None);
+    // An answer and a copy change nothing.
+    come(&mut store, "REPLY", &format!("{day}\nSEQUENCE:4"));
+    let copy = come(&mut store, "REQUEST", day);
+    assert_eq!((later(&store, first), later(&store, copy)), (None, None));
+    let moved = come(
+        &mut store,
+        "REQUEST",
+        "DTSTART:20270106T130000Z\nSEQUENCE:1",
+    );
+    assert_eq!(later(&store, first), Some(Later::Changed));
+    assert_eq!(later(&store, moved), None);
+    // One day of a repeated event.
+    let single = "RECURRENCE-ID:20270113T130000Z\nDTSTART:20270113T140000Z";
+    let single = come(&mut store, "REQUEST", single);
+    assert_eq!(later(&store, single), None);
+    // Many calendars cancel without a new version.
+    let end = come(&mut store, "CANCEL", "DTSTART:20270106T130000Z\nSEQUENCE:1");
+    for id in [first, moved, single] {
+        assert_eq!(later(&store, id), Some(Later::Cancelled));
+    }
+    assert_eq!(later(&store, end), None);
+    // It takes place after all.
+    let again = come(
+        &mut store,
+        "REQUEST",
+        "DTSTART:20270107T130000Z\nSEQUENCE:2",
+    );
+    assert_eq!(later(&store, again), None);
+    assert_eq!(later(&store, first), Some(Later::Changed));
 }

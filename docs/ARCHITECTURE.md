@@ -9,7 +9,9 @@ reported to anybody. There is no server part, no telemetry, and no model or pict
 unless the user set that up.
 
 It is not a calendar, an address book or a tool for encrypted mail. An invitation is mail: it is
-shown and answered, and the event is handed to the calendar program of the desktop.
+shown and answered, and the event is handed to the calendar program of the desktop. The database notes which
+event a message is about (`store/events.rs`), so an invitation says so when a later message cancels or
+changes it.
 
 ## The parts
 
