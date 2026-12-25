@@ -7,7 +7,7 @@ use mailstronaut_core::{
 };
 
 use super::Workspace;
-use crate::notices::say;
+use crate::{mailbox::Row, notices::say};
 
 /// Something explicitly opened from outside the window, waiting until it can be shown.
 #[derive(Clone)]
@@ -81,9 +81,14 @@ impl Workspace {
             let (account, id) = message.await?;
             let page = PageRequest {
                 hits: Some(vec![id]),
-                ..PageRequest::newest(vec![account.clone()], Scope::Account(account))
+                ..PageRequest::newest(vec![account.clone()], Scope::Account(account.clone()))
             };
-            handle.conversation_page(page).await.ok()?.pop()
+            if let Some(found) = handle.conversation_page(page).await.ok()?.pop() {
+                return Some(found.into());
+            }
+            // On its way to another folder, or in one that is not kept in step. It is still here.
+            let message = handle.message(account.clone(), id).await.ok()?;
+            Some(Row::alone(account, id, &message.headers))
         });
         cx.spawn_in(window, async move |this, cx| {
             let found = job.await.ok().flatten();
@@ -93,7 +98,7 @@ impl Workspace {
                 }
                 this.go_to(Scope::Inbox, window, cx);
                 if let Some(row) = found {
-                    this.open(row.into(), window, cx);
+                    this.open(row, window, cx);
                 } else {
                     say("This message is no longer available.", window, cx);
                 }

@@ -90,6 +90,12 @@ impl SidebarItem for Entry {
                 .text_color(letters)
                 .child(sign)
         });
+        // Kit's badge moves out by this for each digit, and beside the rail it would be cut off.
+        let digits = match self.count {
+            0 => 0,
+            count => count.to_string().len().min(3),
+        };
+        let inwards = px(3.) * digits;
         let over = Badge::new()
             .count(self.count)
             .color(count)
@@ -106,7 +112,14 @@ impl SidebarItem for Entry {
         div()
             .relative()
             .child(self.menu.render(id, window, cx))
-            .child(place.items_center().justify_center().child(over))
+            .child(
+                place
+                    .left(-inwards)
+                    .right(inwards)
+                    .items_center()
+                    .justify_center()
+                    .child(over),
+            )
     }
 }
 

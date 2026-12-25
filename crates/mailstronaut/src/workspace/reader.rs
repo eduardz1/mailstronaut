@@ -110,7 +110,7 @@ impl Workspace {
             .child(
                 layout
                     .bar(last)
-                    .child(self.reader_toolbar(row, covering, cx)),
+                    .child(self.reader_toolbar(row, layout, covering, cx)),
             )
             .when(self.open.unformatted, |view| {
                 view.child(
@@ -188,8 +188,8 @@ impl Workspace {
         div()
             .flex_none()
             .text_size(px(22.))
-            .line_height(px(28.))
-            .child(self.shown_subject(row))
+            // The label has a line height of its own.
+            .child(self.shown_subject(row).line_height(px(28.)))
     }
 
     /// The whole conversation as one page: its subject, earlier messages as lines, the open

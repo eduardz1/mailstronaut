@@ -37,7 +37,9 @@ pub enum Error {
     IdentityConflict,
     /// A malformed or oversized request was rejected.
     InvalidRequest,
-    /// The original is missing or failed integrity checks.
+    /// The message is not in this account or folder any more.
+    MessageGone,
+    /// The original failed its integrity check.
     MessageUnavailable,
     /// The original cannot be projected within the MIME budget.
     UnsupportedMessage,
@@ -58,6 +60,7 @@ impl fmt::Display for Error {
             Self::IdentityConflict => "server identity conflicts with cached mail",
             Self::InvalidRequest => "invalid or oversized mail storage request",
             Self::MessageUnavailable => "cached message unavailable or damaged",
+            Self::MessageGone => "this message is no longer here",
             Self::UnsupportedMessage => "message exceeds supported MIME limits",
             Self::Schema => "mail database upgrade or recovery required",
             Self::StaleMailbox => "mailbox generation changed; resynchronization required",
@@ -74,7 +77,8 @@ impl From<store::Error> for Error {
             store::Error::OperationConflict => Self::Conflict,
             store::Error::IdentityConflict => Self::IdentityConflict,
             store::Error::InvalidInput => Self::InvalidRequest,
-            store::Error::MissingMessage | store::Error::CorruptBlob => Self::MessageUnavailable,
+            store::Error::MissingMessage => Self::MessageGone,
+            store::Error::CorruptBlob => Self::MessageUnavailable,
             store::Error::StaleMailbox => Self::StaleMailbox,
             store::Error::UnsupportedSchema | store::Error::Migration(_) => Self::Schema,
             store::Error::Mime(_) => Self::UnsupportedMessage,

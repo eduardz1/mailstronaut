@@ -5,6 +5,7 @@ use gpui::component::{
     ActiveTheme as _, Icon, IconName, Sizable as _,
     button::{Button, ButtonVariants as _},
     label::Label,
+    list::ListState,
     menu::{PopupMenu, PopupMenuItem},
     tag::Tag,
     tooltip::Tooltip,
@@ -17,7 +18,7 @@ use mailstronaut_core::store::folders::FolderRole;
 use mailstronaut_mail::imap::FlagChange;
 use mailstronaut_search::excerpt::BodyExcerpt;
 
-use super::{Dismiss, Row, RowAction, RowMenuAction};
+use super::{Dismiss, Row, RowAction, Rows};
 use crate::countdown::Nearness;
 
 /// What a row shows only while the pointer is on it.
@@ -29,7 +30,13 @@ pub fn display_text(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
-pub(super) fn row_menu(mut menu: PopupMenu, row: &Row, action: &RowMenuAction) -> PopupMenu {
+/// What can be done with the row that was pressed.
+pub fn menu(mut menu: PopupMenu, list: &ListState<Rows>) -> PopupMenu {
+    let rows = list.delegate();
+    let pressed = list.right_clicked_index().and_then(|place| rows.row(place));
+    let Some((row, action)) = pressed.zip(rows.on_row_action.as_ref()) else {
+        return menu;
+    };
     for (title, choice) in [
         ("Open", RowAction::Open),
         (
