@@ -18,6 +18,9 @@ One thread owns the open page and everything Blitz made of it. It is sent the pa
 and answers with pixels. Only the latest request counts, and an answer for a message, size or theme that
 is no longer shown is dropped. The last picture stays until the next one is ready, so nothing flickers.
 
+A page can be made to take minutes. After a second at one page the thread is left to itself, and the next
+message gets a new one. After eight seconds the reader shows the plain text instead.
+
 ## What a message cannot do
 
 - **Reach the network or a file.** Blitz is built without its network part, and what it asks for
@@ -25,15 +28,21 @@ is no longer shown is dropped. The last picture stays until the next one is read
   renderer with hostile mail, after showing that it would see them.
 - **Run anything.** There is no JavaScript engine.
 - **Open a link by itself.** A click finds the link at that place in the picture that is shown. The address
-  is checked, with only `http`, `https` and `mailto` allowed, and handed to the desktop.
+  is checked, with only `http`, `https` and `mailto` allowed, and handed to the desktop. While the pointer is
+  on a link its real address stands at the lower edge, and a link whose words name another site than the one
+  it leads to asks first.
+- **Seem to be from somebody else.** Characters that nobody sees or that turn the writing around are left
+  out of names and file names, a name that is an address gives way to the real one, and the address stays in
+  sight beside a long name (`core/mime/extract.rs`, `store/mailbox.rs`).
 - **Be too large.** A page may have 2 MiB, 40,000 elements and 400 levels; a picture of the page 4096 pixels
-  a side. What does not fit is shown as plain text.
+  a side. What does not fit is shown as plain text. Of a longer text the first 2 MiB are shown, and the
+  reader says so.
 
 ## Pictures
 
 Pictures inside the message are found by their Content-ID, which only ever finds a part of the same
-message. PNG, JPEG, GIF and WebP are decoded by the `image` library within limits: 256 pictures, 8 MiB each
-and 128 MiB together. SVG is not shown. Phones put photos between paragraphs without a Content-ID; those are
+message. PNG, JPEG, GIF and WebP are decoded by the `image` library within limits: 256 pictures, 16 MiB each
+and 128 MiB together. Larger ones than a page has room for are made smaller. SVG is not shown. Phones put photos between paragraphs without a Content-ID; those are
 shown where they stand.
 
 Pictures from the web are left out until the reader presses **Load images**, for that message only. The

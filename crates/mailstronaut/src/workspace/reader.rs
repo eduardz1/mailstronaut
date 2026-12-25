@@ -102,6 +102,7 @@ impl Workspace {
         let last = covering || layout.opened == Opened::Beside;
         div()
             .id("reader-pane")
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -112,9 +113,10 @@ impl Workspace {
                     .bar(last)
                     .child(self.reader_toolbar(row, layout, covering, cx)),
             )
-            .when(self.open.unformatted, |view| {
+            .when_some(self.remark(), |view, remark| {
                 view.child(
-                    Label::new("This message could not be formatted, so this is its plain text.")
+                    Label::new(remark)
+                        .id("message-remark")
                         .flex_none()
                         .px_6()
                         .py_2()
@@ -140,7 +142,43 @@ impl Workspace {
                     view.child(page)
                 }
             }))
+            .children(self.pointed(cx))
             .into_any_element()
+    }
+
+    /// What one has to know of the text before one trusts it to be all there is.
+    fn remark(&self) -> Option<&'static str> {
+        let status = &self.open.message.as_ref()?.status;
+        if status.body_truncated || status.parts_truncated {
+            Some("This message is very long. This is only its beginning.")
+        } else if self.open.unformatted {
+            Some("This message could not be formatted, so this is its plain text.")
+        } else {
+            None
+        }
+    }
+
+    /// Where the link under the pointer leads, at the lower edge as in a browser. Its words can
+    /// say anything.
+    fn pointed(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+        let link = self.html_reader.read(cx).pointed()?;
+        let address = link.as_str().to_owned();
+        (self.open.mode == super::ReaderMode::Html).then(|| {
+            div()
+                .absolute()
+                .left_0()
+                .bottom_0()
+                .max_w_full()
+                .px_2()
+                .py_1()
+                .rounded_tr(cx.theme().radius)
+                .bg(cx.theme().popover)
+                .border_1()
+                .border_color(cx.theme().border)
+                .text_xs()
+                .text_color(cx.theme().popover_foreground)
+                .child(Label::new(address).id("link-address").truncate())
+        })
     }
 
     /// An answer stands where the facts of the message were, or else below the message.

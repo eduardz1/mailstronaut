@@ -46,8 +46,7 @@ impl HtmlReader {
             .mouse
             .and_then(|mouse| self.document_point(mouse))
             .map(|(_, point)| (self.epoch, point));
-        if point.is_none() && self.over_link {
-            self.over_link = false;
+        if point.is_none() && self.over_link.take().is_some() {
             cx.notify();
         }
         if let Some(pointer) = &self.pointer {
@@ -59,7 +58,12 @@ impl HtmlReader {
         }
     }
 
-    pub(super) fn pointer_move(&mut self, position: gpui::Point<Pixels>, released: bool) {
+    pub(super) fn pointer_move(
+        &mut self,
+        position: gpui::Point<Pixels>,
+        released: bool,
+        cx: &Context<Self>,
+    ) {
         let Some((view, focus)) = self.document_point(position) else {
             if released {
                 self.drag = None;
@@ -92,7 +96,7 @@ impl HtmlReader {
         if let Some(action) = action
             && (action != self.action || matches!(action, Action::Link { .. }))
         {
-            self.send(view, action);
+            self.send(view, action, cx);
         }
     }
 

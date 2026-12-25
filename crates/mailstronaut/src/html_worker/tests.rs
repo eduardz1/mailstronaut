@@ -118,7 +118,15 @@ async fn queued_geometry_coalesces_before_rendering_and_output_remains_bounded()
         sender.send_replace(Some(work));
     }
     let runtime = tokio::runtime::Handle::current();
-    let thread = std::thread::spawn(move || run(&runtime, input, watch::channel(None).1, &output));
+    let thread = std::thread::spawn(move || {
+        run(
+            &runtime,
+            input,
+            watch::channel(None).1,
+            &output,
+            &Busy::default(),
+        );
+    });
     let Reply::Painted {
         serial: 100,
         view,
@@ -265,12 +273,13 @@ async fn the_pointer_is_over_a_link_only_in_the_message_on_screen() {
         reply(&mut worker.replies).await,
         Reply::Painted { result: Ok(_), .. }
     ));
-    for (point, expected) in [((10., 10.), true), ((10., 45.), false), ((20., 10.), true)] {
+    let there = Some("https://example.test/");
+    for (point, expected) in [((10., 10.), there), ((10., 45.), None), ((20., 10.), there)] {
         worker.pointer.send_replace(Some((4, point)));
-        let Reply::OverLink { epoch: 4, over } = reply(&mut worker.replies).await else {
+        let Reply::OverLink { epoch: 4, link } = reply(&mut worker.replies).await else {
             panic!("pointer answer");
         };
-        assert_eq!(over, expected, "{point:?}");
+        assert_eq!(link.as_ref().map(Link::as_str), expected, "{point:?}");
     }
     // Nothing is said about a message that has been left.
     worker.pointer.send_replace(Some((3, (10., 10.))));

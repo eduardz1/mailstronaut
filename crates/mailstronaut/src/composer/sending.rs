@@ -11,6 +11,8 @@ use tokio_util::sync::CancellationToken;
 
 use super::{Activity, Composer, Event, draft::joined};
 
+const INTERRUPTED: &str = "Sending was interrupted. Check the outbox.";
+
 pub fn outcome_text(result: &Result<Outcome, String>) -> String {
     match result {
         Ok(Outcome::Accepted) => "Message sent.".into(),
@@ -100,6 +102,7 @@ impl Composer {
         let declaration = self.declaration.clone();
         let (access, cancel) = (self.access.clone(), self.send_cancel.clone());
         let sends = access.sends.clone();
+        let sent = SharedString::from(sent_to(&draft.content.to));
         let job = sends
             .track_future(async move { access.send_draft(&store, &account, draft, &cancel).await });
         let job = self.runtime.spawn(job);
@@ -107,7 +110,12 @@ impl Composer {
             let result = job.await;
             _ = this.update_in(cx, |this, window, cx| {
                 if declaration.is_cancelled() {
-                    this.refresh_lists(cx);
+                    let outcome = match result {
+                        Ok(Sent::Queued(outcome)) => outcome,
+                        Ok(Sent::NotQueued(error)) => Err(error),
+                        Err(_) => Err(INTERRUPTED.into()),
+                    };
+                    this.report_late(&outcome, sent, cx);
                     return;
                 }
                 this.activity = Activity::Idle;
@@ -119,8 +127,6 @@ impl Composer {
                     Ok(Sent::Queued(outcome)) => {
                         this.saved_revision = this.draft.as_ref().map_or(0, |draft| draft.revision);
                         if matches!(outcome, Ok(Outcome::Accepted)) {
-                            let sent = this.draft.as_ref().map(|draft| sent_to(&draft.content.to));
-                            let sent = SharedString::from(sent.unwrap_or_default());
                             this.leave(sent.clone(), window, cx);
                             this.status = "".into();
                             cx.emit(Event::Closed(sent));
@@ -130,7 +136,7 @@ impl Composer {
                         }
                     }
                     Err(_) => {
-                        this.error = Some("Sending was interrupted. Check the outbox.".into());
+                        this.error = Some(INTERRUPTED.into());
                     }
                 }
                 this.refresh_lists(cx);
@@ -138,6 +144,22 @@ impl Composer {
             });
         })
         .detach();
+        cx.notify();
+    }
+
+    /// Say how it ended after a new configuration took the place of the one it began with.
+    fn report_late(
+        &mut self,
+        outcome: &Result<Outcome, String>,
+        sent: SharedString,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(outcome, Ok(Outcome::Accepted)) {
+            cx.emit(Event::Sent(sent));
+        } else {
+            self.report(outcome, cx);
+        }
+        self.refresh_lists(cx);
         cx.notify();
     }
 
@@ -182,13 +204,12 @@ impl Composer {
         cx.spawn(async move |this, cx| {
             let result = job.await;
             _ = this.update(cx, |this, cx| {
+                let outcome = result.unwrap_or_else(|_| Err(INTERRUPTED.into()));
                 if declaration.is_cancelled() {
-                    this.refresh_lists(cx);
+                    this.report_late(&outcome, "Message sent.".into(), cx);
                     return;
                 }
                 this.activity = Activity::Idle;
-                let outcome = result
-                    .unwrap_or_else(|_| Err("Sending was interrupted. Check the outbox.".into()));
                 this.report(&outcome, cx);
                 this.refresh_lists(cx);
                 cx.notify();

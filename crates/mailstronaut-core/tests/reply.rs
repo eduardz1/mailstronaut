@@ -152,7 +152,7 @@ fn a_forward_brings_attachments_first_then_images_from_the_text() {
     assert_eq!(
         files,
         [
-            (".._report.pdf", b"%PDF".as_slice()),
+            ("_._report.pdf", b"%PDF".as_slice()),
             ("message.eml", b"Subject: Inner\r\n\r\nInner text"),
             ("image.png", b"\x89PNG\r\n\x1a\n"),
         ]

@@ -164,3 +164,45 @@ fn remote_image_and_css_attempts_never_connect_to_listener() {
         ErrorKind::WouldBlock
     );
 }
+
+/// Where the ink of the first line lies: the leftmost and the rightmost column.
+fn ink(html: &str) -> (usize, usize) {
+    let frame = render(html, 400, 60, false).expect("page");
+    let dark = |at: usize| frame.pixels[at * 4] < 128;
+    let columns: Vec<_> = (0..400 * 60)
+        .filter(|at| dark(*at))
+        .map(|at| at % 400)
+        .collect();
+    (
+        *columns.iter().min().expect("ink"),
+        *columns.iter().max().expect("ink"),
+    )
+}
+
+#[test]
+fn writing_from_right_to_left_begins_at_the_right() {
+    let (left, _) = ink("<p>Hello</p>");
+    assert!(left < 40, "{left}");
+    for html in ["<p dir='rtl'>Hello</p>", "<body dir='rtl'><p>Hello</p>"] {
+        let (left, right) = ink(html);
+        assert!(left > 200 && right > 360, "{html}: {left} to {right}");
+    }
+}
+
+/// Each of these once took minutes, or all memory.
+#[test]
+fn pages_made_to_take_long_are_drawn_soon() {
+    let began = std::time::Instant::now();
+    let marks = format!("<p>e{}</p>", "\u{301}".repeat(500_000));
+    let dots = |style: &str| {
+        format!("<div style='border:.01px {style};width:990000px;height:990000px'>x</div>")
+    };
+    for html in [
+        marks,
+        dots("dotted red"),
+        dots("dashed red;border-radius:9px;position:absolute"),
+    ] {
+        render(&html, 400, 300, false).expect("page");
+    }
+    assert!(began.elapsed().as_secs() < 20, "{:?}", began.elapsed());
+}

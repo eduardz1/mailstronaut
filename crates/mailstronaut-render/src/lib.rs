@@ -23,6 +23,7 @@ use std::sync::{
 };
 
 use blitz_traits::net::{NetHandler, NetProvider, Request};
+use unicode_normalization::char::is_combining_mark;
 
 /// Maximum decoded HTML accepted by the reader.
 pub const MAX_HTML_BYTES: usize = 2 * 1024 * 1024;
@@ -34,6 +35,8 @@ pub const MAX_DEPTH: usize = 400;
 pub const LAYOUT_STACK: usize = 64 * 1024 * 1024;
 /// Maximum width or height of a viewport raster.
 pub const MAX_SIDE: u32 = 4096;
+/// Marks above and below one letter; Tibetan and Hebrew need a few.
+const MAX_MARKS: usize = 8;
 /// Maximum raster pixels; enough to fill a high-density 4K display.
 pub const MAX_PIXELS: u64 = 16_777_216;
 
@@ -124,12 +127,13 @@ fn sanitize(input: &str, images: Arc<resources::Images>) -> Result<String, Error
         ])
         .rm_clean_content_tags(&["style"])
         .add_clean_content_tags(&[
-            "script", "iframe", "object", "embed", "form", "button", "textarea", "select",
-            "template", "video", "audio", "canvas", "svg", "math", "title",
+            "script", "iframe", "object", "embed", "textarea", "select", "template", "video",
+            "audio", "canvas", "svg", "math", "title",
         ])
         .add_generic_attributes(&[
             "style",
             "class",
+            "dir",
             "align",
             "valign",
             "width",
@@ -167,11 +171,26 @@ fn sanitize(input: &str, images: Arc<resources::Images>) -> Result<String, Error
             output = format!("<body{attributes}>");
         }
     }
-    output.push_str(&cleaner.clean(input).to_string());
+    output.push_str(&few_marks(cleaner.clean(input).to_string()));
     if output.len() > MAX_HTML_BYTES * 2 {
         return Err(Error::ContentLimit);
     }
     Ok(output)
+}
+
+/// Without the marks that are piled up on one letter beyond what any language needs. The time to
+/// shape a letter grows with the square of their number.
+fn few_marks(mut text: String) -> String {
+    let mut run = 0;
+    text.retain(|letter| {
+        run = if is_combining_mark(letter) {
+            run + 1
+        } else {
+            0
+        };
+        run <= MAX_MARKS
+    });
+    text
 }
 
 /// The source text of the first body tag's attributes, without its closing bracket.

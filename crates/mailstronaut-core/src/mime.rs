@@ -11,6 +11,7 @@ use mail_parser::{MessageParser, MessagePart, PartKind};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
+pub use extract::visible;
 use extract::{
     addresses, attachment, blank, bodies, files, header, identifiers, inspect, placed_image,
 };
@@ -35,6 +36,8 @@ pub const MAX_INLINE_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_HEADER_BYTES: usize = 4096;
 /// Maximum retained addresses or ancestry identifiers in one header list.
 pub const MAX_HEADER_VALUES: usize = 256;
+
+const MAX_NAME_BYTES: usize = 200;
 
 /// Maximum length of an extracted preview.
 pub const PREVIEW_BYTES: usize = 320;
@@ -87,8 +90,10 @@ pub struct Attachment {
     pub content_id: Option<String>,
     /// Transfer-decoded size.
     pub decoded_size: usize,
-    /// Inline disposition.
-    pub inline: bool,
+    /// The sender asked for a file, also where the text shows it as a picture.
+    pub separate: bool,
+    /// A picture of a kind that a page can show.
+    pub picture: bool,
     /// Content type, if present.
     pub media_type: Option<String>,
     /// Filename, if present.
@@ -106,9 +111,14 @@ impl Attachment {
 }
 
 pub(crate) fn safe_file_name(name: Option<&str>, media_type: Option<&str>) -> String {
-    let given = name
-        .unwrap_or_default()
-        .replace(|c: char| c.is_control() || matches!(c, '/' | '\\'), "_");
+    let given = visible(name.unwrap_or_default()).replace(['/', '\\'], "_");
+    let given = given.replacen('.', "_", usize::from(given.starts_with('.')));
+    // Too long for a file system. The end tells what kind of file it is.
+    let kind = given.rfind('.').map_or("", |dot| &given[dot..]);
+    let kind = if kind.len() > 16 { "" } else { kind };
+    let stem = &given[..given.len() - kind.len()];
+    let stem = &stem[..stem.floor_char_boundary(MAX_NAME_BYTES - kind.len())];
+    let given = format!("{stem}{kind}");
     if mailstronaut_mail::compose::valid_attachment_name(&given) {
         return given;
     }
@@ -183,9 +193,14 @@ pub struct Projection {
 }
 
 impl Projection {
-    /// Whether the HTML body shows this part, so that it is not a separate attachment.
+    /// Whether the HTML body asks for this part.
     fn embeds(&self, cid: &str) -> bool {
-        !cid.is_empty() && self.html.as_deref().is_some_and(|html| html.contains(cid))
+        let html = self.html.as_deref().unwrap_or_default();
+        !cid.is_empty()
+            && html.match_indices(cid).any(|(at, _)| {
+                let scheme = html.as_bytes()[..at].last_chunk::<4>();
+                scheme.is_some_and(|scheme| scheme.eq_ignore_ascii_case(b"cid:"))
+            })
     }
 
     /// Decode the root-message parts which the HTML body refers to, using the MIME library.
@@ -243,18 +258,15 @@ impl Projection {
     }
 
     /// Attachments a person can save separately: everything except the images already
-    /// visible in the HTML body.
+    /// visible in the HTML body, unless their sender meant them as files too.
     #[must_use]
     pub fn listed_attachments(&self) -> Vec<(usize, &Attachment)> {
         self.attachments
             .iter()
             .enumerate()
             .filter(|(_, part)| {
-                let image = part
-                    .media_type
-                    .as_deref()
-                    .is_some_and(|kind| kind.to_ascii_lowercase().starts_with("image/"));
-                !(image
+                !(part.picture
+                    && !part.separate
                     && part
                         .content_id
                         .as_deref()
@@ -263,13 +275,22 @@ impl Projection {
             .collect()
     }
 
-    /// Decode one attachment by its index in [`Self::attachments`], for an explicit
-    /// save. This is blocking work; the bytes are untrusted and are never opened here.
+    /// Decode one attachment by its index in [`Self::attachments`].
+    ///
+    /// # Errors
+    /// As [`Self::attachment_file`].
+    pub fn attachment_bytes(&self, index: usize) -> Result<Vec<u8>, Error> {
+        self.attachment_file(index).map(|(bytes, _)| bytes)
+    }
+
+    /// Decode one attachment, and tell whether it is whole. One wrong letter need not cost
+    /// somebody the rest of a file. This is blocking work; the bytes are untrusted and are never
+    /// opened here.
     ///
     /// # Errors
     /// Rejects a changed original, an unknown index, a part that no longer matches its
-    /// descriptor and invalid transfer encoding.
-    pub fn attachment_bytes(&self, index: usize) -> Result<Vec<u8>, Error> {
+    /// descriptor and one of which nothing can be decoded.
+    pub fn attachment_file(&self, index: usize) -> Result<(Vec<u8>, bool), Error> {
         let descriptor = self.attachments.get(index).ok_or(Error::InlineResources)?;
         if self.original.len() > MAX_INPUT_BYTES || content_digest(&self.original) != self.revision
         {
@@ -288,17 +309,17 @@ impl Projection {
             return Err(Error::InlineResources);
         }
         let (bytes, problems) = part.decoded_checked();
-        if !problems.is_empty() {
+        if bytes.is_empty() && !problems.is_empty() {
             return Err(Error::InlineResources);
         }
-        Ok(bytes.into_owned())
+        Ok((bytes.into_owned(), problems.is_empty()))
     }
 
     /// The whole body as one HTML page, whichever alternatives the sender wrote. Parts of
     /// a message written in pieces, as some programs do around images, keep their order.
     ///
     /// This is blocking work for the message/render worker. The result is as untrusted as
-    /// the message. `None` means there is nothing to show, or that it exceeds a limit.
+    /// the message. `None` means there is nothing to show. A very long body ends early.
     #[must_use]
     pub fn page(&self) -> Option<String> {
         if self.status.encrypted_unsupported || self.original.len() > MAX_INPUT_BYTES {
@@ -314,7 +335,9 @@ impl Projection {
             for part in parts {
                 let content = self.shown(part)?;
                 if page.len() + content.len() > MAX_BODY_BYTES {
-                    return None;
+                    let room = MAX_BODY_BYTES - page.len();
+                    page.push_str(&content[..content.floor_char_boundary(room)]);
+                    break;
                 }
                 page.push_str(&content);
             }
@@ -326,10 +349,9 @@ impl Projection {
 
     /// One displayed part as HTML. Other media are only listed as attachments.
     fn shown(&self, part: MessagePart<'_>) -> Option<String> {
-        let affordable = part.raw_body().len() <= MAX_BODY_BYTES;
         match part.kind() {
-            PartKind::Html if affordable => Some(part.text_checked()?.0.into_owned()),
-            PartKind::Text if affordable => {
+            PartKind::Html => Some(part.text_prefix_bytes(MAX_BODY_BYTES)?.into_owned()),
+            PartKind::Text => {
                 let is = |name: &str, value: &str| {
                     part.content_type()
                         .and_then(|kind| kind.attribute(name))
@@ -339,9 +361,9 @@ impl Projection {
                     flowed: is("format", "flowed"),
                     delete_space: is("delsp", "yes"),
                 };
-                Some(mailstronaut_mail::page::html(&part.text_checked()?.0, flow))
+                let text = part.text_prefix_bytes(MAX_BODY_BYTES)?;
+                Some(mailstronaut_mail::page::html(&text, flow))
             }
-            PartKind::Html | PartKind::Text => None,
             _ => {
                 let elsewhere = part.content_id().is_some_and(|cid| self.embeds(cid));
                 let image = placed_image(part).filter(|_| !elsewhere);

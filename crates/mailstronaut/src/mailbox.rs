@@ -196,6 +196,7 @@ pub fn addresses(addresses: &[mailstronaut_core::mime::Mailbox]) -> String {
             (None, Some(address)) => address.clone(),
             (None, None) => "—".into(),
         })
+        .map(|shown| mailstronaut_core::mime::visible(&shown))
         .collect::<Vec<_>>()
         .join(", ")
 }

@@ -556,6 +556,10 @@ impl Workspace {
                 }
                 self.say_sent(message.clone(), window, cx);
             }
+            crate::composer::Event::Sent(message) => {
+                self.sync_session.read(cx).wake_all();
+                crate::notices::confirm(message.clone(), window, cx);
+            }
             // The Drafts & outbox page shows it by itself.
             crate::composer::Event::NotSent(_) if self.view == View::Compose => {}
             crate::composer::Event::NotSent(reason) => {

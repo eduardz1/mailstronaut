@@ -162,7 +162,7 @@ fn invalid_images_are_left_out_without_private_diagnostics_or_losing_the_others(
 fn encoded_decoded_dimension_and_count_budgets_are_enforced() {
     let large = vec![0; MAX_IMAGE_BYTES + 1];
     assert_eq!(attempt(&large), Err(Error::ResourceLimit));
-    let wide = encoded(MAX_SIDE + 1, 1, ImageFormat::Png);
+    let wide = encoded(MAX_IMAGE_SIDE + 1, 1, ImageFormat::Png);
     assert_eq!(attempt(&wide), Err(Error::ResourceLimit));
     let tile = encoded(1024, 1024, ImageFormat::Png);
     assert!(tile.len() < 1024 * 1024, "small encoding of large pixels");
@@ -178,6 +178,18 @@ fn encoded_decoded_dimension_and_count_budgets_are_enforced() {
         .collect();
     let many: Vec<_> = ids.iter().map(|id| inline(id, &small)).collect();
     assert_eq!(Images::new(&many, &[]).0.len(), MAX_INLINE_IMAGES);
+}
+
+#[test]
+fn a_photograph_larger_than_any_page_is_made_smaller_and_a_long_strip_is_not() {
+    let photo = encoded(5712, 4284, ImageFormat::Jpeg);
+    let (kept, _) = decode(&photo, String::new(), MAX_RESOURCE_BYTES).expect("a phone's photo");
+    assert_eq!((kept.width, kept.height), (2364, 1773));
+    let (kept, _) = decode(&photo, String::new(), MAX_RESOURCE_BYTES / 2).expect("one of many");
+    assert_eq!((kept.width, kept.height), (1182, 886));
+    let strip = encoded(400, 9000, ImageFormat::Png);
+    let (kept, _) = decode(&strip, String::new(), MAX_RESOURCE_BYTES).expect("a strip");
+    assert_eq!((kept.width, kept.height), (400, 9000));
 }
 
 #[test]

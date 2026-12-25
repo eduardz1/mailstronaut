@@ -90,6 +90,14 @@ pub(crate) fn escape(text: &str, output: &mut String) {
     }
 }
 
+/// Whether text is written from right to left, as its first letter tells.
+fn from_right(text: &str) -> bool {
+    let first = text.chars().find(|letter| letter.is_alphabetic());
+    first.is_some_and(|letter| {
+        matches!(letter, '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{fefe}')
+    })
+}
+
 /// The same words and line structure, with quotes indented and web addresses as links.
 #[must_use]
 pub fn html(text: &str, flow: Flow) -> String {
@@ -98,6 +106,10 @@ pub fn html(text: &str, flow: Flow) -> String {
     let mut output = String::with_capacity(text.len() + text.len() / 4);
     let mut depth = 0;
     let mut open = false;
+    let rightward = from_right(text);
+    if rightward {
+        output.push_str("<div dir=\"rtl\">");
+    }
     let lines = lines(text, flow);
     let earlier = earlier(&lines);
     for (index, line) in lines.into_iter().enumerate() {
@@ -146,6 +158,9 @@ pub fn html(text: &str, flow: Flow) -> String {
         output.push_str("</blockquote>");
     }
     if earlier.is_some() {
+        output.push_str("</div>");
+    }
+    if rightward {
         output.push_str("</div>");
     }
     output

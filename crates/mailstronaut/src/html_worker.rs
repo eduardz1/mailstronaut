@@ -1,6 +1,9 @@
 //! Lays out and draws the open message on a thread of its own, always for the latest request.
 
-use std::sync::Arc;
+use std::{
+    sync::{Arc, Mutex, PoisonError},
+    time::{Duration, Instant},
+};
 
 use mailstronaut_core::mime::{InlineRaster, Projection};
 use mailstronaut_render::{Document, Frame, InlineImage, Link, RemoteImage, View};
@@ -94,13 +97,30 @@ pub struct Worker {
     /// Kept apart from requests, so that moving the pointer never replaces one.
     pub pointer: watch::Sender<Pointer>,
     pub replies: mpsc::Receiver<Reply>,
+    pub busy: Busy,
+}
+
+/// Since when the worker has been at one request. A message can be made to take minutes, and
+/// nothing can stop a thread from outside.
+#[derive(Clone, Default)]
+pub struct Busy(Arc<Mutex<Option<Instant>>>);
+
+impl Busy {
+    pub fn longer_than(&self, limit: Duration) -> bool {
+        let since = *self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        since.is_some_and(|since| since.elapsed() > limit)
+    }
+
+    fn set(&self, since: Option<Instant>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = since;
+    }
 }
 
 pub enum Reply {
-    /// Whether the pointer is over something that a click would open.
+    /// What a click where the pointer rests would open.
     OverLink {
         epoch: u64,
-        over: bool,
+        link: Option<Link>,
     },
     Link {
         serial: u64,
@@ -123,14 +143,17 @@ pub fn start(runtime: &tokio::runtime::Handle) -> std::io::Result<Worker> {
     let (pointer, position) = watch::channel(None);
     let (replies, receiver) = mpsc::channel(1);
     let runtime = runtime.clone();
+    let busy = Busy::default();
+    let own = busy.clone();
     std::thread::Builder::new()
         .name("mailstronaut-html".into())
         .stack_size(mailstronaut_render::LAYOUT_STACK)
-        .spawn(move || run(&runtime, requests, position, &replies))?;
+        .spawn(move || run(&runtime, requests, position, &replies, &own))?;
     Ok(Worker {
         requests: sender,
         pointer,
         replies: receiver,
+        busy,
     })
 }
 
@@ -175,7 +198,7 @@ impl Active {
         let document = self.prepared.as_mut().ok()?;
         (epoch == self.epoch).then(|| Reply::OverLink {
             epoch,
-            over: document.link_at(view, x, y).is_some(),
+            link: document.link_at(view, x, y),
         })
     }
 }
@@ -184,12 +207,16 @@ impl Active {
 async fn next(
     requests: &mut watch::Receiver<Option<Request>>,
     pointer: &mut watch::Receiver<Pointer>,
+    busy: &Busy,
 ) -> Option<bool> {
-    tokio::select! {
+    busy.set(None);
+    let requested = tokio::select! {
         biased;
         changed = requests.changed() => changed.ok().map(|()| true),
         Ok(()) = pointer.changed() => Some(false),
-    }
+    };
+    busy.set(Some(Instant::now()));
+    requested
 }
 
 fn run(
@@ -197,10 +224,11 @@ fn run(
     mut requests: watch::Receiver<Option<Request>>,
     mut pointer: watch::Receiver<Pointer>,
     replies: &mpsc::Sender<Reply>,
+    busy: &Busy,
 ) {
     let mut active: Option<Active> = None;
     let mut painted: Option<View> = None;
-    while let Some(requested) = runtime.block_on(next(&mut requests, &mut pointer)) {
+    while let Some(requested) = runtime.block_on(next(&mut requests, &mut pointer, busy)) {
         if !requested {
             let position = *pointer.borrow_and_update();
             let shown = active.as_mut().zip(painted);

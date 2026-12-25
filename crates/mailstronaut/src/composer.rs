@@ -57,6 +57,8 @@ gpui::actions!(
 /// Emitted when the editor closes after an outcome the mailbox should report.
 pub enum Event {
     Closed(SharedString),
+    /// A message left whose editor had made way for a new configuration.
+    Sent(SharedString),
     /// A message was queued but did not leave. It waits in the outbox.
     NotSent(SharedString),
     Changed,
