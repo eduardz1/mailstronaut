@@ -67,7 +67,7 @@ static DEADLINE: LazyLock<Regex> = LazyLock::new(|| {
     let date = format!(
         r"(?:(?:the|le|il|on)\s+)?(?:(?P<iso>\d{{4}}-\d{{2}}-\d{{2}})|(?P<numeric>\d{{1,2}}[/.]\d{{1,2}}(?:[/.]\d{{2,4}})?)|{day}|{month}|(?:(?:this|next|ce|cette|questo|questa)\s+)?(?P<weekday>WEEKDAYS)(?:\s+prochain)?|(?P<relative>RELATIVE))",
     );
-    let time = r"(?:(?:\s*,)?\s*(?:at|à|a|alle|ore|h)?\s*(?P<hour>\d{1,2})(?:(?::|h|\.)(?P<minute>\d{2}))?\s*(?P<meridiem>am|pm|h)?(?:\s*(?P<zone>[A-Z]{2,5}|[+-]\d{2}:?\d{2}))?)?";
+    let time = r"(?:(?:\s*,)?\s*(?:at|à|a|alle|ore|h)?\s*(?P<hour>\d{1,2})(?:(?::|h|\.)(?P<minute>\d{2}))?\s*(?P<meridiem>am|pm|h)?(?:\s*(?P<zone>(?-i:[A-Z]{2,5})\b|(?-i:[A-Z])\w+\s+time\b|[+-]\d{2}:?\d{2}))?)?";
     let pattern = format!(r"(?i)(?:^|[\s(\[«])(?P<cue>{CUES})\s*{date}\b{time}")
         .replace("MONTHS", MONTHS)
         .replace("WEEKDAYS", WEEKDAYS)
@@ -90,6 +90,14 @@ static QUOTE_HEADER: LazyLock<Regex> = LazyLock::new(|| {
         .expect("static pattern")
 });
 
+/// The first line of the block that Outlook puts over the message being answered, and the one that
+/// comes with it.
+static COPIED_FROM: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)^\*?(?:from|de|da)\s?:").expect("static pattern"));
+static COPIED_DATE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^\*?(?:sent|date|envoyé|inviato|data)\s?:").expect("static pattern")
+});
+
 /// Inline quotation marks exclude cited instructions and language examples.
 /// A single apostrophe is not a reliable delimiter in the supported languages.
 static INLINE_QUOTE: LazyLock<Regex> =
@@ -105,14 +113,25 @@ static COPIED_INSTRUCTIONS: LazyLock<Regex> = LazyLock::new(|| {
 pub(crate) fn authored(body: &str) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     let mut offset = 0;
-    for line in body.split_inclusive('\n') {
+    let mut lines = body.split_inclusive('\n').peekable();
+    while let Some(line) = lines.next() {
         let start = offset;
         offset += line.len();
         if start >= MAX_TEXT_BYTES {
             break;
         }
         let text = line.trim_end_matches(['\r', '\n']);
-        if text == "-- " || QUOTE_HEADER.is_match(text.trim()) {
+        // Long names and addresses put the end of "On … wrote:" on the next line.
+        let next = lines.peek().map_or("", |next| next.trim());
+        if text == "-- "
+            || QUOTE_HEADER.is_match(text.trim())
+            || QUOTE_HEADER.is_match(&format!("{} {next}", text.trim()))
+            || COPIED_FROM.is_match(text.trim())
+                && body[offset..]
+                    .lines()
+                    .take(3)
+                    .any(|line| COPIED_DATE.is_match(line.trim()))
+        {
             break;
         }
         if text.trim_start().starts_with('>') {
@@ -209,6 +228,39 @@ struct Resolved {
     form: Form,
 }
 
+/// Whether "9.10" is said of a clock: "by 9.10 am", "entro le 9.10", "by 9.10 tomorrow".
+fn is_time(found: &Captures<'_>, after: &str) -> bool {
+    static AFTER: LazyLock<Regex> = LazyLock::new(|| {
+        let pattern = format!(r"(?i)^\s*(?:am|pm|h|di|{RELATIVE}|{WEEKDAYS})\b");
+        Regex::new(&pattern).expect("static pattern")
+    });
+    let text = |name| found.name(name).map_or("", |found| found.as_str());
+    let cue = text("cue").to_lowercase();
+    text("numeric").matches('.').count() == 1
+        && (AFTER.is_match(after) || cue.starts_with("entro") && cue.ends_with(" le"))
+}
+
+/// Whether "due" is the Italian number, as in "alle due domani".
+fn is_two(found: &Captures<'_>) -> bool {
+    let day = found.name("relative").or_else(|| found.name("weekday"));
+    found["cue"].eq_ignore_ascii_case("due")
+        && day.is_some_and(|day| {
+            let day = day.as_str().to_lowercase().replace('ì', "i");
+            [
+                "oggi",
+                "domani",
+                "lunedi",
+                "martedi",
+                "mercoledi",
+                "giovedi",
+                "venerdi",
+                "sabato",
+                "domenica",
+            ]
+            .contains(&day.as_str())
+        })
+}
+
 /// The next such date on or after the anchor, unless that is too far away to be meant.
 fn without_year(month: u32, day: u32, anchor: NaiveDate) -> Option<NaiveDate> {
     let this_year = NaiveDate::from_ymd_opt(anchor.year(), month, day);
@@ -225,9 +277,14 @@ fn numeric(text: &str, anchor: NaiveDate) -> Option<Resolved> {
     let second: u32 = parts.next()?.parse().ok()?;
     let year = parts.next().map(str::parse::<i32>).transpose().ok()?;
     let year = year.map(|year| if year < 100 { 2000 + year } else { year });
+    // With a dot the day always comes first, and "5.30" is a time.
+    let dotted = text.contains('.');
+    if dotted && second > 12 {
+        return None;
+    }
     // Only one reading can be a date, or both readings are the same date; otherwise this
     // is ambiguous between day-first and month-first, which must not be guessed.
-    let certain = first > 12 || second > 12 || first == second;
+    let certain = (first > 12 || second > 12 || first == second) && !(dotted && year.is_none());
     let (day, month) = if second > 12 {
         (second, first)
     } else {
@@ -408,7 +465,10 @@ pub(crate) fn constraints(body: &str, anchor: DateTime<Tz>) -> Vec<Deadline> {
                 .map_or_else(|| whole.start(), |cue| cue.start());
             let before = clause.get(previous..cue).unwrap_or_default();
             previous = whole.end();
-            if NEGATED.is_match(before) {
+            if NEGATED.is_match(before)
+                || is_time(&captures, &clause[whole.end()..])
+                || is_two(&captures)
+            {
                 continue;
             }
             let Some(resolved) = resolve(&captures, today) else {

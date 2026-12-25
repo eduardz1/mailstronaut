@@ -8,11 +8,11 @@
 //! Only when neither finds anything are typos corrected, and only in words that no mail
 //! contains, because a correctly spelled word should not bring back everything that merely
 //! looks like it. Relevance scoring is not used, because recency predicts what a person
-
 //! wants in mail better than term frequency.
 
 pub mod excerpt;
 pub mod semantic;
+mod words;
 
 use core::{error::Error as StdError, fmt};
 use std::{
@@ -35,10 +35,12 @@ use tantivy::{
     schema::{
         FAST, Field, INDEXED, IndexRecordOption, STRING, Schema, TextFieldIndexing, TextOptions,
     },
-    tokenizer::{AsciiFoldingFilter, LowerCaser, RemoveLongFilter, SimpleTokenizer, TextAnalyzer},
 };
+use words::{Words, analyzer, composed, tokens};
 
-const ANALYZER: &str = "mail";
+/// The name is part of the index: another one makes it start anew, as it has to when `words.rs`
+/// finds other words.
+const ANALYZER: &str = "mail-2";
 /// Tantivy's minimum for one indexing thread, which is also this index's memory budget.
 const WRITER_MEMORY: usize = 15_000_000;
 const MAX_QUERY_BYTES: usize = 1024;
@@ -153,26 +155,6 @@ fn schema() -> (Schema, Fields) {
     (schema.build(), fields)
 }
 
-/// One analyzer for every language: lowercase and accent folding, with no stemming, so
-/// that "Réinscription" and "reinscription" are the same term.
-fn analyzer() -> TextAnalyzer {
-    TextAnalyzer::builder(SimpleTokenizer::default())
-        .filter(RemoveLongFilter::limit(64))
-        .filter(LowerCaser)
-        .filter(AsciiFoldingFilter)
-        .build()
-}
-
-fn tokens(text: &str) -> Vec<String> {
-    let mut analyzer = analyzer();
-    let mut stream = analyzer.token_stream(text);
-    let mut tokens = Vec::new();
-    while let Some(token) = stream.next() {
-        tokens.push(token.text.clone());
-    }
-    tokens
-}
-
 /// How far a word may be from what is in a message.
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Tier {
@@ -228,8 +210,14 @@ impl Index {
         let storage = MmapDirectory::open(directory).map_err(|_| Error::Storage)?;
         let (schema, fields) = schema();
         let engine = Engine::open_or_create(storage, schema)?;
-        engine.tokenizers().register(ANALYZER, analyzer());
+        engine
+            .tokenizers()
+            .register(ANALYZER, analyzer(Words::Mail));
         let writer = engine.writer_with_num_threads(1, WRITER_MEMORY)?;
+        // Tantivy trusts its files, and a damaged one ends the program when it is read.
+        if !engine.validate_checksum()?.is_empty() {
+            return Err(Error::Storage);
+        }
         let reader: IndexReader = engine
             .reader_builder()
             .reload_policy(ReloadPolicy::Manual)
@@ -280,14 +268,14 @@ impl Index {
         indexed.add_i64(self.fields.id, document.id);
         indexed.add_i64(self.fields.received_at, document.received_at);
         indexed.add_text(self.fields.account, document.account);
-        indexed.add_text(self.fields.subject, document.subject);
+        indexed.add_text(self.fields.subject, composed(&document.subject));
         indexed.add_text(
             self.fields.sender_literal,
             document.sender.to_ascii_lowercase(),
         );
-        indexed.add_text(self.fields.sender, document.sender);
-        indexed.add_text(self.fields.addresses, document.addresses);
-        indexed.add_text(self.fields.body, document.body);
+        indexed.add_text(self.fields.sender, composed(&document.sender));
+        indexed.add_text(self.fields.addresses, composed(&document.addresses));
+        indexed.add_text(self.fields.body, composed(&document.body));
         indexed
     }
 
@@ -455,6 +443,7 @@ impl Index {
         if input.len() > MAX_QUERY_BYTES || input.chars().any(char::is_control) {
             return Err(Error::InvalidQuery);
         }
+        let input = composed(input);
         let mut parts = Vec::new();
         let mut rest = input.trim_start();
         while !rest.is_empty() {

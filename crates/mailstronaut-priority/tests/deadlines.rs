@@ -159,6 +159,15 @@ fn quoted_mail_and_signatures_are_not_the_authors_own_text() {
         dates("Hello.\n-- \nOffice hours end by Friday."),
         Vec::<NaiveDate>::new()
     );
+    for quoted in [
+        "From: Ada <ada@example.test>\nSent: Monday, 2 November 2026 10:00\nTo: You",
+        "________________________________\nDa: Ada\nInviato: lunedì 2 novembre 2026\nA: Voi",
+        "De : Ada\nEnvoyé : lundi 2 novembre 2026\nÀ : Vous",
+        "On Mon, Nov 2, 2026 at 3:04 PM Ada with a long name <ada@example.test>\nwrote:",
+    ] {
+        let body = format!("All good, thanks.\n\n{quoted}\n\nPlease send the form by tomorrow.");
+        assert_eq!(dates(&body), Vec::<NaiveDate>::new(), "{body}");
+    }
     // What the author wrote above the quote still counts.
     assert_eq!(
         dates("Please send it by Friday.\n> Old: submit by 20 November."),
@@ -202,6 +211,58 @@ fn cited_requests_and_copied_instructions_do_not_become_current_deadlines() {
     assert_eq!(analysis.deadlines.len(), 1);
     assert_eq!(analysis.deadlines[0].date, date(11, 6));
     assert_eq!(&mixed[analysis.deadlines[0].span.clone()], "by Friday");
+}
+
+#[test]
+fn a_time_does_not_hide_a_deadline_or_pass_for_a_date() {
+    let at = |body: &str| {
+        let [found] = <[Deadline; 1]>::try_from(find(body, anchor(Paris))).expect(body);
+        let time = found.time.map(|time| time.to_string());
+        (found.date, time, found.ends_at.is_some())
+    };
+    for (body, time) in [
+        (
+            "Please send it by 15 November at 17:00 so that I can sign it.",
+            "17:00:00",
+        ),
+        (
+            "Please send it by 15 November 17:00 at the latest.",
+            "17:00:00",
+        ),
+        (
+            "Merci de répondre avant le 15 novembre à 17h30 pour la salle.",
+            "17:30:00",
+        ),
+        (
+            "Conferma entro il 15 novembre alle 17:30 con una mail.",
+            "17:30:00",
+        ),
+    ] {
+        assert_eq!(
+            at(body),
+            (date(11, 15), Some(time.to_owned()), true),
+            "{body}"
+        );
+    }
+    // These zones are not known for certain.
+    for body in [
+        "Reply by 15 November, 9:00 Tokyo time.",
+        "Reply by 15 November 5pm PST.",
+    ] {
+        assert!(!at(body).2, "{body}");
+    }
+    for body in [
+        "Please reply by 5.30 pm today.",
+        "Please reply by 9.10 tomorrow.",
+        "Rispondi entro le 12.30 di oggi.",
+        "Rispondi entro le 9.10.",
+        "Ci vediamo alle due domani.",
+        "Restano solo due venerdì.",
+    ] {
+        assert_eq!(dates(body), Vec::<NaiveDate>::new(), "{body}");
+    }
+    assert_eq!(certain("Entro il 15.11.2026"), [date(11, 15)]);
+    assert_eq!(at("Entro il 15.11"), (date(11, 15), None, false));
 }
 
 #[test]

@@ -58,17 +58,16 @@ impl Handle {
             .await
     }
 
-    /// Cancel or explicitly retry the exact current reminder revision.
+    /// Cancel the exact current reminder revision.
     /// # Errors
     /// Rejects stale/foreign edits and storage failures.
-    pub async fn edit_reminder(
+    pub async fn cancel_reminder(
         &self,
         account: String,
         id: String,
         generation: i64,
-        retry: bool,
     ) -> Result<(), Error> {
-        self.commit(move |store| store.edit_reminder(&account, &id, generation, retry))
+        self.commit(move |store| store.cancel_reminder(&account, &id, generation))
             .await
     }
 

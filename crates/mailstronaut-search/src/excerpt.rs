@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use tantivy::{schema::Field, snippet::SnippetGenerator};
 
-use super::{MAX_QUERY_BYTES, MAX_QUERY_TERMS, analyzer, tokens};
+use super::{MAX_QUERY_BYTES, MAX_QUERY_TERMS, Words, analyzer, composed, tokens};
 
 /// Reuses the lexical analyzer to keep accent-folded matches at the original UTF-8 offsets.
 pub struct BodyExcerpt {
@@ -27,14 +27,14 @@ impl BodyExcerpt {
         {
             return None;
         }
-        let words = tokens(query);
+        let words = tokens(&composed(query));
         if words.is_empty() || words.len() > MAX_QUERY_TERMS {
             return None;
         }
         // The field number is unused by the text-only snippet API.
         let generator = SnippetGenerator::new(
             words.iter().map(|word| (word.clone(), 1.0)).collect(),
-            analyzer(),
+            analyzer(Words::Search),
             Field::from_field_id(0),
             512,
         );
@@ -52,11 +52,16 @@ impl BodyExcerpt {
     pub fn highlights(&self, text: &str) -> Vec<Range<usize>> {
         let snippet = self.generator.snippet(text);
         let start = snippet.fragment_range().start;
-        snippet
-            .highlighted()
-            .iter()
-            .map(|range| start + range.start..start + range.end)
-            .collect()
+        let mut marked: Vec<Range<usize>> = Vec::new();
+        for range in snippet.highlighted() {
+            let range = start + range.start..start + range.end;
+            // Pairs of characters lie over each other.
+            match marked.last_mut() {
+                Some(last) if range.start < last.end => last.end = last.end.max(range.end),
+                _ => marked.push(range),
+            }
+        }
+        marked
     }
 }
 
@@ -78,6 +83,14 @@ mod tests {
             words.highlights("Une inscription différente."),
             Vec::<Range<usize>>::new()
         );
+        let words = BodyExcerpt::for_words("会議室").expect("word query");
+        let body = "明日の会議室です。";
+        let marked: Vec<_> = words
+            .highlights(body)
+            .into_iter()
+            .map(|range| &body[range])
+            .collect();
+        assert_eq!(marked, ["会議室"]);
     }
 
     #[test]

@@ -19,7 +19,7 @@ shown and answered, and the event is handed to the calendar program of the deskt
 | `mailstronaut-core` | The database and everything decided from it: conversations, moves, drafts, reminders, synchronization. |
 | `mailstronaut-mail` | Connections: IMAP, SMTP, OAuth, TLS, the keyring. It knows nothing of the database. |
 | `mailstronaut-render` | Turns the HTML of a message into pixels. |
-| `mailstronaut-search` | One index of words (Tantivy) and one of meanings (USearch). Both can be deleted and are rebuilt. |
+| `mailstronaut-search` | One index of words (Tantivy) and one of meanings (USearch). Both can be deleted and are rebuilt, as is one whose files turn out to be damaged. |
 | `mailstronaut-models` | Runs the language models on the CPU with Candle, and trains the classifier. |
 | `mailstronaut-priority` | The rules for attention and deadlines, as pure functions. |
 | `mailstronaut-spelling` | Spelling with the Hunspell dictionaries that are installed. |
@@ -127,6 +127,8 @@ each time the list is read:
 - its time has not passed, and it was neither dismissed nor answered,
 - it is unread, or has a deadline.
 
+A date is taken for a deadline only when its words leave no doubt: "5.30" may be a time, and what
+stands below "On … wrote:" or Outlook's "From:" was written by somebody else.
 A deadline without a time lasts to the end of that day. A date the user corrected always wins.
 Marking a message as unread does not bring it back.
 
@@ -135,7 +137,8 @@ The models only ever produce an opinion. They cannot open, move, answer or fetch
 ## Reminders and the background
 
 A reminder is a time in the database. A loop sleeps until the next one, so nothing is lost when the
-computer sleeps or the application is not running: it is shown at the next opportunity. The
+computer sleeps or the application is not running: it is shown at the next opportunity. One that the
+desktop refuses stays due and is offered again after half a minute. The
 notification has a fixed identity, so showing it again after a crash replaces it.
 
 The program claims its name on the session bus before anything else. A second launch, a `mailto:`

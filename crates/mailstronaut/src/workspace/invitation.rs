@@ -14,7 +14,7 @@ use gpui::{
 };
 use mailstronaut_config::Account;
 use mailstronaut_core::{
-    invitation::{Invitation, Person, Purpose},
+    invitation::{Invitation, Purpose},
     mime::Projection,
     worker::{Error, Handle},
 };
@@ -38,6 +38,8 @@ pub(super) struct Meeting {
     /// Its place among the attachments.
     pub(super) attachment: usize,
     invitation: Invitation,
+    /// The organiser, with the address if the message is from another one. The answer goes there.
+    asks: Option<String>,
     /// What was answered from here.
     answered: Option<Answer>,
     /// An answer on its way.
@@ -57,9 +59,11 @@ impl Meeting {
         let answered = store
             .answered(account.to_owned(), invitation.event.clone())
             .await?;
+        let asks = invitation.asker(message);
         Ok(Some(Self {
             attachment,
             invitation,
+            asks,
             answered,
             sending: None,
         }))
@@ -77,7 +81,7 @@ impl Meeting {
 
     /// Who asks whom, or what became of it.
     fn people(&self, own: bool) -> Option<String> {
-        let asks = self.invitation.organizer.as_ref().map(Person::shown);
+        let asks = self.asks.as_deref();
         match self.invitation.purpose {
             Purpose::Answered => {
                 let who = self.invitation.guests.first()?;
@@ -144,6 +148,11 @@ impl Workspace {
                 .child(Label::new(text).id(id).text_sm().flex_1().min_w_0())
         };
         let people = meeting.people(own);
+        let others = match invitation.others {
+            0 => None,
+            1 => Some("One more event is in the file.".to_owned()),
+            others => Some(format!("{others} more events are in the file.")),
+        };
         Some(
             div().flex_none().child(
                 GroupBox::new().id("invitation").outline().child(
@@ -177,6 +186,7 @@ impl Workspace {
                             line("people", AssetIcon::User, text)
                                 .when(cancelled, |line| line.text_color(cx.theme().danger))
                         }))
+                        .children(others.map(|text| line("others", AssetIcon::Plus, text)))
                         .when(changed, |view| {
                             view.child(
                                 Label::new("This has changed since you answered.")
@@ -269,10 +279,7 @@ impl Workspace {
         };
         meeting.sending = Some(choice);
         cx.notify();
-        let told = invitation
-            .organizer
-            .as_ref()
-            .map_or_else(String::new, |who| who.shown().to_owned());
+        let told = meeting.asks.clone().unwrap_or_default();
         let access = self.account_access.clone();
         let cancel = self.account_lifetime.child_token();
         let job = self.runtime.spawn(async move {
