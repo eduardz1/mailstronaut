@@ -7,7 +7,7 @@ use std::{
 
 use mailstronaut_core::mime::{InlineRaster, Projection};
 use mailstronaut_render::{Document, Frame, InlineImage, Link, RemoteImage, View};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{Semaphore, mpsc, watch};
 
 mod strips;
 
@@ -116,6 +116,9 @@ impl Busy {
     }
 }
 
+/// Workers that were given up on still use memory until they are done, so there can only be a few.
+static PLACES: Semaphore = Semaphore::const_new(8);
+
 pub enum Reply {
     /// What a click where the pointer rests would open.
     OverLink {
@@ -145,10 +148,14 @@ pub fn start(runtime: &tokio::runtime::Handle) -> std::io::Result<Worker> {
     let runtime = runtime.clone();
     let busy = Busy::default();
     let own = busy.clone();
+    let place = PLACES.try_acquire().map_err(std::io::Error::other)?;
     std::thread::Builder::new()
         .name("mailstronaut-html".into())
         .stack_size(mailstronaut_render::LAYOUT_STACK)
-        .spawn(move || run(&runtime, requests, position, &replies, &own))?;
+        .spawn(move || {
+            run(&runtime, requests, position, &replies, &own);
+            drop(place);
+        })?;
     Ok(Worker {
         requests: sender,
         pointer,

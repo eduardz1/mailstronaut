@@ -72,6 +72,8 @@ It is also shown when a page cannot be laid out.
   border shows none.
 - It does not paint the padding of inline boxes. A link with a background and padding, which is how mail
   makes buttons, becomes an inline block.
+- It draws every dot of a border as a shape. Enough of them take all memory, so a page with 400,000 pixels
+  of dotted and dashed lines gets plain ones.
 - It is not a browser: some layouts will look different.
 
 ## Versions
