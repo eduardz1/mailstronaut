@@ -68,11 +68,12 @@ impl Handle {
             .await
     }
 
-    /// Give up on a move this server can never do.
+    /// Give up on a move, and say if this server can never do any.
     /// # Errors
     /// Rejects stale attempts and storage failures.
-    pub async fn abandon_move(&self, attempt: MoveAttempt) -> Result<(), Error> {
-        self.commit(move |store| store.abandon_move(&attempt)).await
+    pub async fn abandon_move(&self, attempt: MoveAttempt, never: bool) -> Result<(), Error> {
+        self.commit(move |store| store.abandon_move(&attempt, never))
+            .await
     }
 
     /// Read permanent move refusals and the mailbox contexts that reported them.

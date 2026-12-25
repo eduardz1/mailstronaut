@@ -143,7 +143,7 @@ async fn private_automatic_access_never_unlocks() {
     let handle = store.handle();
     let outcome = tokio::time::timeout(
         Duration::from_secs(3),
-        cached.sync_account(&handle, &config, account, &[], &|_| {}, &cancel),
+        cached.sync_account(&handle, &config, account, None, &|_| {}, &cancel),
     )
     .await
     .expect("cached automatic access must not prompt");

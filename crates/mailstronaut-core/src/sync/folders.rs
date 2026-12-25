@@ -150,6 +150,8 @@ pub struct Discovered {
     pub roles: Vec<(String, FolderRole)>,
     /// A message was archived, but there is no Archive folder and the server refused one.
     pub archive_refused: bool,
+    /// Moves were given up because the folder they lead to is gone.
+    pub destination_gone: bool,
 }
 
 /// Discover selectable folders over an already authenticated connection.
@@ -192,7 +194,7 @@ pub async fn discover(
         .filter(|folder| folder.selectable)
         .map(|folder| folder.wire_name)
         .collect();
-    store
+    let given_up = store
         .remember_folders(account.into(), names, inbox.into())
         .await?;
     store
@@ -206,5 +208,6 @@ pub async fn discover(
     Ok(Discovered {
         roles,
         archive_refused,
+        destination_gone: given_up > 0,
     })
 }

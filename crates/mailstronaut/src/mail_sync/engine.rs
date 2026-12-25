@@ -1,7 +1,7 @@
 //! The loop of each account: when it looks at the server, and how it is woken.
 
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::HashMap,
     sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
@@ -26,13 +26,13 @@ const MAX_RETRY: Duration = Duration::from_secs(300);
 const IDLE_RENEW: Duration = Duration::from_mins(9);
 /// One delivery usually produces several notifications; one cycle covers them all.
 const COALESCE: Duration = Duration::from_secs(1);
-/// While a folder still has history to fetch, its account comes back this often instead of
-/// at the polling interval, so the history moves steadily without waiting a whole poll.
+/// While there is history to fetch or are changes to send, an account comes back this often
+/// instead of at the polling interval, so that it moves on steadily.
 const BACKFILL_PAUSE: Duration = Duration::from_secs(1);
 
-/// How long until the next cycle: history continues quickly, everything else at the poll.
-fn next_wait(poll: Duration, backfill_pending: bool, automatic: bool) -> Option<Duration> {
-    if backfill_pending {
+/// How long until the next cycle: what is unfinished continues quickly, the rest at the poll.
+fn next_wait(poll: Duration, unfinished: bool, automatic: bool) -> Option<Duration> {
+    if unfinished {
         Some(poll.min(BACKFILL_PAUSE))
     } else {
         automatic.then_some(poll)
@@ -42,8 +42,11 @@ fn next_wait(poll: Duration, backfill_pending: bool, automatic: bool) -> Option<
 /// How to reach one account's loop.
 pub struct Entry {
     pub wake: Arc<Notify>,
-    extra: Arc<Mutex<BTreeSet<String>>>,
+    /// The folder that is on the screen. Every pass looks at it, like at the inbox.
+    open: Open,
 }
+
+type Open = Arc<Mutex<Option<String>>>;
 
 /// Dropping the engine stops every account loop.
 pub struct Engine {
@@ -70,7 +73,7 @@ impl Engine {
         for account in &config.accounts {
             let entry = Entry {
                 wake: Arc::default(),
-                extra: Arc::default(),
+                open: Arc::default(),
             };
             runtime.spawn(run(
                 Loop {
@@ -79,7 +82,7 @@ impl Engine {
                     config: config.clone(),
                     account: account.clone(),
                     wake: entry.wake.clone(),
-                    extra: entry.extra.clone(),
+                    open: entry.open.clone(),
                     updates: updates.clone(),
                 },
                 cancel.clone(),
@@ -97,16 +100,14 @@ impl Engine {
         }
     }
 
-    /// Queue this folder and advance the next pass when automatic sync is active.
-    pub fn include_folder(&self, account: &str, folder: String, automatic: bool) {
-        if let Some(account) = self.accounts.get(account) {
-            account
-                .extra
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .insert(folder);
-            if automatic {
-                account.wake.notify_one();
+    /// Keep this folder up to date from now on, and no other. It is looked at now if `wake`.
+    pub fn open_folder(&self, folder: Option<&(String, String)>, wake: bool) {
+        for (id, entry) in &self.accounts {
+            let name = folder.filter(|(account, _)| account == id);
+            *entry.open.lock().unwrap_or_else(PoisonError::into_inner) =
+                name.map(|(_, name)| name.clone());
+            if wake && name.is_some() {
+                entry.wake.notify_one();
             }
         }
     }
@@ -118,7 +119,7 @@ struct Loop {
     config: Arc<Config>,
     account: Account,
     wake: Arc<Notify>,
-    extra: Arc<Mutex<BTreeSet<String>>>,
+    open: Open,
     updates: mpsc::Sender<Update>,
 }
 
@@ -163,10 +164,11 @@ async fn run(work: Loop, cancel: CancellationToken) {
         {
             return;
         }
-        let extra: Vec<_> =
-            core::mem::take(&mut *work.extra.lock().unwrap_or_else(PoisonError::into_inner))
-                .into_iter()
-                .collect();
+        let open = work
+            .open
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
         let cycle = cancel.child_token();
         let emit = reporter(&work, &cycle);
         let result = work
@@ -175,7 +177,7 @@ async fn run(work: Loop, cancel: CancellationToken) {
                 &work.store,
                 &work.config,
                 &work.account,
-                &extra,
+                open.as_deref(),
                 &emit,
                 &cycle,
             )
@@ -187,7 +189,7 @@ async fn run(work: Loop, cancel: CancellationToken) {
                     retry = next_retry(retry);
                 } else {
                     retry = FIRST_RETRY;
-                    wait = next_wait(poll, cycle.backfill_pending, automatic);
+                    wait = next_wait(poll, cycle.unfinished, automatic);
                 }
                 // Only after a good cycle: the credentials are known to work, and a
                 // watcher stopped on refused ones comes back once they are fixed.
@@ -225,14 +227,6 @@ async fn run(work: Loop, cancel: CancellationToken) {
                 Update::Cancelled(id)
             }
         };
-        if matches!(&report, Update::Cancelled(_) | Update::Finished(_, Err(_)))
-            || matches!(&report, Update::Finished(_, Ok(cycle)) if cycle.backfill_pending)
-        {
-            work.extra
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .extend(extra);
-        }
         if !crate::cancellable_send::send(&work.updates, report, &cancel).await {
             return;
         }

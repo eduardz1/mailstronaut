@@ -71,12 +71,30 @@ impl Workspace {
         self.uncover_list(window, cx);
     }
 
+    /// Account and name on the server of the folder that is shown.
+    fn current_folder(&self) -> Option<(String, String)> {
+        let Scope::Folder { folder, .. } = &self.scope else {
+            return None;
+        };
+        let shown = self.folders.iter().find(|row| row.id == *folder)?;
+        Some((shown.account.clone(), shown.name.clone()))
+    }
+
+    /// Whether the folder that is shown was deleted by another program.
+    pub(super) fn folder_is_gone(&self) -> bool {
+        matches!(self.scope, Scope::Folder { .. }) && self.current_folder().is_none()
+    }
+
     pub(super) fn navigate(&mut self, scope: Scope, window: &mut Window, cx: &mut Context<Self>) {
         if self.scope != scope {
             self.scope = scope;
             self.browse = crate::mailbox::Browse::default();
             self.clear_page(window, cx);
         }
+        // The common folders are in every pass; this covers any other one.
+        let open = self.current_folder();
+        self.sync_session
+            .update(cx, |session, _| session.open_folder(open));
         self.view = View::Mail;
         self.composer.update(cx, |composer, cx| composer.flush(cx));
         self.read_gate.visibility(window.is_window_active());
@@ -215,7 +233,6 @@ impl Workspace {
             account: account.id.clone(),
             folder: folder.id,
         };
-        let wire = folder.name.clone();
         let unread = self.unread_badge(folder);
         let place = format!("folder {}", folder.id);
         SidebarMenuItem::new(folder.label())
@@ -230,12 +247,6 @@ impl Workspace {
             .on_click(cx.listener(move |this, _, window, cx| {
                 Self::hide_places(window, cx);
                 this.go_to(scope.clone(), window, cx);
-                // Standard folders already sync; this covers any other folder.
-                if let Scope::Folder { account, .. } = &scope {
-                    this.sync_session
-                        .read(cx)
-                        .include_folder(account, wire.clone());
-                }
             }))
     }
 

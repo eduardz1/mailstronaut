@@ -153,7 +153,7 @@ impl Beside<'_> {
                     account_dot(row, name, cx).into_any_element()
                 }
             }))
-            .child(received.flex_none().w(px(60.)))
+            .child(received.flex_none().w(px(68.)).whitespace_nowrap())
             .into_any_element()
     }
 

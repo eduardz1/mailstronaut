@@ -88,10 +88,10 @@ impl Workspace {
                 match result {
                     Ok(cycle) => {
                         // The next cycle continues in a moment, so its progress stays in view.
-                        if !cycle.backfill_pending {
+                        if !cycle.unfinished {
                             self.sync.history.remove(&account);
                         }
-                        if cycle.folder_failure.is_some() {
+                        if cycle.folder_failure.is_some() || cycle.withheld {
                             self.sync.partial.insert(account.clone());
                         } else {
                             self.sync.partial.remove(&account);

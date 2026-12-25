@@ -73,14 +73,25 @@ folder's history, a window at a time. The position is stored with the mail it st
 interruption repeats nothing. IDLE wakes the loop when mail arrives; otherwise it looks every five
 minutes.
 
+Each pass covers the inbox, the folders with a role such as Sent or Archive, and the folder that is
+open, and begins with the newest messages of each. If more arrived than a few pages hold, or a pass is
+interrupted before they meet the mail that is known, the gap is written down and the walk through the
+history starts again from there.
+
+**No answer is not an empty answer.** A server that refuses a search or a page, or a connection that
+breaks in the middle, leaves the mail in the list as it is. What a server no longer lists in a folder is
+taken out of that folder only after a complete answer. A folder that is gone is forgotten with the changes
+that waited for it, while the original messages stay.
+
 **Reading changes nothing on the server.** Bodies are fetched with `BODY.PEEK`, and a message is
 marked as read only when somebody opened it and it was shown (`read_gate.rs`). Lists, search,
 previews, the models and an assistant never mark anything.
 
 **What the user does shows at once** and waits in the database until the server has done it, also
-across a restart. A move waits a few seconds first, for Undo. If the server refuses, the message
-comes back and the refusal is shown. Messages are removed from a folder by their UID only, so that
-mail another program marked as deleted is safe.
+across a restart. A move waits a few seconds first, for Undo, and for the marks of its message. If
+the server refuses, the message comes back and the refusal is shown; the other changes and new mail
+go on. Messages are removed from a folder by their UID only, so that mail another program marked as
+deleted is safe.
 
 ## Sending
 

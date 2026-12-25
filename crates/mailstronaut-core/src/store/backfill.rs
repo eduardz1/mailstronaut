@@ -24,6 +24,9 @@ pub struct Pass {
     pub reviewed: u32,
     /// Unix seconds when the pass reached the beginning of the folder.
     pub finished_at: Option<i64>,
+    /// Every UID below this was looked at, or will have been when the pass is finished. New
+    /// mail raises it only once it joins what was there, so that no gap can go unnoticed.
+    pub covered: u32,
 }
 
 /// How much of one folder's history is cached, as its pass last recorded it.
@@ -112,7 +115,7 @@ impl Store {
         let pass = self
             .connection
             .query_row(
-                "SELECT uidvalidity,context,cap_days,next_before,total,reviewed,finished_at
+                "SELECT uidvalidity,context,cap_days,next_before,total,reviewed,finished_at,covered
                  FROM backfill WHERE account_id=?1 AND folder_id=?2",
                 params![account, folder],
                 |row| {
@@ -126,6 +129,7 @@ impl Store {
                         total: row.get(4)?,
                         reviewed: row.get(5)?,
                         finished_at: row.get(6)?,
+                        covered: row.get(7)?,
                     })
                 },
             )
@@ -139,12 +143,12 @@ impl Store {
     /// Returns an error if SQLite cannot save the cursor, including for an unknown folder.
     pub fn save_backfill(&self, account: &str, folder: i64, pass: &Pass) -> Result<(), Error> {
         self.connection.execute(
-            "INSERT INTO backfill (account_id,folder_id,uidvalidity,context,cap_days,next_before,total,reviewed,finished_at)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)
+            "INSERT INTO backfill (account_id,folder_id,uidvalidity,context,cap_days,next_before,total,reviewed,finished_at,covered)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
              ON CONFLICT(account_id,folder_id) DO UPDATE SET
               uidvalidity=excluded.uidvalidity, context=excluded.context, cap_days=excluded.cap_days,
               next_before=excluded.next_before, total=excluded.total, reviewed=excluded.reviewed,
-              finished_at=excluded.finished_at",
+              finished_at=excluded.finished_at, covered=excluded.covered",
             params![
                 account,
                 folder,
@@ -155,7 +159,20 @@ impl Store {
                 pass.total,
                 pass.reviewed,
                 pass.finished_at,
+                pass.covered,
             ],
+        )?;
+        Ok(())
+    }
+
+    /// Forget a pass, so that the folder is walked again from its newest message.
+    ///
+    /// # Errors
+    /// Returns storage failures.
+    pub fn forget_backfill(&self, account: &str, folder: i64) -> Result<(), Error> {
+        self.connection.execute(
+            "DELETE FROM backfill WHERE account_id=?1 AND folder_id=?2",
+            params![account, folder],
         )?;
         Ok(())
     }

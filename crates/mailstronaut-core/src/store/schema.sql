@@ -83,6 +83,8 @@ CREATE TABLE backfill (
  total INTEGER,
  reviewed INTEGER NOT NULL DEFAULT 0,
  finished_at INTEGER,
+ -- Every UID below this was looked at, or will have been when the pass is finished.
+ covered INTEGER NOT NULL DEFAULT 0,
  PRIMARY KEY(account_id,folder_id),
  FOREIGN KEY(account_id,folder_id) REFERENCES folders(account_id,id) ON DELETE CASCADE
 );

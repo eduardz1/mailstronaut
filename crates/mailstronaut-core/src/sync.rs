@@ -20,6 +20,10 @@ use crate::{
 
 const UID_WINDOW: u32 = 200;
 
+/// So many of the newest messages are compared with the server in every pass: that is how
+/// marks and deletions made elsewhere are seen. Counted in messages, as UIDs can be far apart.
+const RECENT_MESSAGES: u32 = 400;
+
 /// A window downloads at most this much, unless one message alone is larger.
 const BODY_BUDGET: u32 = 32 * 1024 * 1024;
 
@@ -41,6 +45,8 @@ pub struct Position {
     pub uid_validity: NonZeroU32,
     /// Exclusive upper UID bound for the next page.
     pub before: NonZeroU32,
+    /// UIDNEXT when this walk from the newest message began.
+    pub top: NonZeroU32,
 }
 
 /// One explicitly requested account/folder page. Account workers serialize work
@@ -78,13 +84,16 @@ pub struct Page {
     pub next_before: Option<Position>,
     /// Newly committed original messages.
     pub downloaded: u32,
-    /// Existing originals whose observed flags were refreshed.
+    /// Messages that were known: their marks were read again, or they are gone.
     pub refreshed: u32,
     /// Originals omitted because of age, size, unsupported MIME or concurrent expunge.
     pub skipped: u32,
     /// UIDs of this window whose metadata was reviewed, kept or not. A window cut short by
     /// the body budget counts only the UIDs above its stopping point.
     pub reviewed: u32,
+    /// What is below this page is already known or is left to the walk through history, so
+    /// nothing is missing between it and the newest message.
+    pub joined: bool,
 }
 
 /// Redacted transport/storage errors; no credentials, bodies or server diagnostics.
@@ -137,8 +146,8 @@ impl From<worker::Error> for Error {
 ///
 /// # Errors
 /// Returns redacted connection/storage failures. Its cursor is returned only
-/// after every preceding storage operation commits. No persistent sync cursor
-/// is claimed; callers may restart from newest safely after interruption.
+/// after every preceding storage operation commits. That the newest mail joins what was
+/// there is saved only when it does, so an interrupted walk begins again from the newest.
 pub async fn page(
     store: &worker::Handle,
     connection: &mut Connection,
@@ -149,17 +158,93 @@ pub async fn page(
         return Err(imap::Error::Configuration.into());
     }
     let selected = select_folder(store, connection, request, cancel).await?;
-    let upper = upper(request, &selected);
-    window(store, connection, request, &selected, upper, cancel).await
+    let position = continued(request, &selected);
+    let (upper, top) = position.map_or((selected.next, selected.next), |position| {
+        (position.before.get().min(selected.next), position.top.get())
+    });
+    let upper = upper.saturating_sub(1);
+    let first = if position.is_some() {
+        None
+    } else if selected.exists <= RECENT_MESSAGES {
+        Some(1)
+    } else {
+        let oldest = NonZeroU32::new(selected.exists - RECENT_MESSAGES + 1);
+        connection
+            .uid_at(oldest.ok_or(imap::Error::Protocol)?, cancel)
+            .await?
+            .map(NonZeroU32::get)
+    };
+    let first = first
+        .unwrap_or_else(|| upper.saturating_sub(UID_WINDOW - 1))
+        .max(1);
+    let mut page = window(
+        store,
+        connection,
+        request,
+        &selected,
+        (first, upper),
+        cancel,
+    )
+    .await?;
+    if let (Some(position), Some(top)) = (&mut page.next_before, NonZeroU32::new(top)) {
+        position.top = top;
+    }
+    page.joined = join(store, request, &selected, page.next_before, top).await?;
+    Ok(page)
 }
 
-/// Reconcile and fetch one closed window of UIDs at or below `upper`, newest first.
+/// Record that everything from the newest message down to here was looked at, if this reaches
+/// what was looked at before. Without a pass there is nothing to join: it begins at the newest.
+async fn join(
+    store: &worker::Handle,
+    request: &Request<'_>,
+    selected: &Selected,
+    reached: Option<Position>,
+    top: u32,
+) -> Result<bool, Error> {
+    let account = request.account.to_owned();
+    let pass = store
+        .backfill_pass(account.clone(), selected.folder.id)
+        .await?
+        .filter(|pass| {
+            pass.uid_validity == selected.validity.get() && pass.context == digest(request.context)
+        });
+    let Some(mut pass) = pass else {
+        return Ok(true);
+    };
+    if reached.is_some_and(|position| position.before.get() > pass.covered) {
+        return Ok(false);
+    }
+    if top > pass.covered {
+        pass.covered = top;
+        store
+            .save_backfill(account, selected.folder.id, pass)
+            .await?;
+    }
+    Ok(true)
+}
+
+/// Have the walk through history begin again, as there is a gap below this position.
+///
+/// # Errors
+/// Returns storage failures.
+pub async fn leave_gap(
+    store: &worker::Handle,
+    account: &str,
+    position: Position,
+) -> Result<(), Error> {
+    Ok(store
+        .forget_backfill(account.into(), position.folder)
+        .await?)
+}
+
+/// Reconcile and fetch one closed window of UIDs, newest first.
 async fn window(
     store: &worker::Handle,
     connection: &mut Connection,
     request: &Request<'_>,
     selected: &Selected,
-    upper: u32,
+    (first, upper): (u32, u32),
     cancel: &CancellationToken,
 ) -> Result<Page, Error> {
     let folder = &selected.folder;
@@ -167,10 +252,9 @@ async fn window(
     let Some(last) = NonZeroU32::new(upper) else {
         return Ok(Page::default());
     };
-    let first = NonZeroU32::new(upper.saturating_sub(UID_WINDOW - 1).max(1))
-        .ok_or(imap::Error::Protocol)?;
+    let first = NonZeroU32::new(first.clamp(1, upper)).ok_or(imap::Error::Protocol)?;
     let uids = connection.search(first, last, None, cancel).await?;
-    store
+    let gone = store
         .reconcile_span(
             request.account.into(),
             UidSnapshot {
@@ -183,6 +267,7 @@ async fn window(
         )
         .await?;
     let mut page = Page {
+        refreshed: u32::try_from(gone).unwrap_or(u32::MAX),
         next_before: (first.get() > 1).then(|| position(request, folder.id, validity, first)),
         ..Page::default()
     };
@@ -192,6 +277,16 @@ async fn window(
     let descending = uids.into_iter().rev().collect::<Vec<_>>();
     for batch in descending.chunks(imap::MAX_BATCH) {
         let mut metadata = connection.metadata(batch, cancel).await?;
+        // The library does not say when a server refused. Not all of them can be gone.
+        if metadata.is_empty()
+            && let [newest, .., oldest] = batch
+            && !connection
+                .search(*oldest, *newest, None, cancel)
+                .await?
+                .is_empty()
+        {
+            return Err(imap::Error::Refused.into());
+        }
         metadata.sort_unstable_by_key(|entry| core::cmp::Reverse(entry.uid));
         let mut wanted = Vec::new();
         for observed in metadata {
@@ -291,6 +386,7 @@ fn position(
         folder,
         uid_validity,
         before,
+        top: before,
     }
 }
 
@@ -342,6 +438,9 @@ async fn cache_originals(
         (request.arrived)();
     }
     match (result, stopped) {
+        (Ok(()), Some(uid)) if !connection.search(uid, uid, None, cancel).await?.is_empty() => {
+            Err(while_reading(uid, imap::Error::Refused))
+        }
         (Ok(()), _) => {
             // Whatever is missing was expunged meanwhile.
             page.skipped += u32::try_from(group.len() - delivered).unwrap_or(u32::MAX);
@@ -436,21 +535,15 @@ async fn select_folder(
     })
 }
 
-/// The exclusive bound of the next window. A continuation is honoured only inside the
-/// exact namespace and mailbox context that produced it.
-fn upper(request: &Request<'_>, selected: &Selected) -> u32 {
-    request
-        .before
-        .filter(|position| {
-            !selected.changed
-                && position.context == digest(request.context)
-                && position.folder == selected.folder.id
-                && position.uid_validity == selected.validity
-        })
-        .map_or(selected.next, |position| {
-            position.before.get().min(selected.next)
-        })
-        .saturating_sub(1)
+/// Where to go on. A continuation is honoured only inside the exact namespace and mailbox
+/// context that produced it.
+fn continued(request: &Request<'_>, selected: &Selected) -> Option<Position> {
+    request.before.filter(|position| {
+        !selected.changed
+            && position.context == digest(request.context)
+            && position.folder == selected.folder.id
+            && position.uid_validity == selected.validity
+    })
 }
 
 const fn membership(folder: i64, validity: NonZeroU32, metadata: &Metadata) -> Membership {

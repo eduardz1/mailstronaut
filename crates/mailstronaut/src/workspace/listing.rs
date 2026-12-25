@@ -149,6 +149,9 @@ impl Workspace {
             if self.move_picker.is_some() {
                 self.reset_move_picker(window, cx);
             }
+            if self.folder_is_gone() {
+                return self.show_inbox(window, cx);
+            }
         }
         self.name_search(window, cx);
         self.unread = unread

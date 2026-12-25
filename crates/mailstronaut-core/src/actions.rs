@@ -1,4 +1,4 @@
-//! Tells the server which messages were read or starred.
+//! Tells the server what was done here: marks, moves and copies of sent mail.
 
 use core::num::NonZeroU32;
 
@@ -19,25 +19,40 @@ pub struct Request<'a> {
     pub context: &'a str,
 }
 
-/// Apply at most 20 UID assignments using one authenticated connection.
+/// How many changes one pass sends before it looks for new mail.
+const BATCH: u32 = 20;
+
+/// What a batch did. A change that failed is reported here rather than as an error, because it
+/// must not stop the account's mail from arriving. The connection may be gone then.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Applied {
+    /// Changes the server confirmed.
+    pub done: u32,
+    /// The batch was full and more changes wait.
+    pub more: bool,
+    /// Why a change was not made.
+    pub failure: Option<imap::Error>,
+}
+
+/// Send one batch of read and star marks. Every target is selected again and its UIDVALIDITY
+/// checked before STORE.
 ///
-/// Queued intent commits before I/O; each result commits before the next claim. Every
-/// target is reselected and its UIDVALIDITY checked before sending STORE.
+/// A mark whose message is gone, or which this server cannot keep, is given up. One that was
+/// refused is tried again by a later pass, after those that were not tried yet.
 ///
 /// # Errors
-/// Returns static transport/storage failures and stops this batch. Lost flag
-/// acknowledgments are explicitly retryable, without touching SMTP uncertainty.
+/// Returns storage failures and cancellation.
 pub async fn apply(
     store: &worker::Handle,
     connection: &mut Connection,
     request: &Request<'_>,
     cancel: &CancellationToken,
-) -> Result<u32, Error> {
+) -> Result<Applied, Error> {
     store
         .retry_flags(request.account.into(), request.context.into())
         .await?;
-    let mut confirmed = 0;
-    for _ in 0..20 {
+    let mut applied = Applied::default();
+    for _ in 0..BATCH {
         if cancel.is_cancelled() {
             return Err(imap::Error::Cancelled.into());
         }
@@ -45,52 +60,49 @@ pub async fn apply(
             .begin_flag(request.account.into(), request.context.into())
             .await?
         else {
-            break;
+            return Ok(applied);
         };
         match perform(connection, &attempt, cancel).await {
             Ok(Some(observed)) => {
                 store.confirm_flag(attempt, observed).await?;
-                confirmed += 1;
+                applied.done += 1;
             }
-            Ok(None) => {
+            Ok(None) | Err(imap::Error::FlagUnavailable) => {
                 store.fail_flag(attempt, true).await?;
-                return Err(worker::Error::StaleMailbox.into());
             }
             Err(error) => {
                 store.fail_flag(attempt, false).await?;
-                return Err(error.into());
+                if error == imap::Error::Cancelled {
+                    return Err(error.into());
+                }
+                applied.failure = Some(error);
+                if !connection.is_open() {
+                    return Ok(applied);
+                }
             }
         }
     }
-    Ok(confirmed)
+    applied.more = applied.done > 0;
+    Ok(applied)
 }
 
-/// What applying queued moves did. A failed move is reported here rather than as an
-/// error, because it must not stop the account's mail from syncing.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Moves {
-    /// Messages moved on the server.
-    pub moved: u32,
-    /// Why the batch stopped. Any failure may have retired the connection.
-    pub failure: Option<imap::Error>,
-}
-
-/// Apply at most 20 queued moves using one authenticated connection.
+/// Send one batch of moves.
 ///
-/// A failure is recorded and stops the batch, leaving the message visible in its source
-/// folder. It is tried again on a later pass, unless this server can never do it.
+/// A move that failed leaves its message visible in its folder and is tried again by a later
+/// pass, after those that were not tried yet. It is given up if this server can never do it,
+/// or if the message is no longer known by the number it had.
 ///
 /// # Errors
-/// Returns storage failures and a stale mailbox.
+/// Returns storage failures and cancellation.
 pub async fn apply_moves(
     store: &worker::Handle,
     connection: &mut Connection,
     request: &Request<'_>,
     cancel: &CancellationToken,
-) -> Result<Moves, Error> {
+) -> Result<Applied, Error> {
     store.retry_moves(request.account.into()).await?;
-    let mut moved = 0;
-    for _ in 0..20 {
+    let mut applied = Applied::default();
+    for _ in 0..BATCH {
         if cancel.is_cancelled() {
             return Err(imap::Error::Cancelled.into());
         }
@@ -98,63 +110,65 @@ pub async fn apply_moves(
             .begin_move(request.account.into(), request.context.into())
             .await?
         else {
-            break;
+            return Ok(applied);
         };
         match transfer(connection, &attempt, cancel).await {
-            Ok(done) => {
-                store.finish_move(attempt, done).await?;
-                if done {
-                    moved += 1;
-                } else {
-                    return Err(worker::Error::StaleMailbox.into());
-                }
+            Ok(true) => {
+                store.finish_move(attempt, true).await?;
+                applied.done += 1;
             }
+            Ok(false) => store.abandon_move(attempt, false).await?,
             Err(imap::Error::MoveUnavailable) => {
-                store.abandon_move(attempt).await?;
-                return Ok(Moves {
-                    moved,
-                    failure: Some(imap::Error::MoveUnavailable),
-                });
-            }
-            Err(imap::Error::Cancelled) => {
-                store.finish_move(attempt, false).await?;
-                return Err(imap::Error::Cancelled.into());
+                store.abandon_move(attempt, true).await?;
+                applied.failure = Some(imap::Error::MoveUnavailable);
+                return Ok(applied);
             }
             Err(error) => {
                 store.finish_move(attempt, false).await?;
-                return Ok(Moves {
-                    moved,
-                    failure: Some(error),
-                });
+                if error == imap::Error::Cancelled {
+                    return Err(error.into());
+                }
+                applied.failure = Some(error);
+                if !connection.is_open() {
+                    return Ok(applied);
+                }
             }
         }
     }
-    Ok(Moves {
-        moved,
-        failure: None,
-    })
+    applied.more = applied.done > 0;
+    Ok(applied)
 }
 
+/// False means that the folder numbers its messages anew, so that the move is about another one.
 async fn transfer(
     connection: &mut Connection,
     attempt: &MoveAttempt,
     cancel: &CancellationToken,
 ) -> Result<bool, imap::Error> {
-    let selected = connection.select(&attempt.folder, cancel).await?;
-    let validity = selected
-        .uid_validity
-        .and_then(NonZeroU32::new)
-        .ok_or(imap::Error::Protocol)?;
-    if validity != attempt.validity {
+    if !select(connection, &attempt.folder, attempt.validity, cancel).await? {
         return Ok(false);
     }
     // An interrupted earlier attempt may have moved it. A vanished UID is complete.
     if connection
-        .metadata(&[attempt.uid], cancel)
+        .search(attempt.uid, attempt.uid, None, cancel)
         .await?
         .is_empty()
     {
         return Ok(true);
+    }
+    // Without MOVE it is copied and then removed, and may have been copied before.
+    if let Some(id) = &attempt.tried
+        && !connection.supports("MOVE")
+    {
+        connection.select(&attempt.destination, cancel).await?;
+        let copied = connection.has_message_id(id, cancel).await?;
+        if !select(connection, &attempt.folder, attempt.validity, cancel).await? {
+            return Ok(false);
+        }
+        if copied {
+            connection.remove_message(attempt.uid, cancel).await?;
+            return Ok(true);
+        }
     }
     connection
         .move_message(attempt.uid, &attempt.destination, cancel)
@@ -196,15 +210,21 @@ async fn perform(
     attempt: &Attempt,
     cancel: &CancellationToken,
 ) -> Result<Option<imap::Metadata>, imap::Error> {
-    let selected = connection.select(&attempt.folder, cancel).await?;
-    let validity = selected
-        .uid_validity
-        .and_then(NonZeroU32::new)
-        .ok_or(imap::Error::Protocol)?;
-    if validity != attempt.validity {
+    if !select(connection, &attempt.folder, attempt.validity, cancel).await? {
         return Ok(None);
     }
     connection
         .set_flag(attempt.uid, attempt.flag, attempt.desired, cancel)
         .await
+}
+
+/// Select a folder, and say whether it still numbers its messages as it did.
+async fn select(
+    connection: &mut Connection,
+    folder: &str,
+    validity: NonZeroU32,
+    cancel: &CancellationToken,
+) -> Result<bool, imap::Error> {
+    let selected = connection.select(folder, cancel).await?;
+    Ok(selected.uid_validity == Some(validity.get()))
 }

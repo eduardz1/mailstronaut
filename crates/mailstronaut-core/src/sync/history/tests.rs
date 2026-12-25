@@ -16,6 +16,7 @@ fn pass(finished_at: Option<i64>) -> Pass {
         total: Some(300),
         reviewed: 100,
         finished_at,
+        covered: 300,
     }
 }
 
@@ -48,6 +49,7 @@ fn a_uid_reset_never_resumes_the_old_namespaces_cursor() {
         uid_validity: 43,
         next_before: Some(500),
         total: Some(480),
+        covered: 500,
         reviewed: 0,
         ..pass(None)
     };

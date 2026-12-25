@@ -305,9 +305,9 @@ fn search_forgets_a_replaced_folder_and_survives_a_restart() {
     );
 }
 #[test]
-fn authenticated_catalog_keeps_wire_names_and_offline_history_but_replaces_the_inbox_role() {
+fn authenticated_catalog_keeps_wire_names_but_replaces_the_inbox_role() {
     let (_root, mut store, _, [sent]) = fixture();
-    let names = vec!["Custom inbox".into(), "&AMk-tudes".into(), "INBOX".into()];
+    let names = ["Custom inbox", "&AMk-tudes", "INBOX", "Sent"].map(String::from);
     store
         .remember_folders("a", &names, "Custom inbox")
         .expect("catalog");

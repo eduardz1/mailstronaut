@@ -27,7 +27,6 @@ use crate::account_actions::{self, Access};
 pub enum Event {
     CheckMail,
     CacheEvicted,
-    CredentialsChanged,
 }
 
 enum Outcome {
@@ -238,11 +237,11 @@ impl AccountPane {
                 this.busy = false;
                 this.status = match result {
                     Ok(Outcome::Saved) => {
-                        cx.emit(Event::CredentialsChanged);
+                        cx.emit(Event::CheckMail);
                         "Password saved. Looking for mail…".into()
                     }
                     Ok(Outcome::SignedIn) => {
-                        cx.emit(Event::CredentialsChanged);
+                        cx.emit(Event::CheckMail);
                         "Signed in. Looking for mail…".into()
                     }
                     Ok(Outcome::Unlocked) => {

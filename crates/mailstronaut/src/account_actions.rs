@@ -106,8 +106,9 @@ impl SyncFailure {
     }
 }
 
-/// Messages a server could not deliver, by account and folder.
-type Unreadable = Arc<std::sync::Mutex<HashMap<(String, String), Vec<NonZeroU32>>>>;
+/// Messages a server could not deliver and since when, by account and folder.
+type Unreadable =
+    Arc<std::sync::Mutex<HashMap<(String, String), (std::time::Instant, Vec<NonZeroU32>)>>>;
 
 /// One encrypted backend and shared IMAP/SMTP refresh session for the workspace.
 #[derive(Clone)]
