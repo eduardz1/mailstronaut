@@ -20,9 +20,10 @@ use gpui::{
     AnyWindowHandle, App, AppContext as _, AsyncApp, Entity, Keystroke, MouseMoveEvent,
     PlatformInput, ScrollDelta, ScrollEvent, Window, WindowingModes, point, px,
 };
+use mailstronaut_config::Config;
 use mailstronaut_core::{
     store::{
-        Store,
+        Store, flags,
         mailbox::{Flags, Membership},
     },
     threads::Groups,
@@ -65,9 +66,22 @@ fn letter(number: u32) -> Vec<u8> {
     text.into_bytes()
 }
 
+fn configuration() -> Config {
+    let config = serde_json::from_value(serde_json::json!({
+        "schemaVersion": 1, "sync": {"automatic": false}, "notifications": {"enabled": false},
+        "timeZone": "UTC",
+        "accounts": [{"id": "a", "provider": "icloud", "address": "a@example.test",
+            "displayName": "A", "userName": "a", "auth": {"kind": "password", "secretRef": "a"}}]
+    }));
+    config.expect("synthetic configuration")
+}
+
 fn fill(root: &Path) {
     let mut store = Store::open(root).expect("synthetic store");
     store.ensure_account("a").expect("account");
+    // As the first connection does. Without it no message can be marked as read.
+    let context = flags::context(&configuration().accounts[0]).expect("context");
+    store.bind_mailbox_context("a", &context).expect("server");
     let folder = store.ensure_folder("a", "INBOX", true).expect("inbox").id;
     let validity = NonZeroU32::MIN;
     store.select_folder("a", folder, validity).expect("select");
@@ -427,13 +441,6 @@ async fn visit(
     owner: Worker,
     root: &Path,
 ) -> Vec<String> {
-    let config = serde_json::from_value(serde_json::json!({
-        "schemaVersion": 1, "sync": {"automatic": false}, "notifications": {"enabled": false},
-        "timeZone": "UTC",
-        "accounts": [{"id": "a", "provider": "icloud", "address": "a@example.test",
-            "displayName": "A", "userName": "a", "auth": {"kind": "password", "secretRef": "a"}}]
-    }));
-    let config = config.expect("synthetic configuration");
     let yardstick = yardstick();
     println!("    a yardstick is {:.1} ms", yardstick * 1000.);
     let before = (counts::all(), worked());
@@ -456,7 +463,7 @@ async fn visit(
         before,
         problems: Vec::new(),
     };
-    visit.update(|this, window, cx| this.adopt_made_up(config, window, cx));
+    visit.update(|this, window, cx| this.adopt_made_up(configuration(), window, cx));
     if let Err(problem) = visit.use_everything().await {
         visit.problems.push(problem);
         return visit.problems;
