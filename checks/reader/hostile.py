@@ -48,6 +48,7 @@ with App() as app:
     time.sleep(1.5)
     app.press(left + 10, top + 50)
     app.find("This link leads somewhere else")
+    time.sleep(0.6)  # until it has faded in
     app.picture("link")
     app.find("https://thief.test/")
     app.click("Cancel", BUTTON)
