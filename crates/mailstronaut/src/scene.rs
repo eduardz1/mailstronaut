@@ -1,14 +1,11 @@
 //! Small drawings for places with nothing in them. The files in `assets/scenes` have shapes and
 //! no colours; a style sheet with those of the theme is put in when one is drawn.
 
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex, PoisonError},
-};
+use std::sync::Arc;
 
 use gpui::{
-    App, IntoElement, ParentElement as _, RenderImage, RenderOnce, Styled as _, Window, div, img,
-    px,
+    App, Asset, IntoElement, ParentElement as _, RenderImage, RenderOnce, Styled as _, Window, div,
+    img, px,
 };
 
 use resvg::{tiny_skia, usvg};
@@ -45,23 +42,31 @@ impl Scene {
             Self::Launch => layers!("launch"),
         }
     }
+}
 
-    /// Drawn for exactly the pixels it covers, so that thin lines stay clean, and kept.
-    fn pictures(self, style: String, height: u32) -> [Arc<RenderImage>; 2] {
-        type Drawn = HashMap<(Scene, String, u32), [Arc<RenderImage>; 2]>;
-        static DRAWN: Mutex<Option<Drawn>> = Mutex::new(None);
-        DRAWN
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get_or_insert_default()
-            .entry((self, style, height))
-            .or_insert_with_key(|(_, style, _)| {
-                self.layers().map(|layer| {
-                    let pixels = draw(&coloured(layer, style), height).unwrap_or_default();
-                    Arc::new(RenderImage::new([image::Frame::new(pixels)]))
-                })
+/// Both layers of a scene in the colours of a style sheet, for exactly the pixels they cover, so
+/// that thin lines stay clean. This takes longer than a frame may, so GPUI does it in the
+/// background, and keeps them.
+struct Drawing;
+
+impl Asset for Drawing {
+    type Source = (Scene, String, u32);
+    type Output = [Arc<RenderImage>; 2];
+
+    #[expect(
+        clippy::manual_async_fn,
+        reason = "An async function would take the application with it, which cannot leave its thread."
+    )]
+    fn load(
+        (scene, style, height): Self::Source,
+        _: &mut App,
+    ) -> impl Future<Output = Self::Output> + Send + 'static {
+        async move {
+            scene.layers().map(|layer| {
+                let pixels = draw(&coloured(layer, &style), height).unwrap_or_default();
+                Arc::new(RenderImage::new([image::Frame::new(pixels)]))
             })
-            .clone()
+        }
     }
 }
 
@@ -94,7 +99,7 @@ impl RenderOnce for Scene {
             reason = "A few hundred pixels."
         )]
         let pixels = (height.as_f32() * window.scale_factor()).round() as u32;
-        let [far, near] = self.pictures(crate::look::scene(cx), pixels);
+        let drawn = window.use_asset::<Drawing>(&(self, crate::look::scene(cx), pixels), cx);
         let layer = |id: &'static str, from, picture| {
             let picture = div().size_full().child(img(picture).size_full());
             div().absolute().inset_0().child(arrive(id, from, picture))
@@ -104,8 +109,12 @@ impl RenderOnce for Scene {
             .flex_none()
             .h(height)
             .w(height * 1.6)
-            .child(layer("scene-far", px(0.), far))
-            .child(layer("scene-near", px(14.), near))
+            .children(drawn.into_iter().flat_map(|[far, near]| {
+                [
+                    layer("scene-far", px(0.), far),
+                    layer("scene-near", px(14.), near),
+                ]
+            }))
     }
 }
 
