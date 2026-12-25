@@ -193,7 +193,7 @@ capture cancelled
 stop_server
 close_window
 
-# An invalid edit keeps the same in-flight Send. Adopting another account while
+# An invalid edit or another setting keeps the same in-flight Send. Adopting another account while
 # SMTP is paused before its greeting cancels the old attempt and restores the draft.
 write_config "\"$ca\""
 rm -rf "$XDG_DATA_HOME/mailstronaut"
@@ -204,6 +204,12 @@ await_state 'old account send is waiting for SMTP' pending:0
 printf '{ broken' > "$config"
 reload
 [[ $(state) == pending:0 ]]
+write_config "\"$ca\""
+sed -i 's/"light"/"dark"/' "$config"
+reload
+sleep 1
+[[ $(state) == pending:0 ]]
+printf '%s\n' 'OK: another setting leaves the send alone'
 replace_account
 await_state 'account replacement cancels the original send' cancelled:0
 kill -0 "$server"
