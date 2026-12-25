@@ -29,22 +29,22 @@ pub const NAMES: [&str; 10] = [
 pub const LIMITS: [(&str, Counts, f64); 14] = [
     // It turns a wheel until all mail can be searched, for as long as that takes.
     ("start",                [240, 240, 240, 240, 0,   0, 5800, 0,  0, 6600], 1200.),
-    ("scroll the list",      [100,   4,   3, 100, 0,   0, 2500, 0,  0,  110],  600.),
+    ("scroll the list",      [100,   4,   3, 100, 0,   0, 2500, 0,  0,   10],  600.),
     ("point at rows",        [ 30,   2,   2,  30, 0,   0,  720, 0,  0,    5],  150.),
     ("choose rows",          [110,  30,  30, 110, 0,   0, 2650, 0,  0,    5],  600.),
-    ("open a message",       [ 80,  10,  10,  80, 5,  40, 1400, 5, 18,  250],  400.),
+    ("open a message",       [ 80,  10,  10,  80, 5,  40, 1400, 5, 18,   40],  400.),
     // The list beside it stands still.
     ("scroll a message",     [100,   2,   2,   2, 0, 100,   50, 6, 24,    5],  350.),
-    ("open the next one",    [ 85,  10,  10,  80, 3,  80, 1400, 5, 18,  250],  400.),
+    ("open the next one",    [ 85,  10,  10,  80, 3,  80, 1400, 5, 18,   40],  400.),
     ("change the window",    [100,  50,  50, 100, 3,  50, 1900, 5, 28,    5],  450.),
     ("close it",             [ 80,  20,  20,  80, 3,   5, 1900, 2,  3,    5],  400.),
     // The words are typed at once, and looked for once.
     ("search",               [100,   8,  40,  80, 0,   0, 1900, 0,  0,  500],  400.),
-    ("leave the search",     [ 60,   5,  10,  60, 0,   0, 1400, 0,  0,  115],  150.),
+    ("leave the search",     [ 60,   5,  10,  60, 0,   0, 1400, 0,  0,   15],  150.),
     ("begin to write",       [ 30,   8,   3,   3, 0,   0,   75, 0,  0,   12],  100.),
     // Drafts are saved while one writes, more often the longer it takes.
     ("write",                [150,  45,   3,   3, 0,   0,   75, 0,  0,  350],  350.),
-    ("go back to the inbox", [ 60,   8,   8,  60, 0,   0, 1400, 0,  0,  115],  100.),
+    ("go back to the inbox", [ 60,   8,   8,  60, 0,   0, 1400, 0,  0,   15],  100.),
 ];
 
 /// Rows made for one drawing of the list: those in view and a few around them, of the hundred that

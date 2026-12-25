@@ -434,13 +434,13 @@ fn add_pending_intentions(store: &mut Store, messages: &[(&str, i64)]) {
 }
 
 #[test]
-fn only_folders_of_written_mail_name_their_recipients() {
+fn each_row_has_its_own_people_and_only_written_mail_names_its_recipients() {
     let root = tempfile::tempdir().expect("profile");
     let mut store = Store::open(root.path()).expect("store");
     store.ensure_account("a").expect("account");
     let namespace = NonZeroU32::new(42).expect("namespace");
     let mut shown = Vec::new();
-    for (uid, name) in (1..).zip(["INBOX", "Sent"]) {
+    for name in ["INBOX", "Sent"] {
         let folder = store
             .ensure_folder("a", name, name == "INBOX")
             .expect("folder")
@@ -451,20 +451,22 @@ fn only_folders_of_written_mail_name_their_recipients() {
         store
             .assign_folder_roles("a", &[("Sent".into(), FolderRole::Sent)])
             .expect("role");
-        store
-            .cache_message(
-                "a",
-                Membership {
-                    folder,
-                    uid_validity: namespace,
-                    uid: NonZeroU32::new(uid).expect("UID"),
-                    flags: Flags::default(),
-                },
-                100,
-                None,
-                format!("From: Me <me@example.test>\r\nTo: Ada L. <ada@example.test>, bob@example.test\r\nMessage-ID: <{uid}@example.test>\r\n\r\nHello").as_bytes(),
-            )
-            .expect("mail");
+        for (uid, people) in (1..).zip([
+            "From: Me <me@example.test>\r\nTo: Ada L. <ada@example.test>, bob@example.test\r\n",
+            "Subject: From and for nobody\r\n",
+            "From: Cleo <cleo@example.test>\r\nTo: Dan <dan@example.test>\r\n",
+        ]) {
+            let place = Membership {
+                folder,
+                uid_validity: namespace,
+                uid: NonZeroU32::new(uid).expect("UID"),
+                flags: Flags::default(),
+            };
+            let mail = format!("{people}Message-ID: <{name}{uid}@example.test>\r\n\r\nHello");
+            store
+                .cache_message("a", place, i64::from(uid), None, mail.as_bytes())
+                .expect("mail");
+        }
         let scope = Scope::Folder {
             account: "a".into(),
             folder,
@@ -472,9 +474,24 @@ fn only_folders_of_written_mail_name_their_recipients() {
         let rows = store
             .conversation_page(&page(&["a".into()], &scope, "", None, 10))
             .expect("page");
-        shown.push(rows[0].recipients.clone());
+        shown.push(
+            rows.into_iter()
+                .map(|row| (row.latest.address, row.recipients))
+                .collect::<Vec<_>>(),
+        );
     }
-    assert_eq!(shown, [None, Some("Ada L., bob@example.test".to_owned())]);
+    let of = |address: &str| Some(format!("{address}@example.test"));
+    assert_eq!(
+        shown,
+        [
+            [(of("cleo"), None), (None, None), (of("me"), None)],
+            [
+                (of("dan"), Some("Dan".to_owned())),
+                (None, None),
+                (of("ada"), Some("Ada L., bob@example.test".to_owned())),
+            ],
+        ]
+    );
 }
 
 /// Random conversations, copies, ties, pending flags and moves in two accounts.
