@@ -26,6 +26,8 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
+/// The way around a box, in pixels, that only the longest messages have.
+const LONG_BORDER: f32 = 20_000.0;
 const MAX_DOCUMENT_SIDE: f64 = 1_000_000.0;
 
 /// One raster of a document: its physical size, and where it starts in CSS pixels.
@@ -345,6 +347,55 @@ impl Document {
         })
     }
 
+    /// Draw the borders of enormous boxes as lines. As dots, each of which is a shape, a few of them
+    /// would take all memory. Returns whether there are any.
+    fn close_long_borders(&mut self) -> bool {
+        let mut total = 0.0;
+        let mut long = Vec::new();
+        self.dom.visit(|id, node| {
+            let Some(style) = node.primary_styles() else {
+                return;
+            };
+            let border = style.get_border();
+            let sides = [
+                ("top", border.border_top_style),
+                ("right", border.border_right_style),
+                ("bottom", border.border_bottom_style),
+                ("left", border.border_left_style),
+            ];
+            let mut drawn = sides
+                .into_iter()
+                .filter(|(_, style)| !style.none_or_hidden())
+                .map(|(side, _)| format!(";border-{side}-style:solid!important"))
+                .peekable();
+            let size = node.final_layout().size;
+            let around = 2.0 * (size.width + size.height);
+            if drawn.peek().is_some() {
+                total += around;
+                if around > LONG_BORDER {
+                    long.push((id, drawn.collect::<String>()));
+                }
+            }
+        });
+        if total < LONG_BORDER * 20.0 || long.is_empty() {
+            return false;
+        }
+        for (id, lines) in long {
+            let name =
+                blitz_dom::QualName::new(None, blitz_dom::ns!(), blitz_dom::local_name!("style"));
+            let style = self.dom.get_node(id).and_then(|node| {
+                node.data
+                    .attr(blitz_dom::local_name!("style"))
+                    .map(str::to_owned)
+            });
+            let style = style.unwrap_or_default();
+            if !style.ends_with(&lines) {
+                self.dom.mutate().set_attribute(id, name, &(style + &lines));
+            }
+        }
+        true
+    }
+
     /// Lay out for this view and scroll to it. Returns the clamped origin and content size.
     fn arrange(&mut self, view: View) -> Result<(blitz_dom::Point<f64>, f64, f64), Error> {
         self.arranged = None;
@@ -363,6 +414,9 @@ impl Document {
         if std::mem::take(&mut self.rewritten) || folded || self.dom.viewport() != &viewport {
             self.dom.set_viewport(viewport);
             self.dom.resolve_at_frame_time();
+            if self.close_long_borders() {
+                self.dom.resolve_at_frame_time();
+            }
         }
         let layout = self.dom.root_element().final_layout();
         let content_width = f64::from(
@@ -478,7 +532,8 @@ impl Document {
                 .data
                 .is_element_with_tag_name(&blitz_dom::local_name!("a"))
             {
-                return Link::parse(node.data.attr(blitz_dom::local_name!("href"))?, &self.dom);
+                let link = Link::parse(node.data.attr(blitz_dom::local_name!("href"))?, &self.dom)?;
+                return Some(link.said(&node.text_content(), &self.dom));
             }
             id = node.parent;
         }

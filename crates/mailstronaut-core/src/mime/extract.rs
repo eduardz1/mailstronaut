@@ -3,8 +3,8 @@
 use mail_parser::{AddressList, Message, MessagePart, PartFlags, PartKind};
 
 use super::{
-    Attachment, INLINE_PGP_HEADER, MAX_BODY_BYTES, MAX_HEADER_BYTES, MAX_HEADER_VALUES, Mailbox,
-    Status,
+    Attachment, INLINE_PGP_HEADER, MAX_BODY_BYTES, MAX_HEADER_BYTES, MAX_HEADER_VALUES,
+    MAX_INLINE_BYTES, Mailbox, Status,
 };
 
 /// Flatten parsed address groups.
@@ -16,12 +16,30 @@ pub(super) fn addresses(list: Option<AddressList<'_>>, status: &mut Status) -> V
             break;
         }
         result.push(Mailbox {
-            name: header(mailbox.name(), &mut status.headers_truncated, true),
+            name: header(mailbox.name(), &mut status.headers_truncated, true)
+                .map(|name| visible(&name))
+                .filter(|name| !name.is_empty()),
             // Never invent a different routing address by truncating it.
             address: header(mailbox.address(), &mut status.headers_truncated, false),
         });
     }
     result
+}
+
+/// Words as one line, without characters that nobody sees. With those that turn the direction of
+/// writing around, a name could make another one of the address or the ending beside it.
+#[must_use]
+pub fn visible(text: &str) -> String {
+    let shown = text.replace(
+        |letter: char| {
+            matches!(letter,
+                '\u{ad}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{2800}' | '\u{3164}' | '\u{ffa0}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}'
+                | '\u{2060}'..='\u{2069}' | '\u{feff}')
+                || letter.is_control() && !letter.is_whitespace()
+        },
+        "",
+    );
+    shown.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Bound retained headers without altering a routing/identity field's meaning.
@@ -83,8 +101,19 @@ pub(super) fn attachment(part: MessagePart<'_>, truncated: &mut bool) -> Attachm
         raw_body: usize::try_from(part.offset_body()).unwrap_or_default()
             ..usize::try_from(part.offset_end()).unwrap_or_default(),
         decoded_size: part.decoded_len(),
-        inline: part.is_inline(),
+        separate: part
+            .content_disposition()
+            .is_some_and(|kind| kind.ctype().eq_ignore_ascii_case("attachment")),
+        picture: part.decoded_len() <= MAX_INLINE_BYTES && picture(&part.decoded()),
     }
+}
+
+/// Whether a file begins as PNG, JPEG, GIF and WebP do.
+fn picture(bytes: &[u8]) -> bool {
+    [&b"\x89PNG"[..], b"\xff\xd8\xff", b"GIF8"]
+        .iter()
+        .any(|start| bytes.starts_with(start))
+        || bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP")
 }
 
 /// Record parser flags and encrypted containers recursively.
@@ -95,12 +124,12 @@ pub(super) fn inspect(part: MessagePart<'_>, status: &mut Status) {
         || part.is_content_type("application", "pkcs7-mime")
         || part.is_content_type("application", "x-pkcs7-mime")
         || part.is_content_type("application", "pgp-encrypted");
-    // Inspect all text that could be retained, plus marker-length overlap at its
-    // boundary. PartKind includes text/plain implied by a missing Content-Type.
+    // Mail about encryption can have the marker too, but does not begin with it. PartKind
+    // includes text/plain implied by a missing Content-Type.
     if matches!(part.kind(), PartKind::Text)
         && part
-            .text_prefix_bytes(MAX_BODY_BYTES.saturating_add(INLINE_PGP_HEADER.len()))
-            .is_some_and(|text| text.contains(INLINE_PGP_HEADER))
+            .text_prefix_bytes(MAX_HEADER_BYTES)
+            .is_some_and(|text| text.trim_start().starts_with(INLINE_PGP_HEADER))
     {
         status.encrypted_unsupported = true;
     }
@@ -108,7 +137,10 @@ pub(super) fn inspect(part: MessagePart<'_>, status: &mut Status) {
         inspect(child, status);
     }
     if let Some(nested) = part.nested() {
+        // An encrypted message that somebody forwards as a file does not encrypt their own words.
+        let encrypted = status.encrypted_unsupported;
         inspect(nested.root_part(), status);
+        status.encrypted_unsupported = encrypted;
     }
 }
 
@@ -117,7 +149,7 @@ fn body(part: MessagePart<'_>, status: &mut Status) -> Option<String> {
     // Limit work before decoding. Charset conversion can expand the result.
     if part.raw_body().len() > MAX_BODY_BYTES {
         status.body_truncated = true;
-        return None;
+        return part.text_prefix_bytes(MAX_BODY_BYTES).map(Into::into);
     }
     let (text, problems) = part.text_checked()?;
     status.degraded |= !problems.is_empty();

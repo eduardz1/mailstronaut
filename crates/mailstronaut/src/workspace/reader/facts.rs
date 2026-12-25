@@ -149,10 +149,20 @@ impl Workspace {
         let muted = cx.theme().muted_foreground;
         let zone = &self.list.read(cx).delegate().time_zone;
         let headers = self.open.message.as_ref().map(|message| &message.headers);
-        let address = headers
-            .and_then(|headers| headers.from.first())
-            .and_then(|from| from.address.clone())
-            .filter(|address| *address != row.sender);
+        let from = headers.map_or(&[][..], |headers| headers.from.as_slice());
+        let address = from.first().map_or_else(
+            || headers.map(|_| "no address".to_owned()),
+            |from| {
+                let address = from.address.as_deref();
+                Some(address.map_or_else(|| "no address".into(), mailstronaut_core::mime::visible))
+            },
+        );
+        let address = address.filter(|address| *address != row.sender);
+        let sender = match from.len() {
+            0 | 1 => row.sender.clone(),
+            2 => format!("{} and 1 other", row.sender),
+            more => format!("{} and {} others", row.sender, more - 1),
+        };
         let recipients = headers.map(|headers| recipients(&headers.to, &headers.cc));
         let quiet = |text: String| Label::new(text).text_sm().text_color(muted).truncate();
         let date = quiet(dates::long_date(row.received_at, zone)).id("message-date");
@@ -163,7 +173,14 @@ impl Workspace {
         };
         let from = div()
             .when(!narrow, |from| from.flex().items_baseline().gap_2())
-            .child(Label::new(row.sender.clone()).font_semibold().truncate())
+            // The name is whatever the sender likes, so that is what gives way to the address.
+            .child(
+                Label::new(sender)
+                    .font_semibold()
+                    .min_w_0()
+                    .flex_shrink(10_000.)
+                    .truncate(),
+            )
             .children(address.map(|address| quiet(address).id("address").min_w_0()));
         let to = div()
             .flex()

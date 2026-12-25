@@ -9,12 +9,19 @@ use blitz_dom::{
 };
 use image::{ImageFormat, ImageReader, Limits};
 
-use crate::{Error, MAX_SIDE};
+use crate::Error;
 
 /// Maximum number of supplied inline images per message.
 pub const MAX_INLINE_IMAGES: usize = 256;
 /// Maximum encoded bytes in one image.
-pub const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
+/// Maximum pixels in one image before it is made smaller, enough for the cameras of phones.
+const MAX_IMAGE_PIXELS: u64 = 64 * 1024 * 1024;
+/// What is kept of one image, which is more than a page is wide. Once many are there, less.
+const KEPT_PIXELS: u64 = 4 * 1024 * 1024;
+const KEPT_OF_MANY: u64 = 1024 * 1024;
+/// Maximum side of an image, which may be a very long strip.
+const MAX_IMAGE_SIDE: u32 = 30_000;
 /// Aggregate encoded bytes and retained RGBA pixels in a message's resource table.
 /// Decoder scratch space and renderer/font memory are additional, bounded separately.
 pub const MAX_RESOURCE_BYTES: usize = 128 * 1024 * 1024;
@@ -156,9 +163,16 @@ fn decode(bytes: &[u8], url: String, budget: usize) -> Result<(Raster, usize), E
     let (width, height) = header
         .into_dimensions()
         .map_err(|error| image_error(&error))?;
-    if width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE {
+    let full = u64::from(width) * u64::from(height);
+    if full == 0 || full > MAX_IMAGE_PIXELS {
         return Err(Error::ResourceLimit);
     }
+    let kept = if budget > MAX_RESOURCE_BYTES / 2 {
+        KEPT_PIXELS
+    } else {
+        KEPT_OF_MANY
+    };
+    let (width, height) = fitting(width, height, kept);
     let decoded = usize::try_from(u64::from(width) * u64::from(height) * 4)
         .map_err(|_| Error::ResourceLimit)?;
     let size = bytes
@@ -168,10 +182,13 @@ fn decode(bytes: &[u8], url: String, budget: usize) -> Result<(Raster, usize), E
         .ok_or(Error::ResourceLimit)?;
     let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
     reader.limits(image_limits());
-    let pixels = reader
-        .decode()
-        .map_err(|error| image_error(&error))?
-        .into_rgba8();
+    let image = reader.decode().map_err(|error| image_error(&error))?;
+    let image = if (image.width(), image.height()) == (width, height) {
+        image
+    } else {
+        image.thumbnail_exact(width, height)
+    };
+    let pixels = image.into_rgba8();
     if pixels.dimensions() != (width, height) || pixels.len() != decoded {
         return Err(Error::InvalidResource);
     }
@@ -186,13 +203,28 @@ fn decode(bytes: &[u8], url: String, budget: usize) -> Result<(Raster, usize), E
     ))
 }
 
+/// The size at which a picture has at most this many pixels, in the same shape.
+fn fitting(width: u32, height: u32, most: u64) -> (u32, u32) {
+    let pixels = u64::from(width) * u64::from(height);
+    let side = |side: u32| {
+        // The square root of the share that is kept, in whole numbers.
+        let squared = u64::from(side) * u64::from(side) * most / pixels;
+        u32::try_from(squared.isqrt()).unwrap_or(side).max(1)
+    };
+    if pixels <= most {
+        (width, height)
+    } else {
+        (side(width), side(height))
+    }
+}
+
 fn image_limits() -> Limits {
     let mut limits = Limits::default();
-    limits.max_image_width = Some(MAX_SIDE);
-    limits.max_image_height = Some(MAX_SIDE);
+    limits.max_image_width = Some(MAX_IMAGE_SIDE);
+    limits.max_image_height = Some(MAX_IMAGE_SIDE);
     // image's allocation limit is best-effort, unlike its strict dimensions.
     // Apply it to header inspection too, not only the later pixel decode.
-    limits.max_alloc = Some(MAX_RESOURCE_BYTES as u64);
+    limits.max_alloc = Some(MAX_IMAGE_PIXELS * 4);
     limits
 }
 
@@ -209,7 +241,7 @@ fn valid_id(id: &str) -> bool {
         && id.len() <= 255
         && id
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"@._+-".contains(&b))
+            .all(|b| b.is_ascii_graphic() && !b"%/\\:<>\"'?#".contains(&b))
         && id != "."
         && id != ".."
 }

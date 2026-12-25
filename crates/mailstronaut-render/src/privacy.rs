@@ -6,8 +6,9 @@ use super::*;
 fn removes_active_subtrees_including_foreign_markup_without_losing_safe_css() {
     let input = r#"<style>table{border-collapse:collapse}td{color:navy}</style>
         <table><tr><td colspan="2">SAFE_TABLE</td></tr></table>
-        <script>PRIVATE_SCRIPT</script><form action="https://example.invalid">
-        PRIVATE_FORM<input type="file" onfocus="PRIVATE_HANDLER"></form>
+        <script>PRIVATE_SCRIPT</script><form action="https://PRIVATE_FORM.invalid">
+        SAFE_FORM<input type="file" onfocus="PRIVATE_HANDLER"><button formaction="PRIVATE_BUTTON">SAFE_BUTTON
+        </button></form>
         <svg onload="PRIVATE_SVG_HANDLER"><foreignObject><style>PRIVATE_SVG_STYLE</style>
         <div>PRIVATE_SVG</div></foreignObject></svg>
         <math><mtext>PRIVATE_MATH</mtext></math>
@@ -20,8 +21,10 @@ fn removes_active_subtrees_including_foreign_markup_without_losing_safe_css() {
         !output.contains("PRIVATE_"),
         "active subtrees must be removed"
     );
-    assert!(output.contains("SAFE_TABLE"));
-    assert!(output.contains("SAFE_TEXT"));
+    for words in ["SAFE_TABLE", "SAFE_TEXT", "SAFE_FORM", "SAFE_BUTTON"] {
+        assert!(output.contains(words), "{words}");
+    }
+    assert!(!output.contains("<form") && !output.contains("<button"));
     assert!(output.contains("border-collapse:collapse"));
     assert!(output.contains("colspan=\"2\""));
 }

@@ -516,10 +516,12 @@ fn canonical(
 }
 fn display_sender(headers: &Headers) -> String {
     headers.from.first().map_or_else(String::new, |sender| {
-        sender
+        // An address as the name of another one is a disguise.
+        let name = sender
             .name
             .as_deref()
-            .or(sender.address.as_deref())
+            .filter(|name| !name.contains('@') || name.contains(' ') || sender.address.is_none());
+        name.or(sender.address.as_deref())
             .unwrap_or_default()
             .to_owned()
     })

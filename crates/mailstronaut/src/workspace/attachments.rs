@@ -15,6 +15,9 @@ fn downloads() -> std::path::PathBuf {
     })
 }
 
+/// The bytes of a file, and whether it is whole.
+type File = (Vec<u8>, bool);
+
 impl Workspace {
     pub(super) fn attachment_actions(
         index: usize,
@@ -49,17 +52,14 @@ impl Workspace {
             )
     }
 
-    /// The name for a copy of a file, and its bytes, which are downloaded or decoded only once
-    /// this is awaited.
+    /// The name for a copy of a file, and its bytes and whether it is whole, which are downloaded
+    /// or decoded only once this is awaited.
     fn attachment(
         &self,
         index: usize,
         remote: bool,
         cancel: CancellationToken,
-    ) -> Option<(
-        String,
-        impl Future<Output = Result<Vec<u8>, String>> + use<>,
-    )> {
+    ) -> Option<(String, impl Future<Output = Result<File, String>> + use<>)> {
         let kept = (!remote).then(|| self.open.message.clone()).flatten();
         let left = if remote {
             let part = self.open.omitted.as_ref()?.attachments.get(index)?;
@@ -79,10 +79,11 @@ impl Workspace {
             if let Some((part, account, id, store)) = left {
                 return access
                     .fetch_attachment(&store, &account, id, &part.section, &cancel)
-                    .await;
+                    .await
+                    .map(|bytes| (bytes, true));
             }
             tokio::task::spawn_blocking(move || {
-                kept.and_then(|message| message.attachment_bytes(index).ok())
+                kept.and_then(|message| message.attachment_file(index).ok())
             })
             .await
             .ok()
@@ -113,17 +114,22 @@ impl Workspace {
                     }
                     let token = cancel.clone();
                     let saved = runtime.spawn(async move {
-                        let bytes = bytes.await?;
+                        let (bytes, whole) = bytes.await?;
                         // Another account may have taken the place of this one meanwhile.
                         if token.is_cancelled() {
                             return Err("Saving the attachment was interrupted.".to_owned());
                         }
                         tokio::fs::write(path, bytes)
                             .await
-                            .map_err(|_| "The attachment could not be written there.".to_owned())
+                            .map_err(|_| "The attachment could not be written there.".to_owned())?;
+                        Ok(whole)
                     });
                     match saved.await {
-                        Ok(Ok(())) => "Attachment saved.".to_owned(),
+                        Ok(Ok(true)) => "Attachment saved.".to_owned(),
+                        Ok(Ok(false)) => {
+                            "Attachment saved. It was damaged on its way here and may not open."
+                                .to_owned()
+                        }
                         Ok(Err(error)) => error,
                         Err(_) => "Saving the attachment was interrupted.".to_owned(),
                     }
@@ -155,7 +161,7 @@ impl Workspace {
         let (previews, token) = (self.previews.clone(), cancel.clone());
         let job = self.runtime.spawn(async move {
             previews
-                .open(bytes.await?, &token)
+                .open(bytes.await?.0, &token)
                 .await
                 .map_err(str::to_owned)
         });

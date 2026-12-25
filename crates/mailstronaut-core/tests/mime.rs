@@ -101,7 +101,7 @@ mod tests {
         );
         let large = mime::project(raw.as_bytes()).expect("large body");
         assert!(large.status.body_truncated);
-        assert!(large.text.is_none());
+        assert_eq!(large.text.expect("beginning").len(), mime::MAX_BODY_BYTES);
         let malformed = mime::project(b"Content-Type: multipart/mixed; boundary=x\r\n\r\n--x\r\nContent-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n\r\n%%%\r\n--x--\r\n").expect("malformed message");
         assert!(malformed.status.degraded);
     }
@@ -149,18 +149,20 @@ mod tests {
     }
 
     #[test]
-    fn inline_encryption_is_detected_without_headers_or_after_a_long_preamble() {
-        let headerless = "\r\n-----BEGIN PGP MESSAGE-----\r\nsynthetic encrypted payload";
-        let delayed = format!(
-            "Content-Type: text/plain\r\n\r\n{}\r\n-----BEGIN PGP MESSAGE-----\r\nsynthetic encrypted payload",
-            "preamble ".repeat(600)
+    fn inline_encryption_is_detected_without_headers_and_words_about_it_are_shown() {
+        let marker = "-----BEGIN PGP MESSAGE-----";
+        let encrypted = format!("\r\n\r\n{marker}\r\nsynthetic encrypted payload");
+        let result = mime::project(encrypted.as_bytes()).expect("inline encrypted message");
+        assert!(result.status.encrypted_unsupported);
+        assert!(result.text.is_none() && result.html.is_none() && result.preview.is_none());
+
+        let words = format!("\r\nLook for this line:\r\n{marker}\r\n");
+        let forwarded = format!(
+            "Content-Type: multipart/mixed; boundary=x\r\n\r\n--x\r\nContent-Type: text/plain\r\n\r\nSee below.\r\n--x\r\nContent-Type: message/rfc822\r\n\r\nSubject: secret\r\n\r\n{marker}\r\n--x--\r\n"
         );
-        for source in [headerless, delayed.as_str()] {
-            let result = mime::project(source.as_bytes()).expect("inline encrypted message");
-            assert!(result.status.encrypted_unsupported);
-            assert!(result.text.is_none());
-            assert!(result.html.is_none());
-            assert!(result.preview.is_none());
+        for source in [words, forwarded] {
+            let result = mime::project(source.as_bytes()).expect("ordinary message");
+            assert!(!result.status.encrypted_unsupported && result.text.is_some());
         }
     }
 
@@ -277,6 +279,19 @@ fn listed_attachments_decode_exactly_and_skip_inline_body_images() {
         "Content-Disposition: inline\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw==\r\n",
         "--b--\r\n",
     );
+    // A picture that no page can show, or that was attached as a file, has to be a file.
+    for (inline, file) in [
+        ("iVBORw==", "SUkqAA=="),
+        (
+            "Content-Disposition: inline",
+            "Content-Disposition: attachment",
+        ),
+        ("cid:logo@example.test", "logo@example.test"),
+    ] {
+        let changed = original.replace(inline, file);
+        let message = mailstronaut_core::mime::project(changed.as_bytes()).expect("projection");
+        assert_eq!(message.listed_attachments().len(), 2, "{file}");
+    }
     let message = mailstronaut_core::mime::project(original.as_bytes()).expect("projection");
     let listed = message.listed_attachments();
     assert_eq!(
@@ -297,4 +312,45 @@ fn listed_attachments_decode_exactly_and_skip_inline_body_images() {
     let mut changed = message.clone();
     changed.original.push(b' ');
     assert!(changed.attachment_bytes(index).is_err(), "changed original");
+}
+
+#[test]
+fn names_cannot_pretend_to_be_something_else() {
+    let message = |headers: &str| {
+        let raw = format!("{headers}\r\nMIME-Version: 1.0\r\n\r\n");
+        mailstronaut_core::mime::project(raw.as_bytes()).expect("message")
+    };
+    let name = "ada@bank.test\u{202e}  \u{200b}(tset.live)";
+    let read = message(&format!("From: \"{name}\" <eve@evil.test>"));
+    let shown = read.headers.from[0].name.as_deref();
+    assert_eq!(shown, Some("ada@bank.test (tset.live)"));
+    let file = |name: &str| {
+        message(&format!(
+            "Content-Type: application/pdf\r\nContent-Disposition: attachment; filename=\"{name}\""
+        ))
+        .attachments[0]
+            .file_name()
+    };
+    assert_eq!(file("invoice\u{202e}fdp.exe"), "invoicefdp.exe");
+    assert_eq!(
+        file(&format!("report.pdf{}.exe", " ".repeat(150))),
+        "report.pdf .exe"
+    );
+    assert_eq!(file(".profile"), "_profile");
+    let long = file(&format!("{}.pdf", "n".repeat(300)));
+    assert!(long.len() <= 255 && long.ends_with("n.pdf"), "{long}");
+}
+
+#[test]
+fn a_damaged_file_can_be_saved_and_is_known_to_be_damaged() {
+    let file = |data: &str| {
+        let raw = format!(
+            "Content-Type: application/pdf\r\nContent-Disposition: attachment; filename=a.pdf\r\nContent-Transfer-Encoding: base64\r\n\r\n{data}\r\n"
+        );
+        let message = mailstronaut_core::mime::project(raw.as_bytes()).expect("message");
+        message.attachment_file(0).expect("file")
+    };
+    assert_eq!(file("JVBERi0x"), (b"%PDF-1".to_vec(), true));
+    let (bytes, whole) = file("JVBERi0x!!!LjQK");
+    assert!(bytes.starts_with(b"%PDF-1") && !whole);
 }

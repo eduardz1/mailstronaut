@@ -1,6 +1,7 @@
 //! Opening a message and showing its body, and links and pictures in it.
 
 use crate::mailbox::Row;
+use gpui::component::WindowExt as _;
 use gpui::{Context, Window};
 use mailstronaut_core::mailto::Mailto;
 use mailstronaut_mail::imap::FlagChange;
@@ -145,7 +146,11 @@ impl Workspace {
     /// Every message with a body is shown by the same renderer, whether its sender wrote
     /// HTML or plain text.
     fn show_body(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if self.has_page() {
+        let words = self.open.message.as_ref().is_some_and(|message| {
+            let text = message.text.as_deref().unwrap_or_default();
+            message.html.is_some() || !text.trim().is_empty()
+        });
+        if self.demo || words && self.has_page() {
             self.present_html(cx);
             return;
         }
@@ -311,6 +316,49 @@ impl Workspace {
             }
             return;
         }
+        if let Some(claimed) = link.claims() {
+            Self::ask_about_link(claimed.to_owned(), epoch, link.clone(), window, cx);
+        } else {
+            self.follow_link(epoch, link, window, cx);
+        }
+    }
+
+    /// A link whose words name another site is how passwords are stolen, and also how newsletters
+    /// count their readers.
+    fn ask_about_link(
+        claimed: String,
+        epoch: u64,
+        link: mailstronaut_render::Link,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let this = cx.entity().downgrade();
+        window.open_alert_dialog(cx, move |dialog, _, _| {
+            let (this, link) = (this.clone(), link.clone());
+            dialog
+                .confirm()
+                .title("This link leads somewhere else")
+                .description(format!(
+                    "It says {claimed}, but opens {}",
+                    link.as_str().chars().take(300).collect::<String>()
+                ))
+                .ok_text("Open anyway")
+                .on_ok(move |_, window, cx| {
+                    _ = this.update(cx, |this, cx| {
+                        this.follow_link(epoch, link.clone(), window, cx);
+                    });
+                    true
+                })
+        });
+    }
+
+    fn follow_link(
+        &mut self,
+        epoch: u64,
+        link: mailstronaut_render::Link,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         let revision = self.declaration.revision();
         let cancel = self.lifetime.child_token();
         self.link_cancel = Some(cancel.clone());

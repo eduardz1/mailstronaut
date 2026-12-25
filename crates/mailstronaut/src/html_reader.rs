@@ -16,7 +16,7 @@ use gpui::{
 use mailstronaut_render::{Link, View};
 use tokio::sync::watch;
 
-use crate::html_worker::{Action, Content, Pointer, Reply, Request, Strip};
+use crate::html_worker::{Action, Busy, Content, Pointer, Reply, Request, Strip};
 use pointer::Drag;
 use visible::{Shown, Visible, same_layout};
 
@@ -60,6 +60,11 @@ struct Tile {
 /// sooner, and an empty page in between would be seen as a flash.
 const HOLD: Duration = Duration::from_millis(250);
 
+/// How long a page may take before the message is shown as plain text instead.
+const PATIENCE: Duration = Duration::from_secs(8);
+/// A worker that has been at the message before for this long is not waited for.
+const BUSY: Duration = Duration::from_secs(1);
+
 /// The page of the message just left. It cannot be selected or followed, and showing it never
 /// counts as showing the new message.
 struct Held {
@@ -71,10 +76,6 @@ struct Held {
     _expiry: Task<()>,
 }
 
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "Each is a separate fact about the page, and any mix of them can hold."
-)]
 pub struct HtmlReader {
     focus: FocusHandle,
     /// The conversation's own scroll position, which this page is a part of.
@@ -108,8 +109,12 @@ pub struct HtmlReader {
     pointer: Option<watch::Sender<Pointer>>,
     /// Where the pointer last was in the window, to look again when the page moves under it.
     mouse: Option<gpui::Point<Pixels>>,
-    over_link: bool,
-    _responses: Task<()>,
+    over_link: Option<Link>,
+    runtime: tokio::runtime::Handle,
+    window: gpui::AnyWindowHandle,
+    busy: Busy,
+    responses: Task<()>,
+    patience: Task<()>,
 }
 impl EventEmitter<Event> for HtmlReader {}
 
@@ -127,33 +132,7 @@ impl HtmlReader {
             KeyBinding::new("end", DocumentEnd, Some("MailHtml")),
             KeyBinding::new("ctrl-c", CopySelection, Some("MailHtml")),
         ]);
-        let (channels, responses) = match crate::html_worker::start(runtime) {
-            Ok(crate::html_worker::Worker {
-                requests,
-                pointer,
-                mut replies,
-            }) => {
-                let task = cx.spawn_in(window, async move |this, cx| {
-                    while let Some(reply) = replies.recv().await {
-                        if this
-                            .update_in(cx, |this, window, cx| this.receive(reply, window, cx))
-                            .is_err()
-                        {
-                            break;
-                        }
-                    }
-                    _ = this.update_in(cx, |this, _, cx| {
-                        if this.content.is_some() {
-                            cx.emit(Event::Failed(this.epoch));
-                        }
-                    });
-                });
-                (Some((requests, pointer)), task)
-            }
-            Err(_) => (None, Task::ready(())),
-        };
-        let (sender, pointer) = channels.unzip();
-        Self {
+        let mut reader = Self {
             focus: cx.focus_handle(),
             page,
             scroll: ScrollHandle::new(),
@@ -175,12 +154,54 @@ impl HtmlReader {
             action: Action::Paint,
             selected_text: None,
             copy_pending: false,
-            sender,
-            pointer,
+            sender: None,
+            pointer: None,
             mouse: None,
-            over_link: false,
-            _responses: responses,
-        }
+            over_link: None,
+            runtime: runtime.clone(),
+            window: window.window_handle(),
+            busy: Busy::default(),
+            responses: Task::ready(()),
+            patience: Task::ready(()),
+        };
+        reader.start_worker(cx);
+        reader
+    }
+
+    /// Have the pages drawn by a new worker. One that is still busy ends when it is done.
+    fn start_worker(&mut self, cx: &Context<Self>) {
+        (self.sender, self.pointer) = (None, None);
+        let Ok(crate::html_worker::Worker {
+            requests,
+            pointer,
+            mut replies,
+            busy,
+        }) = crate::html_worker::start(&self.runtime)
+        else {
+            return;
+        };
+        (self.sender, self.pointer, self.busy) = (Some(requests), Some(pointer), busy);
+        let window = self.window;
+        self.responses = cx.spawn(async move |this, cx| {
+            while let Some(reply) = replies.recv().await {
+                let received = window.update(cx, |_, window, cx| {
+                    this.update(cx, |this, cx| this.receive(reply, window, cx))
+                });
+                if !matches!(received, Ok(Ok(()))) {
+                    break;
+                }
+            }
+            _ = this.update(cx, |this, cx| {
+                if this.content.is_some() {
+                    cx.emit(Event::Failed(this.epoch));
+                }
+            });
+        });
+    }
+
+    /// What a click where the pointer rests would open.
+    pub const fn pointed(&self) -> Option<&Link> {
+        self.over_link.as_ref()
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -189,6 +210,10 @@ impl HtmlReader {
 
     pub fn show(&mut self, content: Arc<Content>, epoch: u64, cx: &mut Context<Self>) {
         self.leave(cx);
+        if self.busy.longer_than(BUSY) {
+            // With the message before, which nobody waits for any more.
+            self.start_worker(cx);
+        }
         self.content = Some(content);
         self.epoch = epoch;
         self.scroll.set_offset(point(px(0.), px(0.)));
@@ -250,7 +275,7 @@ impl HtmlReader {
         self.web_images = Arc::default();
         self.extent = gpui::size(px(1.), px(1.));
         self.ready = false;
-        self.over_link = false;
+        self.over_link = None;
         if let Some(sender) = &self.sender {
             sender.send_replace(None);
         }
@@ -286,11 +311,11 @@ impl HtmlReader {
             Action::Paint | Action::Link { .. } => Action::Paint,
         };
         let text = self.selected_text.take();
-        self.send(view, action);
+        self.send(view, action, cx);
         self.selected_text = text;
     }
 
-    fn send(&mut self, view: View, action: Action) {
+    fn send(&mut self, view: View, action: Action, cx: &Context<Self>) {
         let (Some(sender), Some(content)) = (&self.sender, &self.content) else {
             return;
         };
@@ -306,13 +331,22 @@ impl HtmlReader {
             view,
             action,
         }));
+        self.patience = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(PATIENCE).await;
+            _ = this.update(cx, |this, cx| {
+                if this.busy.longer_than(PATIENCE / 2) && this.content.is_some() {
+                    this.start_worker(cx);
+                    cx.emit(Event::Failed(this.epoch));
+                }
+            });
+        });
     }
 
     fn receive(&mut self, reply: Reply, window: &Window, cx: &mut Context<Self>) {
         let (serial, view, selected_text, result) = match reply {
-            Reply::OverLink { epoch, over } => {
-                if epoch == self.epoch && self.content.is_some() && over != self.over_link {
-                    self.over_link = over;
+            Reply::OverLink { epoch, link } => {
+                if epoch == self.epoch && self.content.is_some() && link != self.over_link {
+                    self.over_link = link;
                     cx.notify();
                 }
                 return;
@@ -472,19 +506,19 @@ impl HtmlReader {
                     });
                 }),
             )
-            .when(self.over_link, gpui::Styled::cursor_pointer)
+            .when(self.over_link.is_some(), gpui::Styled::cursor_pointer)
             .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
                 this.mouse = Some(event.position);
                 if event.dragging() {
-                    this.pointer_move(event.position, false);
+                    this.pointer_move(event.position, false, cx);
                 } else {
                     this.point_at_mouse(cx);
                 }
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, event: &gpui::MouseUpEvent, _, _| {
-                    this.pointer_move(event.position, true);
+                cx.listener(|this, event: &gpui::MouseUpEvent, _, cx| {
+                    this.pointer_move(event.position, true, cx);
                 }),
             )
             .on_mouse_up_out(

@@ -21,6 +21,7 @@ anyrender_vello_cpu.workspace = true
 parley.workspace = true
 peniko.workspace = true
 image.workspace = true
+unicode-normalization.workspace = true
 uuid.workspace = true
 
 [lints]

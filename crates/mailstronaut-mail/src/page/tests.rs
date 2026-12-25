@@ -99,3 +99,11 @@ fn an_earlier_message_below_a_reply_is_set_apart_with_its_author() {
         "{page}"
     );
 }
+
+#[test]
+fn text_written_from_right_to_left_begins_at_the_right() {
+    let page = html("12. שלום\n\nHello", PLAIN);
+    assert!(page.starts_with("<div dir=\"rtl\">"), "{page}");
+    assert_eq!(page.matches("<div").count(), page.matches("</div>").count());
+    assert!(!html("Hello שלום", PLAIN).contains("rtl"));
+}
