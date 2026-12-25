@@ -47,8 +47,8 @@ with App() as app:
     say("a mistake is told by its line or its name, and the mail stays")
 
     key("ctrl", "comma")
-    page = max(wait("the account", lambda: app.all("work", 91)), key=lambda node: node.box[0])
-    page.click()
+    app.find("Theme: ")
+    app.click("work", 91)
     app.click("Incoming login", ENTRY)
     write("half")
     typed = lambda: "half" in app.find("Incoming login", ENTRY).text
