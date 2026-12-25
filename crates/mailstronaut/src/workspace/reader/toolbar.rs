@@ -15,7 +15,7 @@ use gpui::{
 use mailstronaut_core::{reminders::When, reply::Kind, store::folders::FolderRole};
 use mailstronaut_mail::imap::FlagChange;
 
-use super::super::{ReaderMode, Workspace};
+use super::super::{Layout, ReaderMode, Workspace};
 
 impl Workspace {
     fn command(
@@ -96,6 +96,7 @@ impl Workspace {
     pub(super) fn reader_toolbar(
         &self,
         row: &Row,
+        layout: Layout,
         covering: bool,
         cx: &Context<Self>,
     ) -> impl IntoElement {
@@ -111,7 +112,52 @@ impl Workspace {
                 this.move_to_role(rows, role, window, cx);
             }
         };
-        let line = || Separator::vertical().h_4().mx_1();
+        let roomy = layout.answers_above();
+        let line = |bar: Toolbar| {
+            if roomy {
+                bar.content(Separator::vertical().h_4().mx_1())
+            } else {
+                bar
+            }
+        };
+        let respond = roomy.then(|| {
+            ToolbarGroup::new("message-respond")
+                .label("Respond")
+                .with_size(gpui::component::Size::Medium)
+                .child(
+                    self.command(
+                        "reply",
+                        AssetIcon::Reply,
+                        "Reply",
+                        "Reply · Alt+R",
+                        respond(Kind::Reply),
+                        cx,
+                    )
+                    .disabled(unavailable),
+                )
+                .child(
+                    self.command(
+                        "reply-all",
+                        AssetIcon::ReplyAll,
+                        "Reply all",
+                        "Reply all · Alt+A",
+                        respond(Kind::ReplyAll),
+                        cx,
+                    )
+                    .disabled(unavailable),
+                )
+                .child(
+                    self.command(
+                        "forward",
+                        AssetIcon::Forward,
+                        "Forward",
+                        "Forward · Alt+F",
+                        respond(Kind::Forward),
+                        cx,
+                    )
+                    .disabled(unavailable),
+                )
+        });
         Toolbar::new("message-actions")
             .w_full()
             .content(Self::back_button(covering, cx))
@@ -119,46 +165,8 @@ impl Workspace {
                 bar.child(self.step_button(false, cx))
                     .child(self.step_button(true, cx))
             })
-            .content(line())
-            .content(
-                ToolbarGroup::new("message-respond")
-                    .label("Respond")
-                    .with_size(gpui::component::Size::Medium)
-                    .child(
-                        self.command(
-                            "reply",
-                            AssetIcon::Reply,
-                            "Reply",
-                            "Reply · Alt+R",
-                            respond(Kind::Reply),
-                            cx,
-                        )
-                        .disabled(unavailable),
-                    )
-                    .child(
-                        self.command(
-                            "reply-all",
-                            AssetIcon::ReplyAll,
-                            "Reply all",
-                            "Reply all · Alt+A",
-                            respond(Kind::ReplyAll),
-                            cx,
-                        )
-                        .disabled(unavailable),
-                    )
-                    .child(
-                        self.command(
-                            "forward",
-                            AssetIcon::Forward,
-                            "Forward",
-                            "Forward · Alt+F",
-                            respond(Kind::Forward),
-                            cx,
-                        )
-                        .disabled(unavailable),
-                    ),
-            )
-            .content(line())
+            .map(line)
+            .when_some(respond, |bar, respond| bar.content(respond).map(line))
             .content(
                 ToolbarGroup::new("message-move")
                     .label("Move")
@@ -181,7 +189,7 @@ impl Workspace {
                     ))
                     .content(div().flex_none().child(self.move_picker_control(false))),
             )
-            .content(line())
+            .map(line)
             .content(self.state_controls(row, cx))
             .content(div().flex_1())
             .content(

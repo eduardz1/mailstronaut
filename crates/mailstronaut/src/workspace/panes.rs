@@ -138,6 +138,11 @@ impl Layout {
         (self.reader - WIDEST_LETTER).clamp(FACTS, WIDE_FACTS)
     }
 
+    /// Whether the top of a message has room for the ways to answer, which are below it as well.
+    pub fn answers_above(self) -> bool {
+        self.reader >= px(480.)
+    }
+
     /// The space around a message. In a narrow window mail needs the width more.
     pub fn margin(self) -> Pixels {
         let beside = if self.facts { self.beside() } else { px(0.) };
@@ -337,7 +342,9 @@ impl Workspace {
             .icon(icon)
             .accessibility_label(name)
             .tooltip(format!("{name} · {keys}"))
-            .disabled(open.and_then(|open| rows.beside(open, after)).is_none())
+            .disabled(
+                self.answering(cx) || open.and_then(|open| rows.beside(open, after)).is_none(),
+            )
             .on_click(cx.listener(move |this, _, window, cx| this.step(after, window, cx)))
     }
 

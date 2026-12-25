@@ -9,14 +9,15 @@ use gpui::component::{
     input::Input,
     label::Label,
     list::List,
+    menu::ContextMenuExt as _,
     popover::Popover,
     resizable::{h_resizable, resizable_panel, v_resizable},
     separator::Separator,
     sidebar::COLLAPSED_WIDTH,
 };
 use gpui::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled, Window, div,
-    prelude::FluentBuilder as _, px,
+    Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render, Styled,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 
 use super::{
@@ -327,6 +328,7 @@ impl Workspace {
 
     /// What is below the head of the list.
     pub(super) fn message_list(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
+        let (list, pressed) = (self.list.clone(), self.list.clone());
         div()
             .size_full()
             .flex()
@@ -348,7 +350,17 @@ impl Workspace {
                             })
                             .child(List::new(&self.list).size_full()),
                     )
-                    .children(crate::mailbox::stage(self.list.read(cx), window, cx)),
+                    .children(crate::mailbox::stage(self.list.read(cx), window, cx))
+                    // The list notes the row that is pressed, and next to the rows there is none.
+                    .capture_any_mouse_down(move |event, window, cx| {
+                        if event.button == MouseButton::Right {
+                            pressed.update(cx, |list, cx| {
+                                list.set_right_clicked_index(None, window, cx);
+                            });
+                        }
+                    })
+                    // Of the whole list, because a row is another one once new mail arrives.
+                    .context_menu(move |menu, _, cx| crate::mailbox::menu(menu, list.read(cx))),
             )
             .when(!self.browse.more && self.can_fetch_older(), |view| {
                 view.child(

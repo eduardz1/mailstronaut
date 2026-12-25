@@ -10,16 +10,15 @@ use gpui::component::{
     empty::{Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle},
     label::Label,
     list::{ListDelegate, ListItem, ListState},
-    menu::ContextMenuExt as _,
 };
 use gpui::{
-    App, Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Role,
+    App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use super::{
     Row, Rows, Shape,
-    cells::{Due, HOVERED, row_menu},
+    cells::{Due, HOVERED},
     dates::{due_brief, due_label, mailbox_today, short_date},
     shape::{Beside, margin},
     stage::{SIDE, glint, line},
@@ -137,9 +136,7 @@ impl ListDelegate for Rows {
         crate::counts::add(crate::counts::Count::Row);
         let row = self.row(index)?;
         let priority = index.section < self.mailbox_section();
-        let action = self.on_row_action.clone();
         let chosen = self.selected.is_some_and(|selected| selected.eq_row(index));
-        let target = row.clone();
         let open = self.on_open.clone().map(|open| (open, row.clone()));
         let words = self.say(row, Some(index));
         let due = words.due.as_ref().map(|due| due.words.as_str());
@@ -187,19 +184,7 @@ impl ListDelegate for Rows {
                 view.child(line(cx).left(px(12.) - indent))
             })
             .children(beside)
-            .children(content)
-            // Kit marks the row that a menu is for, but the menu keeps the click from the list.
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |list, _, window, cx| {
-                    list.set_right_clicked_index(Some(index), window, cx);
-                    cx.notify();
-                }),
-            )
-            .context_menu(move |menu, _, _| match &action {
-                Some(action) => row_menu(menu, &target, action),
-                None => menu,
-            });
+            .children(content);
         Some(
             // A list item is exposed as a named row only with an explicit role. Kit's item
             // supplies the id and the label; without the role, assistive technology sees an

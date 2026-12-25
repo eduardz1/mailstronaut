@@ -490,7 +490,13 @@ impl Workspace {
 
     fn conversation(runtime: &Arc<Runtime>, cx: &mut Context<Self>) -> Entity<Conversation> {
         let conversation = cx.new(|_| Conversation::new(runtime.clone()));
-        cx.observe(&conversation, |_, _, cx| cx.notify()).detach();
+        cx.observe(&conversation, |this, changed, cx| {
+            if this.open.conversation == changed {
+                this.take_marks(cx);
+            }
+            cx.notify();
+        })
+        .detach();
         conversation
     }
 

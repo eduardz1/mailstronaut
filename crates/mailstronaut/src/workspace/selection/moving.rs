@@ -19,12 +19,18 @@ impl Workspace {
     ) {
         let mut moves = Vec::new();
         let mut missing = None;
+        let mut there = false;
         for row in rows {
             let folder = self
                 .account_folders(&row.account)
-                .find(|folder| folder.role == Some(role))
-                .map(|folder| folder.name.clone());
-            match folder {
+                .find(|folder| folder.role == Some(role));
+            if let (Scope::Folder { folder: shown, .. }, Some(folder)) = (&self.scope, folder)
+                && folder.id == *shown
+            {
+                there = true;
+                continue;
+            }
+            match folder.map(|folder| folder.name.clone()) {
                 Some(folder) => moves.push((row, folder)),
                 // The account's next connection creates it, beside its other folders.
                 None if role == FolderRole::Archive => {
@@ -32,6 +38,13 @@ impl Workspace {
                 }
                 None => missing = Some(row.account),
             }
+        }
+        if there {
+            say(
+                format!("This mail is already in {}.", role.label()),
+                window,
+                cx,
+            );
         }
         if let Some(account) = missing {
             let message = format!(

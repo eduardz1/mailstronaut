@@ -1,6 +1,6 @@
 //! Keyboard shortcuts, and what each of them does.
 
-use gpui::{Context, InteractiveElement as _, KeyBinding, Window};
+use gpui::{Context, InteractiveElement as _, KeyBinding, NoAction, Window};
 use mailstronaut_core::{reply::Kind, store::browse::Scope, store::folders::FolderRole};
 use mailstronaut_mail::imap::FlagChange;
 
@@ -11,8 +11,15 @@ use super::{
     ShowReminders, ToggleAppearance, ToggleRead, ToggleStar, Translate, Trash, View, Workspace,
 };
 
+/// What these do, they do to a message.
+const MESSAGE: [&str; 10] = [
+    "alt-down", "alt-up", "alt-r", "alt-a", "alt-f", "alt-u", "alt-s", "alt-t", "alt-e", "alt-d",
+];
+
 impl Workspace {
     pub(super) fn bind_keys(cx: &mut Context<Self>) {
+        // A menu may be about another message than the open one.
+        cx.bind_keys(MESSAGE.map(|key| KeyBinding::new(key, NoAction, Some("PopupMenu"))));
         cx.bind_keys([
             KeyBinding::new("ctrl-k", FocusSearch, Some("Mailstronaut")),
             KeyBinding::new("ctrl-r", RefreshCache, Some("Mailstronaut")),

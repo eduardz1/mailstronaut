@@ -111,7 +111,8 @@ impl Workspace {
     ) {
         let rows = self.commanded(window, cx);
         if let [row] = &rows[..]
-            && self.open.row.as_ref().is_some_and(|open| open.id == row.id)
+            // The open one may be an older message than the one its row stands for.
+            && self.open.row.as_ref().is_some_and(|open| open.same_group(row))
         {
             self.toggle_flag(flag, window, cx);
         } else {
@@ -156,6 +157,15 @@ impl Workspace {
     ) {
         if let Some(row) = self.open.row.clone() {
             self.mark_rows(vec![row], Extent::Message, flag, desired, window, cx);
+        }
+    }
+
+    /// The open message as the store has it. Another device may have marked it.
+    pub(super) fn take_marks(&mut self, cx: &App) {
+        if let Some(open) = &mut self.open.row
+            && let Some(member) = self.open.conversation.read(cx).member(open.id)
+        {
+            (open.seen, open.starred) = (member.seen, member.starred);
         }
     }
 

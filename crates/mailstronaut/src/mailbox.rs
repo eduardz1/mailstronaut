@@ -17,12 +17,14 @@ use std::{
 use gpui::base::SelectionKey;
 use gpui::component::{IndexPath, list::ListState};
 use gpui::{App, Context, Pixels, Window, px};
+use mailstronaut_core::mime::Headers;
 use mailstronaut_core::store::{analysis::PriorityItem, folders::FolderRole};
 use mailstronaut_mail::imap::FlagChange;
 use mailstronaut_search::excerpt::BodyExcerpt;
 
 use crate::{faces::Faces, workspace::Opened};
 
+pub use cells::menu;
 use dates::{date_heading, mailbox_today};
 pub use home::follow_open;
 pub use shape::{Shape, reshape};
@@ -74,6 +76,30 @@ impl From<mailstronaut_core::store::conversations::Summary> for Row {
 }
 
 impl Row {
+    /// A message that is in no folder now.
+    pub fn alone(account: String, id: i64, headers: &Headers) -> Self {
+        let from = headers.from.first();
+        let address = from.and_then(|from| from.address.clone());
+        let name = from.and_then(|from| from.name.clone());
+        Self {
+            account,
+            id,
+            conversation: None,
+            sender: name.or_else(|| address.clone()).unwrap_or_default(),
+            address,
+            recipients: None,
+            subject: headers.subject.clone().unwrap_or_default(),
+            preview: String::new(),
+            unread: 0,
+            messages: 1,
+            received_at: headers.date.unwrap_or_default(),
+            seen: true,
+            starred: false,
+            files: false,
+            expires_at: None,
+        }
+    }
+
     /// The other side of the correspondence.
     fn people(&self) -> String {
         self.recipients
@@ -292,12 +318,13 @@ impl Rows {
         rows().nth(there)
     }
 
+    /// The row as it is now. Its conversation may have got another message.
     pub fn current(&self, target: &Row) -> Option<&Row> {
         self.items
             .iter()
             .chain(&self.priority.rows)
             .chain(&self.related)
-            .find(|row| row.account == target.account && row.id == target.id)
+            .find(|row| row.same_group(target))
     }
 
     /// Append metadata without duplicating conversations or ungrouped originals.
@@ -554,6 +581,8 @@ pub fn replace_with_priority(
         .into_iter()
         .filter_map(|place| list.delegate().row(place).cloned())
         .collect();
+    let menu = list.right_clicked_index();
+    let menu = menu.and_then(|place| list.delegate().row(place).cloned());
     rows.retain(|row| !priority.rows.iter().any(|other| other.same_group(row)));
     let related = std::mem::take(&mut list.delegate_mut().related);
     list.delegate_mut().items = rows;
@@ -567,6 +596,8 @@ pub fn replace_with_priority(
         .filter_map(|old| list.delegate().position(old, aliases))
         .collect();
     list.set_selected_indices(selected, window, cx);
+    let menu = menu.and_then(|row| list.delegate().position(row, aliases));
+    list.set_right_clicked_index(menu, window, cx);
     if let Some(y) = anchor.and_then(|anchor| list.delegate().anchored_offset(anchor, aliases)) {
         let mut offset = list.scroll_handle().offset();
         // Kit would do this only after the rows have begun to go there.
