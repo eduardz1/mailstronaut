@@ -198,13 +198,18 @@ pub(super) fn snippet(row: &Row, excerpt: Option<&BodyExcerpt>, cx: &App) -> gpu
         ..Default::default()
     };
     let matches = excerpt.map_or_else(Vec::new, |excerpt| excerpt.highlights(&row.preview));
-    div()
-        .flex_1()
-        .text_size(px(13.))
-        .text_color(cx.theme().muted_foreground)
-        .truncate()
-        .child(
-            StyledText::new(row.preview.clone())
-                .with_highlights(matches.into_iter().map(|range| (range, style))),
-        )
+    let text = StyledText::new(row.preview.clone())
+        .with_highlights(matches.into_iter().map(|range| (range, style)));
+    // GPUI shapes all of a long text to learn how wide it would like to be, or before `truncate`
+    // cuts it. In a place of a known size, and cut as one line, only what is seen is shaped.
+    div().flex_1().h_full().relative().child(
+        div()
+            .absolute()
+            .inset_0()
+            .text_size(px(13.))
+            .text_color(cx.theme().muted_foreground)
+            .line_clamp(1)
+            .text_ellipsis()
+            .child(text),
+    )
 }
