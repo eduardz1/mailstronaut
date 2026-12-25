@@ -11,7 +11,7 @@ pub mod process;
 /// Largest account snapshot that is grouped.
 pub const MAX_MESSAGES: usize = 50_000;
 /// Largest distinct message/phantom identifier set accepted by the helper.
-pub const MAX_NODES: usize = 100_000;
+pub const MAX_NODES: usize = 400_000;
 /// Encoded metadata request ceiling; no bodies, addresses or subjects are needed.
 pub const MAX_INPUT_BYTES: usize = 32 * 1024 * 1024;
 /// Encoded local-ID grouping ceiling.

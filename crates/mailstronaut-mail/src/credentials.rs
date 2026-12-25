@@ -1,6 +1,11 @@
 //! Passwords and tokens, in the desktop's keyring.
 
-use core::{error::Error as StdError, fmt, time::Duration};
+use core::{
+    error::Error as StdError,
+    fmt,
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
 use std::sync::Arc;
 
 use secrecy::{ExposeSecret as _, SecretString};
@@ -120,13 +125,45 @@ impl StdError for Error {}
 
 /// Standard encrypted backend. Debug output deliberately omits backend state.
 #[derive(Clone)]
-pub struct Store(Arc<oo7::Keyring>);
+pub struct Store {
+    keyring: Arc<oo7::Keyring>,
+    lost: Arc<AtomicBool>,
+}
 impl fmt::Debug for Store {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("CredentialStore([REDACTED])")
     }
 }
 impl Store {
+    fn new(keyring: oo7::Keyring) -> Self {
+        Self {
+            keyring: Arc::new(keyring),
+            lost: Arc::default(),
+        }
+    }
+
+    /// Whether the keyring failed to answer. One that was started again does not know this
+    /// connection any more, so that only a new one helps.
+    #[must_use]
+    pub fn lost(&self) -> bool {
+        self.lost.load(Ordering::Relaxed)
+    }
+
+    fn within<T>(
+        &self,
+        limit: Duration,
+        work: impl Future<Output = Result<T, Error>>,
+    ) -> impl Future<Output = Result<T, Error>> {
+        let answer = timeout(limit, Box::pin(work));
+        async move {
+            let result = answer.await.unwrap_or(Err(Error::TimedOut));
+            if matches!(result, Err(Error::TimedOut | Error::Unavailable)) {
+                self.lost.store(true, Ordering::Relaxed);
+            }
+            result
+        }
+    }
+
     /// Connect only to an existing, unlocked Secret Service collection.
     ///
     /// This never creates a collection or requests unlock. Automatic work
@@ -146,7 +183,7 @@ impl Store {
                 .await
                 .map_err(|_| Error::Unavailable)?
                 .ok_or(Error::Unavailable)?;
-            let store = Self(Arc::new(oo7::Keyring::DBus(collection)));
+            let store = Self::new(oo7::Keyring::DBus(collection));
             store.ready().await?;
             Ok(store)
         })
@@ -168,7 +205,7 @@ impl Store {
         }
         timeout(IO_TIMEOUT, async {
             let backend = oo7::Keyring::new().await.map_err(|_| Error::Unavailable)?;
-            let store = Self(Arc::new(backend));
+            let store = Self::new(backend);
             store.ready().await?;
             Ok(store)
         })
@@ -187,7 +224,7 @@ impl Store {
             .await
             .map_err(|_| Error::TimedOut)?
             .map_err(|_| Error::Unavailable)?;
-        Ok(Self(Arc::new(backend)))
+        Ok(Self::new(backend))
     }
 
     /// Explicitly request foreground unlock. Reads and writes never call this.
@@ -195,10 +232,10 @@ impl Store {
     /// # Errors
     /// Returns a redacted error if unlocking fails, is cancelled or times out.
     pub async fn unlock_foreground(&self) -> Result<(), Error> {
-        timeout(PROMPT_TIMEOUT, self.0.unlock())
-            .await
-            .map_err(|_| Error::TimedOut)?
-            .map_err(|_| Error::Unavailable)
+        self.within(PROMPT_TIMEOUT, async {
+            self.keyring.unlock().await.map_err(|_| Error::Unavailable)
+        })
+        .await
     }
 
     /// Whether secrets can be read now. This never asks to unlock.
@@ -206,7 +243,12 @@ impl Store {
     /// # Errors
     /// Reports a locked or unavailable store.
     pub async fn ready(&self) -> Result<(), Error> {
-        if self.0.is_locked().await.map_err(|_| Error::Unavailable)? {
+        if self
+            .keyring
+            .is_locked()
+            .await
+            .map_err(|_| Error::Unavailable)?
+        {
             Err(Error::Locked)
         } else {
             Ok(())
@@ -219,10 +261,10 @@ impl Store {
     /// # Errors
     /// Rejects ambiguity, locked storage, invalid/oversized values and backend failures.
     pub async fn get(&self, key: &Key) -> Result<Option<SecretString>, Error> {
-        timeout(IO_TIMEOUT, async {
+        self.within(IO_TIMEOUT, async {
             self.ready().await?;
             let items = self
-                .0
+                .keyring
                 .search_items(&key.attributes())
                 .await
                 .map_err(|_| Error::Unavailable)?;
@@ -243,7 +285,6 @@ impl Store {
             Ok(Some(SecretString::from(value)))
         })
         .await
-        .map_err(|_| Error::TimedOut)?
     }
 
     /// Store or rotate one exact credential; the caller retains a zeroizing value.
@@ -255,10 +296,10 @@ impl Store {
         if value.expose_secret().is_empty() || value.expose_secret().len() > MAX_SECRET_BYTES {
             return Err(Error::Invalid);
         }
-        timeout(IO_TIMEOUT, async {
+        self.within(IO_TIMEOUT, async {
             self.ready().await?;
             if self
-                .0
+                .keyring
                 .search_items(&key.attributes())
                 .await
                 .map_err(|_| Error::Unavailable)?
@@ -267,7 +308,7 @@ impl Store {
             {
                 return Err(Error::Ambiguous);
             }
-            self.0
+            self.keyring
                 .create_item(
                     "Mailstronaut credential",
                     &key.attributes(),
@@ -278,7 +319,6 @@ impl Store {
                 .map_err(|_| Error::Unavailable)
         })
         .await
-        .map_err(|_| Error::TimedOut)?
     }
 
     /// Replace an existing item without creating one, which could ask for a new keyring.
@@ -293,10 +333,10 @@ impl Store {
         if value.expose_secret().is_empty() || value.expose_secret().len() > MAX_SECRET_BYTES {
             return Err(Error::Invalid);
         }
-        timeout(IO_TIMEOUT, async {
+        self.within(IO_TIMEOUT, async {
             self.ready().await?;
             let items = self
-                .0
+                .keyring
                 .search_items(&key.attributes())
                 .await
                 .map_err(|_| Error::Unavailable)?;
@@ -315,7 +355,6 @@ impl Store {
             Ok(true)
         })
         .await
-        .map_err(|_| Error::TimedOut)?
     }
 
     /// Delete this scoped credential on explicit removal or confirmed provider revocation.
@@ -323,10 +362,10 @@ impl Store {
     /// # Errors
     /// Rejects ambiguity and locked/unavailable storage; never broadens the query.
     pub async fn delete(&self, key: &Key) -> Result<(), Error> {
-        timeout(IO_TIMEOUT, async {
+        self.within(IO_TIMEOUT, async {
             self.ready().await?;
             let items = self
-                .0
+                .keyring
                 .search_items(&key.attributes())
                 .await
                 .map_err(|_| Error::Unavailable)?;
@@ -342,7 +381,6 @@ impl Store {
             Ok(())
         })
         .await
-        .map_err(|_| Error::TimedOut)?
     }
 }
 
@@ -356,6 +394,6 @@ impl Store {
         let backend = oo7::Keyring::sandboxed_with_path(path, oo7::Secret::from(key.to_vec()))
             .await
             .map_err(|_| Error::Unavailable)?;
-        Ok(Self(Arc::new(backend)))
+        Ok(Self::new(backend))
     }
 }

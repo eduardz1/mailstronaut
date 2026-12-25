@@ -230,8 +230,9 @@ impl Store {
         Ok(())
     }
 
-    /// Explicitly retry failed idempotent flags for this unchanged account. This
-    /// never touches SMTP/outbox state. Retired namespaces remain conflicts.
+    /// Requeue the marks that an earlier pass of this account could not set, or not record.
+    /// Setting one twice changes nothing. This never touches SMTP/outbox state. Retired
+    /// namespaces remain conflicts.
     ///
     /// # Errors
     /// Rejects invalid context or unavailable storage.
@@ -241,7 +242,7 @@ impl Store {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         retire(&tx, account, context)?;
-        tx.execute("UPDATE pending_operations SET state='pending',error=NULL WHERE account_id=?1 AND kind IS NOT NULL AND state='failed'",[account])?;
+        tx.execute("UPDATE pending_operations SET state='pending',error=NULL,attempt_id=NULL,attempt_revision=NULL,attempt_desired=NULL WHERE account_id=?1 AND kind IS NOT NULL AND state IN ('failed','submitted')",[account])?;
         tx.commit()?;
         Ok(())
     }

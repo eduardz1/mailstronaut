@@ -341,13 +341,13 @@ impl Store {
         Ok(())
     }
 
-    /// Explicitly requeue failed moves for this unchanged account.
+    /// Requeue what an earlier pass of this account could not do, or not record.
     ///
     /// # Errors
     /// Returns storage failures.
     pub fn retry_moves(&mut self, account: &str) -> Result<(), Error> {
         self.connection.execute(
-            "UPDATE pending_moves SET state='pending' WHERE account_id=?1 AND state='failed' AND destination<>''",
+            "UPDATE pending_moves SET state='pending',attempt_id=NULL WHERE account_id=?1 AND state IN ('failed','submitted') AND destination<>''",
             [account],
         )?;
         Ok(())

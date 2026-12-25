@@ -34,6 +34,11 @@ struct Open {
     automatic: bool,
 }
 
+/// The keyring as it was opened before, unless it stopped answering since.
+fn working(opened: Option<&Open>) -> Option<Open> {
+    opened.filter(|opened| !opened.store.lost()).cloned()
+}
+
 /// Whether a send froze the draft. An unfrozen draft stays editable; a frozen one
 /// lives in the outbox and is only ever resubmitted by an explicit user action.
 pub enum Sent {
@@ -137,8 +142,7 @@ impl Access {
             .run_until_cancelled(self.opened.lock())
             .await
             .ok_or(SyncFailure::Cancelled)?;
-        if let Some(opened) = current.as_ref() {
-            let mut opened = opened.clone();
+        if let Some(mut opened) = working(current.as_ref()) {
             opened.automatic = true;
             return Ok(opened);
         }
@@ -173,8 +177,8 @@ impl Access {
             .run_until_cancelled(self.opened.lock())
             .await
             .ok_or(CANCELLED)?;
-        let opened = if let Some(opened) = current.as_ref() {
-            opened.clone()
+        let opened = if let Some(opened) = working(current.as_ref()) {
+            opened
         } else {
             let store = cancel
                 .run_until_cancelled(Store::connect_foreground())

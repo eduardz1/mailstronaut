@@ -548,3 +548,24 @@ fn splitting_preserves_only_one_old_identity_and_deleted_roots_do_not_erase_surv
         old
     );
 }
+
+/// A list has to show the mail of an account that is too large to be grouped.
+#[test]
+fn an_account_which_cannot_be_grouped_is_no_error() {
+    let (_root, mut store, inbox, ..) = setup();
+    add(&mut store, "a", inbox, 1, "one@example.test", &[], 1);
+    let too_much = "x".repeat(crate::threads::MAX_INPUT_BYTES);
+    store
+        .connection
+        .execute(
+            "UPDATE messages SET thread_references=?1,thread_routing_valid=1",
+            [too_much],
+        )
+        .expect("references");
+    assert!(
+        store
+            .conversation_snapshot("a")
+            .expect("no error")
+            .is_none()
+    );
+}
