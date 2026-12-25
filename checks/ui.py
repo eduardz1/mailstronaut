@@ -379,10 +379,11 @@ class App:
 
     def open(self, words, says):
         """Open a message from the list, and wait until its page says this."""
-        if self.has("Back to the list"):
+        # Out of a message over the list. Where there are rows beside it, Escape could clear the search.
+        if not self.rows() and self.has("Back to the list"):
             key("Escape")
             self.gone("Back to the list")
-        self.rows()
+            self.rows()
         self.click(words, ROW)
         self.page(says)
 
