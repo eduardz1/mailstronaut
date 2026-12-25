@@ -9,7 +9,7 @@ use super::{Error, mailbox};
 /// Everything a new database needs.
 const SCHEMA: &str = include_str!("schema.sql");
 /// The version `SCHEMA` creates, kept in the database's `user_version`.
-pub(super) const VERSION: u32 = 22;
+pub(super) const VERSION: u32 = 23;
 /// The oldest version that can still be brought up to date.
 const OLDEST: u32 = 18;
 
@@ -17,7 +17,7 @@ const _: () = assert!(OLDEST as usize + STEPS.len() == VERSION as usize);
 
 type Step = fn(&Transaction<'_>) -> rusqlite::Result<()>;
 /// Step `n` turns version `OLDEST + n` into the next one.
-const STEPS: [Step; 4] = [
+const STEPS: [Step; 5] = [
     // Previews no longer begin with the message being answered.
     mailbox::renew_previews,
     // Whether a message has files.
@@ -36,6 +36,21 @@ const STEPS: [Step; 4] = [
     },
     // Up to where a folder has no gap. Not known yet, so each is walked once more.
     |tx| tx.execute_batch("ALTER TABLE backfill ADD COLUMN covered INTEGER NOT NULL DEFAULT 0;"),
+    // Which event a message is about. Mail with files is looked at once more to find out.
+    |tx| {
+        tx.execute_batch(
+            "CREATE TABLE events (
+              message_id INTEGER PRIMARY KEY,
+              account_id TEXT NOT NULL,
+              event TEXT NOT NULL,
+              sequence INTEGER NOT NULL,
+              cancelled INTEGER NOT NULL CHECK(cancelled IN (0,1)),
+              FOREIGN KEY(account_id,message_id) REFERENCES messages(account_id,id) ON DELETE CASCADE
+             );
+             CREATE INDEX event_mail ON events(account_id,event);
+             UPDATE messages SET files=NULL WHERE files=1;",
+        )
+    },
 ];
 
 /// Create the tables of a new database, or bring an existing one up to date after a backup.

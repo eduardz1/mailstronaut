@@ -291,6 +291,13 @@ impl Invitation {
         })
     }
 
+    /// What [`Self::event`] is for all days of an event that is repeated.
+    #[must_use]
+    pub fn series(&self) -> String {
+        let event = &self.calendar.components[self.component];
+        format!("{} ", event.uid().unwrap_or_default())
+    }
+
     /// Who gets the answer, with their address if the message is from another one.
     #[must_use]
     pub fn asker(&self, message: &Projection) -> Option<String> {

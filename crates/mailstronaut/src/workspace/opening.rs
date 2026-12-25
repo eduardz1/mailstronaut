@@ -106,7 +106,7 @@ impl Workspace {
                 let corrected = handle
                     .deadline_correction(row.account.clone(), row.id)
                     .await?;
-                let meeting = invitation::Meeting::of(&handle, &row.account, &message).await?;
+                let meeting = invitation::Meeting::of(&handle, &row, &message).await?;
                 Ok::<_, mailstronaut_core::worker::Error>((
                     message, omitted, analysis, corrected, meeting,
                 ))

@@ -16,6 +16,7 @@ use mailstronaut_config::Account;
 use mailstronaut_core::{
     invitation::{Invitation, Purpose},
     mime::Projection,
+    store::events::Later,
     worker::{Error, Handle},
 };
 use mailstronaut_mail::{
@@ -27,6 +28,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::Workspace;
 use crate::account_actions::Sent;
+use crate::mailbox::Row;
 use crate::notices::say;
 
 const CHOICES: [(Choice, &str); 3] = [
@@ -42,6 +44,8 @@ pub(super) struct Meeting {
     invitation: Invitation,
     /// The organiser, with the address if the message is from another one. The answer goes there.
     asks: Option<String>,
+    /// What a later message says about it.
+    later: Option<Later>,
     /// What was answered from here.
     answered: Option<Answer>,
     /// An answer on its way.
@@ -52,20 +56,22 @@ impl Meeting {
     /// Look for one in a message, on a worker.
     pub(super) async fn of(
         store: &Handle,
-        account: &str,
+        row: &Row,
         message: &Projection,
     ) -> Result<Option<Self>, Error> {
         let Some((attachment, invitation)) = Invitation::of(message) else {
             return Ok(None);
         };
-        let answered = store
-            .answered(account.to_owned(), invitation.event.clone())
-            .await?;
+        let account = row.account.clone();
+        let later = store.later(account.clone(), row.id, invitation.clone());
+        let later = later.await?;
+        let answered = store.answered(account, invitation.event.clone()).await?;
         let asks = invitation.asker(message);
         Ok(Some(Self {
             attachment,
             invitation,
             asks,
+            later,
             answered,
             sending: None,
         }))
@@ -129,8 +135,9 @@ impl Workspace {
             .organizer
             .as_ref()
             .is_some_and(|who| who.is(&account));
-        let calendar = matches!(invitation.purpose, Purpose::Question | Purpose::Notice);
-        let asks = invitation.asks(&account, Utc::now());
+        let calendar = matches!(invitation.purpose, Purpose::Question | Purpose::Notice)
+            && meeting.later.is_none();
+        let asks = meeting.later.is_none() && invitation.asks(&account, Utc::now());
         let choice = meeting.choice(&account);
         // What was said about an earlier version does not count for this one.
         let changed = asks
@@ -139,6 +146,13 @@ impl Workspace {
                 .answered
                 .as_ref()
                 .is_some_and(|answer| answer.sequence < invitation.sequence);
+        let remark = match meeting.later {
+            _ if cancelled => None,
+            Some(Later::Cancelled) => Some("A later message cancels this."),
+            Some(Later::Changed) => Some("A later message changes this."),
+            None => changed.then_some("This has changed since you answered."),
+        };
+        let off = cancelled || meeting.later == Some(Later::Cancelled);
         let muted = cx.theme().muted_foreground;
         let line = |id: &'static str, icon: AssetIcon, text: String| {
             div()
@@ -165,7 +179,7 @@ impl Workspace {
                         .child(
                             Label::new(invitation.title.clone())
                                 .font_semibold()
-                                .when(cancelled, |title| title.line_through().text_color(muted)),
+                                .when(off, |title| title.line_through().text_color(muted)),
                         )
                         .child(line(
                             "when",
@@ -189,13 +203,11 @@ impl Workspace {
                                 .when(cancelled, |line| line.text_color(cx.theme().danger))
                         }))
                         .children(others.map(|text| line("others", AssetIcon::Plus, text)))
-                        .when(changed, |view| {
-                            view.child(
-                                Label::new("This has changed since you answered.")
-                                    .text_sm()
-                                    .text_color(cx.theme().warning),
-                            )
-                        })
+                        .children(
+                            remark.map(|text| {
+                                Label::new(text).text_sm().text_color(cx.theme().warning)
+                            }),
+                        )
                         .when(asks || calendar, |view| {
                             view.child(
                                 div()

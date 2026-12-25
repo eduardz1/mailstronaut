@@ -151,6 +151,20 @@ impl Handle {
             .await
     }
 
+    /// What became of the event of an invitation after this message.
+    ///
+    /// # Errors
+    /// Reports storage failures.
+    pub async fn later(
+        &self,
+        account: String,
+        message: i64,
+        invitation: crate::invitation::Invitation,
+    ) -> Result<Option<crate::store::events::Later>, Error> {
+        self.ask(move |store| store.later(&account, message, &invitation))
+            .await
+    }
+
     /// Persist submission intent before returning the original to the network task.
     ///
     /// # Errors

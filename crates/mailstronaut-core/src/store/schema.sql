@@ -41,13 +41,24 @@ CREATE TABLE messages (
  thread_routing_valid INTEGER NOT NULL DEFAULT 1 CHECK(thread_routing_valid IN (0,1)),
  -- What was left on the server, for a message that is too large to keep whole.
  omitted TEXT,
- -- Whether it has files. NULL until it was looked at.
+ -- Whether it has files. NULL until it was looked at, also for the event it is about.
  files INTEGER CHECK(files IN (0,1)),
  UNIQUE(account_id,id)
 );
 CREATE INDEX exact_message_copy ON messages(account_id,message_id,blob_hash);
 CREATE INDEX inbox_order ON messages(received_at DESC,id DESC);
 CREATE INDEX files_unknown ON messages(received_at) WHERE files IS NULL;
+
+-- The event that a message invites to or cancels.
+CREATE TABLE events (
+ message_id INTEGER PRIMARY KEY,
+ account_id TEXT NOT NULL,
+ event TEXT NOT NULL,
+ sequence INTEGER NOT NULL,
+ cancelled INTEGER NOT NULL CHECK(cancelled IN (0,1)),
+ FOREIGN KEY(account_id,message_id) REFERENCES messages(account_id,id) ON DELETE CASCADE
+);
+CREATE INDEX event_mail ON events(account_id,event);
 
 -- Where on the server a message is, and its flags there.
 CREATE TABLE memberships (

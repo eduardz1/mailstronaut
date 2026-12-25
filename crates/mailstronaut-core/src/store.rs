@@ -16,6 +16,7 @@ pub mod backfill;
 pub mod browse;
 pub mod conversations;
 pub mod drafts;
+pub mod events;
 pub mod flags;
 pub mod folders;
 pub mod mailbox;
