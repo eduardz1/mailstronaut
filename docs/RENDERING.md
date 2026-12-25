@@ -51,6 +51,10 @@ cookies, a referring page or the name of the application. Addresses in the own n
 behind a redirect. Pictures of a pixel or two only report that a mail was opened, and are never offered.
 The sender can still see that somebody loaded the others.
 
+Pictures behind words, in the style of an element or its old `background` attribute, are treated the same.
+Those of a style sheet are not offered. While one is missing, light words that would stand on a light page
+get a dark surface behind them (`backdrops.rs`).
+
 ## The dark theme
 
 A page that has dark colours of its own uses them. For the others `night.rs` changes the colours while they

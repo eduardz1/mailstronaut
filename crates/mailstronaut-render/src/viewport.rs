@@ -11,7 +11,7 @@ use blitz_traits::{
 
 use super::{
     DenyResources, Error, Frame, InlineImage, Link, MAX_DEPTH, MAX_HTML_BYTES, MAX_INLINE_IMAGES,
-    MAX_LINKS, MAX_NODES, MAX_PIXELS, MAX_SIDE, RemoteImage, fonts,
+    MAX_LINKS, MAX_NODES, MAX_PIXELS, MAX_SIDE, RemoteImage, backdrops, fonts,
     night::Night,
     passages::{self, Passage},
     quotes::{self, Quote},
@@ -147,16 +147,20 @@ fn reports_opening(node: &blitz_dom::Node) -> bool {
             })
 }
 
+pub fn set_style(document: &mut BaseDocument, id: blitz_dom::NodeId, style: &str) {
+    let name = blitz_dom::QualName::new(None, blitz_dom::ns!(), blitz_dom::local_name!("style"));
+    document.mutate().set_attribute(id, name, style);
+}
+
 /// Mail draws a button as a link with a background and padding. Blitz does not paint padding
 /// on inline boxes, so such a link becomes an inline block, which holds its padding.
-fn button_style(node: &blitz_dom::Node) -> Option<String> {
+fn button_style(node: &blitz_dom::Node, style: &str) -> Option<String> {
     if !node
         .data
         .is_element_with_tag_name(&blitz_dom::local_name!("a"))
     {
         return None;
     }
-    let style = node.data.attr(blitz_dom::local_name!("style"))?;
     let sets = |wanted: &str| {
         style
             .split(';')
@@ -209,7 +213,8 @@ impl Document {
         let mut count = 0;
         let mut links = Vec::new();
         let mut left_out = Vec::new();
-        let mut buttons = Vec::new();
+        let mut addresses = Vec::new();
+        let mut styles = Vec::new();
         while let Some((id, depth)) = pending.pop() {
             count += 1;
             let node = document.get_node(id).ok_or(Error::ContentLimit)?;
@@ -229,8 +234,16 @@ impl Document {
             {
                 links.push(link);
             }
-            if let Some(style) = button_style(node) {
-                buttons.push((id, style));
+            let mut behind = Vec::new();
+            let pictures = backdrops::style(node, &images, &mut behind);
+            let style = pictures
+                .as_deref()
+                .or_else(|| node.data.attr(blitz_dom::local_name!("style")));
+            if let Some(style) = style
+                .and_then(|style| button_style(node, style))
+                .or(pictures)
+            {
+                styles.push((id, style));
             }
             if let Some(url) = node
                 .data
@@ -239,25 +252,26 @@ impl Document {
                 .flatten()
                 .and_then(resources::left_out)
             {
-                left_out.push((id, (!reports_opening(node)).then(|| url.to_owned())));
+                left_out.push(id);
+                behind.push(url.to_owned());
+            }
+            if !reports_opening(node) {
+                addresses.append(&mut behind);
             }
         }
-        for (id, style) in buttons {
-            let name =
-                blitz_dom::QualName::new(None, blitz_dom::ns!(), blitz_dom::local_name!("style"));
-            document.mutate().set_attribute(id, name, &style);
+        for (id, style) in styles {
+            set_style(&mut document, id, &style);
         }
         // An image without an address keeps its place in the layout and draws nothing.
-        let mut remote_images = Vec::new();
-        for (id, url) in left_out {
+        for id in left_out {
             document.mutate().clear_attribute(
                 id,
                 blitz_dom::QualName::new(None, blitz_dom::ns!(), blitz_dom::local_name!("src")),
             );
-            if let Some(url) = url
-                && remote_images.len() < MAX_INLINE_IMAGES
-                && !remote_images.contains(&url)
-            {
+        }
+        let mut remote_images = Vec::new();
+        for url in addresses {
+            if remote_images.len() < MAX_INLINE_IMAGES && !remote_images.contains(&url) {
                 remote_images.push(url);
             }
         }
@@ -391,13 +405,8 @@ impl Document {
                 return Ok(());
             }
             for id in found {
-                let name = blitz_dom::QualName::new(
-                    None,
-                    blitz_dom::ns!(),
-                    blitz_dom::local_name!("style"),
-                );
                 let plain = "border-style:solid!important;outline-style:none!important";
-                self.dom.mutate().set_attribute(id, name, plain);
+                set_style(&mut self.dom, id, plain);
             }
             self.dom.resolve_at_frame_time();
         }
@@ -422,6 +431,9 @@ impl Document {
         if std::mem::take(&mut self.rewritten) || folded || self.dom.viewport() != &viewport {
             self.dom.set_viewport(viewport);
             self.dom.resolve_at_frame_time();
+            if backdrops::stand_in(&mut self.dom) {
+                self.dom.resolve_at_frame_time();
+            }
             self.limit_dots()?;
         }
         let layout = self.dom.root_element().final_layout();
