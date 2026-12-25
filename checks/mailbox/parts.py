@@ -2,17 +2,19 @@
 while no screen reader listens, as in no other check. So everything is done here unheard, and must
 look the same as with a reader, for which all of the window is drawn again."""
 
+import os
 import time
+from pathlib import Path
 
 from ui import BUTTON, ENTRY, ROW, App, key, pointer, run, say, screen, wait, write
 
 
 def settled():
-    """The screen once nothing moves in it."""
+    """The screen once nothing moves in it. On a busy computer the next frame can be long in coming."""
     before = None
     while (now := screen()) != before:
         before = now
-        time.sleep(0.3)
+        time.sleep(1)
     return now
 
 
@@ -44,6 +46,14 @@ def click(box):
     pointer("release", "button1")
 
 
+def opened(act, *places):
+    """Open an unread message and wait until the server has it as read: the list shows that only then."""
+    read = lambda: sum("S" in mail.name.partition(":2,")[2] for mail in Path(os.environ["mail_root"]).rglob("cur/*"))
+    before = read()
+    act(*places)
+    wait("the message is read", lambda: read() > before, 20)
+
+
 def box(name, role=None):
     return app.find(name, role).box
 
@@ -61,10 +71,10 @@ with App() as app:
     unheard("the pointer over a row", lambda: pointer("set", row[0] + 300, row[1] + 10))
     unheard("the list scrolled", turn, row, 200)
     unheard("and back", turn, row, -400)
-    unheard("a message opened", click, box("The quiet return of small telescopes", ROW))
+    unheard("a message opened", opened, click, box("The quiet return of small telescopes", ROW))
     page = box("The quiet return of small telescopes")
     unheard("its page scrolled", turn, page, 100)
-    unheard("the next one", lambda: key("alt", "Down"))
+    unheard("the next one", opened, lambda: key("alt", "Down"))
     unheard("marked as unread", lambda: key("alt", "u"))
     # And what it says of that is gone again.
     unheard("archived", lambda: [key("alt", "e"), time.sleep(9)])
