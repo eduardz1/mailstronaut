@@ -193,7 +193,8 @@ impl Workspace {
             list.delegate_mut().body_excerpt = excerpt;
             list.delegate_mut().more = self.browse.more;
         });
-        self.status = String::new();
+        // A refused configuration is told until it is right, also when mail arrives meanwhile.
+        self.status = self.configuration_problem().unwrap_or_default();
         self.found = self.count_found(count, cx);
     }
 

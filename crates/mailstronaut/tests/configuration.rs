@@ -223,7 +223,7 @@ mod tests {
         assert!(
             matches!(
                 process::evaluate(executable, expanded, &cancellation).await,
-                Err(process::EvaluationError::Rejected)
+                Err(process::EvaluationError::Rejected(_))
             ),
             "oversized expansion must be rejected"
         );

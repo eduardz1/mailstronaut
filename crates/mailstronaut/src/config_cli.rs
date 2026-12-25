@@ -3,6 +3,7 @@
 use std::{
     env,
     ffi::{OsStr, OsString},
+    io::Write as _,
     path::PathBuf,
     process::ExitCode,
 };
@@ -40,19 +41,19 @@ pub fn launch(arguments: &[OsString]) -> Result<Launch, ExitCode> {
         }
         ["mcp"] => return Err(crate::assistant::run()),
         ["--version"] => {
-            println!("mailstronaut {}", env!("CARGO_PKG_VERSION"));
+            print(concat!("mailstronaut ", env!("CARGO_PKG_VERSION"), "\n"));
             return Err(ExitCode::SUCCESS);
         }
         ["--help"] => {
-            println!(
-                "Usage: mailstronaut [--demo | [--background] [--config FILE] | [--config FILE] mailto:ADDRESS | --version | mcp | config <init|check|export> [--path FILE] | config reconcile --declared FILE [--path FILE]]"
+            print(
+                "Usage: mailstronaut [--demo | [--background] [--config FILE] | [--config FILE] mailto:ADDRESS | --version | mcp | config <init|check|export> [--path FILE] | config reconcile --declared FILE [--path FILE]]\n",
             );
             return Err(ExitCode::SUCCESS);
         }
         ["config", ..] => {
             return Err(match configuration_command(&arguments[1..]) {
                 Ok(message) => {
-                    print!("{message}");
+                    print(&message);
                     ExitCode::SUCCESS
                 }
                 Err(message) => {
@@ -88,6 +89,11 @@ pub fn launch(arguments: &[OsString]) -> Result<Launch, ExitCode> {
     }
     launch.config = launch.config.or_else(default_path);
     Ok(launch)
+}
+
+/// Whoever reads this may have stopped, such as `head`.
+fn print(text: &str) {
+    _ = std::io::stdout().write_all(text.as_bytes());
 }
 
 fn default_path() -> Option<PathBuf> {

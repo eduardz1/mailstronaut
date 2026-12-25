@@ -53,7 +53,7 @@ pub enum Error {
     MissingMessage,
     /// SELECT's generation has changed; old work must be discarded.
     StaleMailbox,
-    /// Another version of the application made the database, and this one cannot read it.
+    /// A newer version of the application made the database, or a very old one.
     UnsupportedSchema,
     /// Original MIME could not be projected within its resource budget.
     Mime(crate::mime::Error),

@@ -122,6 +122,16 @@ impl AccountPane {
         }
     }
 
+    /// Whether this is the page of the account, with every detail as it is.
+    pub fn shows(&self, account: &Account) -> bool {
+        self.account == *account
+    }
+
+    pub fn configure(&mut self, config: Arc<Config>, cx: &mut Context<Self>) {
+        self.config = config;
+        cx.notify();
+    }
+
     fn begin(&mut self, status: &str, cx: &mut Context<Self>) -> Option<CancellationToken> {
         if self.busy {
             return None;

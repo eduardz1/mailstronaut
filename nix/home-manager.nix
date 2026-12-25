@@ -18,7 +18,9 @@ let
     managed:
     pkgs.writeText "mailstronaut-config.nix" (
       (if managed then "# Managed by programs.mailstronaut\n" else "")
-      + lib.generators.toPretty { } (
+      # In several lines it would also break strings into indented ones, which do not keep every
+      # signature as it was.
+      + lib.generators.toPretty { multiline = false; } (
         {
           schemaVersion = 1;
         }

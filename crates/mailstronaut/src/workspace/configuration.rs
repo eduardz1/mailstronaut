@@ -216,7 +216,7 @@ impl Workspace {
     }
 
     /// What is wrong with the configuration file, and what that means for the accounts.
-    fn configuration_problem(&self) -> Option<String> {
+    pub(super) fn configuration_problem(&self) -> Option<String> {
         let error = self.declaration.error()?;
         Some(if self.declaration.active().is_some() {
             format!("{error}. The last valid configuration remains active.")
@@ -238,25 +238,32 @@ impl Workspace {
         crate::notices::quiet(window, cx);
         self.move_warnings.clear();
         self.account_events.clear();
-        self.account_views.clear();
+        let before = std::mem::take(&mut self.account_views);
         let Some(handle) = self.handle() else {
             return;
         };
         let revision = self.declaration.revision();
         for account in &config.accounts {
             let account_id = account.id.clone();
-            let view = cx.new(|cx| {
-                crate::accounts::AccountPane::new(
-                    config.clone(),
-                    account.clone(),
-                    handle.clone(),
-                    self.runtime.clone(),
-                    self.account_access.clone(),
-                    self.preferences.clone(),
-                    self.account_lifetime.child_token(),
-                    window,
-                    cx,
-                )
+            // Somebody may be typing a password there, or signing in with the browser.
+            let same = before.iter().find(|view| view.read(cx).shows(account));
+            if let Some(view) = same {
+                view.update(cx, |view, cx| view.configure(config.clone(), cx));
+            }
+            let view = same.cloned().unwrap_or_else(|| {
+                cx.new(|cx| {
+                    crate::accounts::AccountPane::new(
+                        config.clone(),
+                        account.clone(),
+                        handle.clone(),
+                        self.runtime.clone(),
+                        self.account_access.clone(),
+                        self.preferences.clone(),
+                        self.lifetime.child_token(),
+                        window,
+                        cx,
+                    )
+                })
             });
             self.account_events.push(cx.subscribe_in(
                 &view,
@@ -362,8 +369,7 @@ impl Workspace {
 
     pub(super) fn account_settings(&self, cx: &Context<Self>) -> impl IntoElement {
         let preferences = self.preferences.read(cx);
-        let shown = self.declaration.revision() + preferences.times_shown();
-        let settings = Settings::new(("mail-settings", shown))
+        let settings = Settings::new(("mail-settings", preferences.times_shown()))
             .default_selected_index(preferences.first_page())
             .sidebar_width(px(220.))
             .with_group_variant(GroupBoxVariant::Outline)

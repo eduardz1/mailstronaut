@@ -18,6 +18,12 @@ pub struct ValidationError {
     pub message: &'static str,
 }
 
+impl core::fmt::Display for ValidationError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{}: {}", self.field, self.message)
+    }
+}
+
 /// Validate account-level settings and authentication metadata.
 fn validate_accounts(
     accounts: &[Account],

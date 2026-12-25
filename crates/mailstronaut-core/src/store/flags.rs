@@ -30,20 +30,14 @@ pub struct Attempt {
     pub desired: bool,
 }
 
-/// Bind UID operations to the configured server, principal and authentication
-/// metadata. It contains no credential value and is not an authorization token.
+/// Bind UID operations to the configured mailbox: whose it is, and on which server. How one signs
+/// in there does not make it another. It is not an authorization token.
 ///
 /// # Errors
 /// Rejects missing endpoints or invalid public serialization.
 pub fn context(account: &Account) -> Result<String, Error> {
     let endpoint = account.incoming_endpoint().ok_or(Error::InvalidInput)?;
-    let public = serde_json::to_vec(&(
-        &account.address,
-        &account.user_name,
-        endpoint,
-        &account.auth,
-        &account.tls,
-    ))?;
+    let public = serde_json::to_vec(&(&account.address, &account.user_name, &endpoint.host))?;
     Ok(hex::encode(Sha256::digest(public)))
 }
 

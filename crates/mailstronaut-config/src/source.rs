@@ -18,7 +18,7 @@ use crate::{
 };
 
 /// A deliberately redacted loading failure.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Error {
     /// Ownership does not permit application edits or this transition.
     Ownership,
@@ -38,7 +38,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Ownership => f.write_str("configuration is managed, read-only or user-authored; preserve it and use an app-owned source for UI edits"),
-            Self::Write => f.write_str("unable to save native configuration"),
+            Self::Write => f.write_str("The configuration could not be written. Look at the permissions of its folder"),
             Self::Conflict => {
                 f.write_str("configuration changed or is being edited; reload and retry")
             }
@@ -348,15 +348,16 @@ impl Runtime {
     /// Returns true only when a new declaration was adopted.
     pub fn apply(&mut self, result: Result<Option<Config>, Error>) -> bool {
         match result {
-            Ok(Some(config)) if config.validate().is_empty() => {
+            Ok(Some(config)) => {
+                if let Some(problem) = config.validate().first() {
+                    let reason = problem.to_string();
+                    self.error = Some(Error::Evaluation(EvaluationError::Rejected(reason)));
+                    return false;
+                }
                 self.active = Some(Arc::new(config));
                 self.error = None;
                 self.revision = self.revision.saturating_add(1);
                 true
-            }
-            Ok(Some(_)) => {
-                self.error = Some(Error::Evaluation(EvaluationError::Rejected));
-                false
             }
             Ok(None) if self.active.is_none() => {
                 self.error = None;
@@ -380,8 +381,8 @@ impl Runtime {
     }
     /// Most recent failure; the active declaration is retained separately.
     #[must_use]
-    pub const fn error(&self) -> Option<Error> {
-        self.error
+    pub fn error(&self) -> Option<Error> {
+        self.error.clone()
     }
     /// Successful configuration generation, initially zero.
     #[must_use]

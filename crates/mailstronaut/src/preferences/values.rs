@@ -14,6 +14,14 @@ pub struct Snapshot {
     pub error: Option<String>,
 }
 
+impl Snapshot {
+    /// The accounts, by their short names.
+    pub(super) fn names(&self) -> impl Iterator<Item = &str> {
+        let accounts = self.config.iter().flat_map(|config| &config.accounts);
+        accounts.map(|account| account.id.as_str())
+    }
+}
+
 #[derive(Clone, PartialEq)]
 #[expect(
     clippy::struct_excessive_bools,

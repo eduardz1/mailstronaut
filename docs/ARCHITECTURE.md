@@ -156,6 +156,8 @@ mislead an assistant, so there is no way for it to send, move or delete.
 ## Configuration
 
 The file is Nix, evaluated without access to anything outside itself. An invalid one changes
-nothing: the last valid one stays. Settings writes only to a file that Mailstronaut created, and
+nothing: the last valid one stays, and the message names the line or the setting but never a value,
+which could be somebody's address. Changes that wait for the server belong to an account by its
+address, login name and server, so that they outlast every other change to it. Settings writes only to a file that Mailstronaut created, and
 only if it still says what was shown. Credentials are never in it.
 [CONFIGURATION.md](CONFIGURATION.md)
