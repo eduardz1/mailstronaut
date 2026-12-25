@@ -101,7 +101,7 @@ of what.
   red with its tag. The line above the letter stays grey. The ring is not in the accessibility tree, as
   the words beside it say the same.
 - **Empty places** show a drawing from `assets/scenes`, which take their colours from `look::scene`. The
-  drawings have no words in them.
+  drawings have no words in them. They are made in the background, as that takes longer than a frame.
 - **Motion** (`motion.rs`) ends within 250 ms, or 420 ms for a letter that was sent, is fast at first and never makes anyone wait. Only opacity,
   colour and an offset change. What moves is a picture above parts that have their new places already
   and take the pointer and the keys.
