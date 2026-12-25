@@ -170,13 +170,16 @@ impl Request {
             else {
                 continue;
             };
-            let groups = mailstronaut_core::threads::process::project(
+            let grouped = mailstronaut_core::threads::process::project(
                 &executable,
                 &snapshot.messages,
                 &self.cancel,
             )
-            .await
-            .map_err(text)?;
+            .await;
+            // The list is as useful with every message on its own.
+            let Ok(groups) = grouped else {
+                continue;
+            };
             match self.handle.commit_conversations(snapshot, groups).await {
                 // Another window grouped newer mail first, which is just as good.
                 Ok(()) | Err(mailstronaut_core::worker::Error::Conflict) => {}

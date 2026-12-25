@@ -82,6 +82,25 @@ fn inbox_ids(store: &Store) -> Vec<i64> {
         .collect()
 }
 
+/// The database can be busy just when the server has answered.
+#[test]
+fn a_move_whose_answer_was_not_recorded_is_taken_up_by_the_next_pass() {
+    let mut f = fixture();
+    let inbox = f.inbox;
+    let message = add(&mut f, inbox, 42, 1, "first@example.test");
+    f.store
+        .queue_move("a", message, Source::Inbox, "Archive", CONTEXT)
+        .expect("queue");
+    let lost = f.store.begin_move("a", CONTEXT).expect("claim");
+    f.store.retry_moves("a").expect("next pass");
+    let again = f.store.begin_move("a", CONTEXT).expect("claim");
+    let again = again.expect("taken up again");
+    assert_eq!(again.tried.as_deref(), Some("first@example.test"));
+    f.store.finish_move(&again, true).expect("moved");
+    let late = f.store.finish_move(&lost.expect("first"), true);
+    assert!(matches!(late, Err(Error::OperationConflict)));
+}
+
 #[test]
 fn a_queued_move_hides_at_once_and_a_failure_brings_the_message_back() {
     let mut f = fixture();

@@ -294,6 +294,10 @@ fn failure_requires_explicit_retry_and_unknown_confirmation_is_not_success() {
         store.fail_flag(&first, false),
         Err(Error::OperationConflict)
     ));
+    // The answer to an attempt can get lost here too, when the database is busy.
+    store.retry_flags("a", CONTEXT).expect("next pass");
+    let again = store.begin_flag("a", CONTEXT).expect("claim");
+    assert_eq!(again.expect("taken up again").uid, first.uid);
 }
 #[test]
 fn changed_server_or_uid_namespace_retires_old_work_without_rebinding_identical_uid_numbers() {

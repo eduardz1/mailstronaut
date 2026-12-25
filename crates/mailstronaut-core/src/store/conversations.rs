@@ -82,16 +82,9 @@ impl Store {
                 return Ok(None);
             }
             let raw: String = row.get(3)?;
-            // Each identifier was limited before persistence. Also refuse corrupt
-            // oversized index values before deserializing them into many strings.
-            if raw.len() > 1024 * 1024 {
-                return Err(Error::InvalidInput);
-            }
-            bytes = bytes
-                .checked_add(raw.len() + 192)
-                .ok_or(Error::InvalidInput)?;
+            bytes += raw.len() + 192;
             if bytes > threads::MAX_INPUT_BYTES {
-                return Err(Error::InvalidInput);
+                return Ok(None);
             }
             let valid: bool = row.get(5)?;
             let mut message = Message {
@@ -119,7 +112,9 @@ impl Store {
             }
             messages.push(message);
         }
-        threads::validate(&messages).map_err(|_| Error::InvalidInput)?;
+        if threads::validate(&messages).is_err() {
+            return Ok(None);
+        }
         Ok(Some(Snapshot {
             account: account.into(),
             revision,

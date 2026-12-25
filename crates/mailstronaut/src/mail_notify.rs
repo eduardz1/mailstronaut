@@ -2,7 +2,8 @@
 //!
 //! A message's sender and subject appear only if `notifications.showPreview` says so, and
 //! its body never does. One notification per account is replaced as mail arrives, rather
-//! than one per message. A desktop with no notification portal simply gets none.
+//! than one per message. A desktop without a notification portal is asked again now and then,
+//! as the portal may only be starting.
 
 use ashpd::desktop::notification::{Notification, NotificationProxy};
 use futures_util::StreamExt as _;
@@ -12,6 +13,7 @@ use tokio::{runtime::Runtime, sync::mpsc};
 const OPEN_ACTION: &str = "open-inbox";
 const MAX_PREVIEW_CHARS: usize = 160;
 const ID_PREFIX: &str = "new-mail-";
+const PORTAL_RETRY: Duration = Duration::from_secs(30);
 
 use std::{
     collections::HashMap,
@@ -19,6 +21,7 @@ use std::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
+    time::Duration,
 };
 
 enum Request {
@@ -147,6 +150,18 @@ async fn serve(
     mut requests: mpsc::Receiver<Request>,
     clicked: async_channel::Sender<Opened>,
     targets: Arc<Mutex<HashMap<String, NewMail>>>,
+) {
+    while !requests.is_closed() {
+        with_portal(&mut requests, &clicked, &targets).await;
+        tokio::time::sleep(PORTAL_RETRY).await;
+    }
+}
+
+/// Returns when the portal is not there, or no longer.
+async fn with_portal(
+    requests: &mut mpsc::Receiver<Request>,
+    clicked: &async_channel::Sender<Opened>,
+    targets: &Mutex<HashMap<String, NewMail>>,
 ) {
     let Ok(proxy) = NotificationProxy::new().await else {
         return;

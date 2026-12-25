@@ -1,8 +1,11 @@
-"""A keyring that is still locked after login, as it is when one logs in with a fingerprint."""
+"""A keyring that is still locked after login, as it is when one logs in with a fingerprint, and one
+that is started again while the program runs."""
 
 import json
 import os
+import signal
 import subprocess
+import time
 
 from ui import BUTTON, App, Bus, deliver, folder, run, say, unread, wait
 
@@ -12,6 +15,8 @@ bus = Bus(os.environ["DBUS_SESSION_BUS_ADDRESS"])
 collection = bus.ask([(place, service, "ReadAlias", "s", ("default",))])[0][0]
 prompter = subprocess.Popen([os.environ["MAILSTRONAUT_PROMPTER"]], env={**os.environ, "GTK_THEME": "Adwaita"},
                             stdout=(folder / "prompter.log").open("w"), stderr=subprocess.STDOUT)
+
+again = None
 
 
 def locked():
@@ -69,5 +74,19 @@ try:
         app.find("While it was locked")
         app.gone("is locked")
         say("the button asks for the password, and then the mail arrives")
+
+        root = folder.parent
+        os.kill(int((root / "keyring.pid").read_text()), signal.SIGTERM)
+        time.sleep(1)
+        again = subprocess.Popen(
+            ["gnome-keyring-daemon", "--foreground", "--unlock", "--components=secrets", f"--control-directory={root}/runtime/control"],
+            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        again.stdin.write(password.encode())
+        again.stdin.close()
+        deliver("work", "Ada <ada@example.test>", "After the keyring", "Hello")
+        app.find("After the keyring", seconds=30)
+        say("mail arrives again after the keyring was started again")
 finally:
     prompter.kill()
+    if again:
+        again.kill()
