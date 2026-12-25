@@ -117,3 +117,14 @@ fn formatting_becomes_plain_elements_and_text_is_never_markup() {
     assert_eq!(html("Only words.", &Styles::default(), ""), None);
     assert_eq!(plain("• a\n    • b\n1. c"), "- a\n  - b\n1. c");
 }
+
+#[test]
+fn an_answer_keeps_the_number_of_its_question() {
+    assert_eq!(
+        html("1. Yes\n3. No\n4. Maybe\n4. Or not", &Styles::default(), "").as_deref(),
+        Some(concat!(
+            "<ol><li>Yes</li><li value=\"3\">No</li><li>Maybe</li>",
+            "<li value=\"4\">Or not</li></ol>"
+        ))
+    );
+}

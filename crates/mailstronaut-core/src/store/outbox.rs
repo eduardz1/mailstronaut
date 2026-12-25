@@ -304,7 +304,7 @@ impl Store {
         Ok(())
     }
 
-    /// At most 100 outgoing intents for enabled accounts. Accepted records keep
+    /// At most 100 outgoing intents for enabled accounts, first those not sent yet. Accepted records keep
     /// their separately retriable Sent-copy status, without becoming sendable.
     ///
     /// # Errors
@@ -313,7 +313,7 @@ impl Store {
         if accounts.len() > 256 {
             return Err(Error::InvalidInput);
         }
-        let mut statement=self.connection.prepare_cached("SELECT id,account_id,phase,last_error,sent_copy,subject,uncertain FROM outbox WHERE account_id IN (SELECT value FROM json_each(?1)) ORDER BY updated_at DESC,id LIMIT 100")?;
+        let mut statement=self.connection.prepare_cached("SELECT id,account_id,phase,last_error,sent_copy,subject,uncertain FROM outbox WHERE account_id IN (SELECT value FROM json_each(?1)) ORDER BY phase IN ('accepted','cancelled'),updated_at DESC,id LIMIT 100")?;
         let rows = statement.query_map([serde_json::to_string(accounts)?], |row| {
             Ok((
                 row.get::<_, String>(0)?,

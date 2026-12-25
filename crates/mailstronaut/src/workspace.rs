@@ -546,6 +546,8 @@ impl Workspace {
     ) {
         match event {
             crate::composer::Event::Closed(message) => {
+                // Its copy for the Sent folder is waiting.
+                self.sync_session.read(cx).wake_all();
                 self.replying = None;
                 if self.view == View::Compose {
                     self.navigate(self.scope.clone(), window, cx);

@@ -12,7 +12,7 @@ use mailstronaut_core::mailto::Mailto;
 use tokio::runtime::Runtime;
 
 use crate::{
-    Services,
+    QuitApplication, Services,
     assistant::Prepared,
     mail_sync, reminders,
     workspace::{PendingOpen, Workspace},
@@ -22,6 +22,7 @@ use crate::{
 #[derive(Default)]
 struct Requests {
     closed: bool,
+    quit: bool,
     activate: bool,
     /// The leave of the desktop to take the focus.
     token: Option<String>,
@@ -151,6 +152,8 @@ pub fn start(
     listen(outside.drafts, PendingOpen::Draft, &bell, cx);
     listen_for_activation(outside.activations, outside.disconnected, bell.clone(), cx);
     listen_without_window(&launch.services, &bell, cx);
+    let quit = bell.clone();
+    cx.on_action(move |_: &QuitApplication, _| quit.ring(|requests| requests.quit = true));
     let closed = bell.clone();
     cx.on_window_closed(move |cx, _| {
         if cx.windows().is_empty() {
@@ -163,6 +166,7 @@ pub fn start(
             launch,
             bell,
             headless: first.is_none(),
+            leaving: false,
             window: None,
         };
         if let Err(error) = application.run(first, &woken, cx).await {
@@ -257,6 +261,8 @@ struct Application {
     bell: Bell,
     /// Running without a connection to the display.
     headless: bool,
+    /// It ends as soon as every message on its way has gone out.
+    leaving: bool,
     window: Option<Window>,
 }
 
@@ -273,10 +279,26 @@ impl Application {
             self.window = Some(opening.await?);
             cx.update(|cx| cx.activate(true));
         }
-        while woken.recv().await.is_ok() {
+        let sends = cx.update(|cx| self.launch.services.sync.read(cx).access().sends);
+        // It can go on counting; waiting for none needs this.
+        sends.close();
+        loop {
+            tokio::select! {
+                biased;
+                asked = woken.recv() => if asked.is_err() { break },
+                () = sends.wait(), if self.leaving => break,
+            }
             let request = std::mem::take(&mut *self.bell.requests.borrow_mut());
             let empty = cx.update(|cx| cx.windows().is_empty());
-            if request.activate || request.target.is_some() {
+            if request.quit {
+                self.leaving = true;
+                cx.update(|cx| {
+                    for window in cx.windows() {
+                        _ = window.update(cx, |_, window, _| window.remove_window());
+                    }
+                });
+            } else if request.activate || request.target.is_some() {
+                self.leaving = false;
                 if empty && let Err(error) = self.reopen(request.token, cx).await {
                     eprintln!("{error}");
                     self.bell.put_back(request.target);
@@ -286,14 +308,18 @@ impl Application {
                 self.show(request.target, cx);
             } else if request.closed && empty {
                 self.window = None;
+                if self.leaving {
+                    continue;
+                }
                 let enabled =
                     cx.update(|cx| self.launch.services.sync.read(cx).background_enabled());
-                if !enabled || self.launch.demo {
-                    break;
+                self.leaving = !enabled || self.launch.demo;
+                if !self.leaving {
+                    let allowed = self.launch.runtime.spawn(may_stay());
+                    self.leaving = !allowed.await.unwrap_or(false);
                 }
-                let allowed = self.launch.runtime.spawn(may_stay());
-                if !allowed.await.unwrap_or(false) {
-                    break;
+                if self.leaving {
+                    continue;
                 }
                 self.leave_display(cx).await?;
             }

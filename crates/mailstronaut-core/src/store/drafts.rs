@@ -8,7 +8,8 @@ use rusqlite::{OptionalExtension as _, TransactionBehavior, params};
 use super::{Error, Store, now};
 
 /// Maximum encoded draft JSON, separate from the original MIME byte budget.
-pub const MAX_DRAFT_BYTES: usize = 1024 * 1024;
+/// Well above what can be sent, so that a text pasted by mistake costs nothing else.
+pub const MAX_DRAFT_BYTES: usize = 8 * 1024 * 1024;
 
 /// Versioned local editing state. Content's Debug is redacted.
 #[derive(Clone, Debug)]

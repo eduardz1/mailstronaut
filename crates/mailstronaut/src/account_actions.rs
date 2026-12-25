@@ -17,7 +17,7 @@ use mailstronaut_mail::{
     smtp::Outcome,
 };
 use tokio::sync::{Mutex, Semaphore};
-use tokio_util::sync::CancellationToken;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 const CANCELLED: &str = "Account operation cancelled.";
 
@@ -116,6 +116,8 @@ pub struct Access {
     opened: Arc<Mutex<Option<Open>>>,
     connections: Arc<Semaphore>,
     unreadable: Unreadable,
+    /// Messages on their way out, which nothing but the reader stops.
+    pub sends: TaskTracker,
 }
 
 impl Default for Access {
@@ -124,6 +126,7 @@ impl Default for Access {
             opened: Arc::default(),
             connections: Arc::new(Semaphore::new(MAX_CONNECTIONS)),
             unreadable: Arc::default(),
+            sends: TaskTracker::new(),
         }
     }
 }

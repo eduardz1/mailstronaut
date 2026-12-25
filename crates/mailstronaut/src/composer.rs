@@ -11,7 +11,10 @@ mod spelling;
 mod translate;
 mod view;
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use gpui::component::{
     ActiveTheme as _, IndexPath,
@@ -140,6 +143,9 @@ pub struct Composer {
     saved_revision: u64,
     generation: u64,
     autosave: CancellationToken,
+    /// When something was first typed that is not saved yet.
+    unsaved_since: Option<Instant>,
+    /// Only the reader stops a message on its way, by asking for it.
     send_cancel: CancellationToken,
     activity: Activity,
     sheet: leaving::Sheet,
@@ -247,7 +253,8 @@ impl Composer {
             runtime,
             access,
             autosave: lifetime.child_token(),
-            send_cancel: lifetime.child_token(),
+            unsaved_since: None,
+            send_cancel: CancellationToken::new(),
             declaration: lifetime.child_token(),
             lifetime,
             config: None,
@@ -298,7 +305,6 @@ impl Composer {
             self.activity,
             Activity::SendingDraft | Activity::Attaching | Activity::Leaving
         );
-        self.activity = Activity::Idle;
         self.drafts.clear();
         self.outgoing.clear();
         self.error = None;
@@ -327,6 +333,11 @@ impl Composer {
         self.identity.update(cx, |identity, cx| {
             identity.set_items(SearchableVec::new(labels), window, cx);
         });
+        if self.activity == Activity::SendingDraft {
+            // It is saved on its way out, and goes on.
+            self.saved_revision = u64::MAX;
+        }
+        self.activity = Activity::Idle;
         if let Some(draft) = &self.draft {
             if !interrupted_editor && config.account(&draft.account).is_some() {
                 self.sync_identity(window, cx);
@@ -467,6 +478,8 @@ impl Composer {
                 .as_deref(),
             choice.signature.as_deref(),
         );
+        // It may be stored already, and one revision has one text.
+        moved.revision = moved.revision.saturating_add(1);
         // Another account owns different UIDs and credentials: move the content, not
         // the identity. Files are retained and the source draft stops being offered.
         self.autosave.cancel();

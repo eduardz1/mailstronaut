@@ -6,7 +6,8 @@ use mailstronaut_core::{
     store::outbox::Summary,
     worker::{self},
 };
-use mailstronaut_mail::smtp::Outcome;
+use mailstronaut_mail::{compose, smtp::Outcome};
+use tokio_util::sync::CancellationToken;
 
 use super::{Activity, Composer, Event, draft::joined};
 
@@ -74,7 +75,14 @@ impl Composer {
             return;
         };
         if let Err(error) = draft.content.validate() {
-            self.error = Some(format!("Not sent: {error}. Check the recipients.").into());
+            self.error = Some(match error {
+                compose::Error::TooLarge => {
+                    "Not sent: this text is too long. Send it as an attached file instead.".into()
+                }
+                compose::Error::Invalid => {
+                    format!("Not sent: {error}. Check the recipients.").into()
+                }
+            });
             cx.notify();
             return;
         }
@@ -88,12 +96,13 @@ impl Composer {
         self.activity = Activity::SendingDraft;
         self.error = None;
         self.status = "Sending…".into();
-        self.send_cancel = self.declaration.child_token();
+        self.send_cancel = CancellationToken::new();
         let declaration = self.declaration.clone();
         let (access, cancel) = (self.access.clone(), self.send_cancel.clone());
-        let job = self
-            .runtime
-            .spawn(async move { access.send_draft(&store, &account, draft, &cancel).await });
+        let sends = access.sends.clone();
+        let job = sends
+            .track_future(async move { access.send_draft(&store, &account, draft, &cancel).await });
+        let job = self.runtime.spawn(job);
         cx.spawn_in(window, async move |this, cx| {
             let result = job.await;
             _ = this.update_in(cx, |this, window, cx| {
@@ -156,18 +165,20 @@ impl Composer {
         self.activity = Activity::SubmittingQueued;
         self.error = None;
         self.status = "Sending…".into();
-        self.send_cancel = self.declaration.child_token();
+        self.send_cancel = CancellationToken::new();
         let declaration = self.declaration.clone();
         let (access, cancel, id) = (
             self.access.clone(),
             self.send_cancel.clone(),
             entry.id.clone(),
         );
-        let job = self.runtime.spawn(async move {
+        let sends = access.sends.clone();
+        let job = sends.track_future(async move {
             access
                 .submit_queued(&store, &account, id, retry, &cancel)
                 .await
         });
+        let job = self.runtime.spawn(job);
         cx.spawn(async move |this, cx| {
             let result = job.await;
             _ = this.update(cx, |this, cx| {

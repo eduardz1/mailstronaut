@@ -1,5 +1,6 @@
 """An outgoing server for the everyday session: takes mail over TLS, and brings it to the two
-synthetic accounts or, for anybody else, to a folder where it can be looked at.
+synthetic accounts or, for anybody else, to a folder where it can be looked at. Nobody called
+"refused" gets any, and while there is a file called "far" beside that folder, answers take a while.
 
 usage: smtp.py CERT KEY MAILDIR_ROOT OUTGOING_DIR PORT_FILE
 """
@@ -33,6 +34,8 @@ async def serve(reader, writer):
     while line := await reader.readline():
         verb = line.decode(errors="replace").strip()
         word = verb.upper()
+        if (outgoing.parent / "far").exists():
+            await asyncio.sleep(0.15)
         if word.startswith("EHLO"):
             say("250-localhost\r\n250-8BITMIME\r\n250 AUTH PLAIN LOGIN")
         elif word.startswith("AUTH PLAIN"):
@@ -41,6 +44,8 @@ async def serve(reader, writer):
                 await writer.drain()
                 await reader.readline()
             say("235 ok")
+        elif word.startswith("RCPT TO:<REFUSED@"):
+            say("550 5.1.1 nobody here")
         elif word.startswith("RCPT TO:"):
             recipients.append(verb[verb.index("<") + 1 : verb.index(">")])
             say("250 ok")

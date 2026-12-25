@@ -147,6 +147,8 @@ impl Composer {
         let may_duplicate = entry.phase == Phase::DeliveryUnknown || entry.uncertain;
         let can_send = needs_decision(entry);
         div()
+            // Its labels are told apart by this.
+            .id(("outbox-entry", index))
             .flex()
             .flex_col()
             .gap_1()

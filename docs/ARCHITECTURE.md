@@ -102,6 +102,9 @@ SMTP cannot promise that a message is sent exactly once, because the connection 
 server took it. Such a message is marked as **Delivery unknown**, and only the user decides to send
 it again. Putting a copy into Sent is a separate step, whose failure never sends anything twice.
 
+Only Cancel stops a message on its way. When the last window is closed, the program stays until the
+server has answered.
+
 ## Showing a message
 
 Every message is HTML from a stranger. `ammonia` removes what is not text, layout or a picture, and

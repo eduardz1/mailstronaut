@@ -83,7 +83,9 @@ impl Mailto {
             cc: self.cc,
             bcc: self.bcc,
             subject: self.subject,
-            body: with_signature(&self.body, account.signature.as_deref()),
+            // What the link says is written by whoever sends it, and stands above the signature.
+            body: self.body.trim_end().to_owned()
+                + &with_signature("", account.signature.as_deref()),
             ..Content::default()
         };
         Some(draft)

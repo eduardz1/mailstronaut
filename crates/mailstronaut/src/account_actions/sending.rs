@@ -104,10 +104,6 @@ impl Access {
         draft: Draft,
         cancel: &CancellationToken,
     ) -> Sent {
-        let opened = match self.foreground(cancel).await {
-            Ok(opened) => opened,
-            Err(error) => return Sent::NotQueued(error),
-        };
         let saved = async {
             store.ensure_account(draft.account.clone()).await?;
             store.save_draft(draft.clone()).await
@@ -115,6 +111,10 @@ impl Access {
         if let Err(error) = saved.await {
             return Sent::NotQueued(error.to_string());
         }
+        let opened = match self.foreground(cancel).await {
+            Ok(opened) => opened,
+            Err(error) => return Sent::NotQueued(error),
+        };
         if cancel.is_cancelled() {
             return Sent::NotQueued("Sending cancelled. The draft was kept.".into());
         }

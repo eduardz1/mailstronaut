@@ -173,8 +173,10 @@ impl Transport {
         let Some(data) = message.original().strip_suffix(b"\r\n") else {
             return Outcome::CapabilityUnavailable;
         };
+        // Files take a while over a slow line: a minute for each megabyte, beside the talk.
+        let seconds = 120 + u64::try_from(data.len() / (16 * 1024)).unwrap_or(0);
         let operation = tokio::time::timeout(
-            Duration::from_secs(120),
+            Duration::from_secs(seconds),
             self.0.send_raw(message.envelope(), data),
         );
         match cancel.run_until_cancelled(operation).await {
