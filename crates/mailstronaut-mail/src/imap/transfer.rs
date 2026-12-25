@@ -2,10 +2,9 @@
 
 use core::num::NonZeroU32;
 
-use futures_util::TryStreamExt as _;
 use tokio_util::sync::CancellationToken;
 
-use super::{Connection, Error, limited, protocol_error, read::validate_mailbox};
+use super::{Connection, Error, limited, protocol_error, read::validate_mailbox, uid_search};
 
 impl Connection {
     /// Create a folder and show it in other mail programs too. False means that the server
@@ -43,7 +42,8 @@ impl Connection {
     /// refused: a plain EXPUNGE would also remove other clients' deleted messages.
     ///
     /// # Errors
-    /// Returns a redacted protocol or capability error and drops the connection.
+    /// Returns a redacted protocol or capability error, and drops the connection unless the
+    /// server only refused.
     pub async fn move_message(
         &mut self,
         uid: NonZeroU32,
@@ -57,37 +57,48 @@ impl Connection {
         }
         let mut session = self.session.take().ok_or(Error::Disconnected)?;
         let set = uid.to_string();
-        limited(cancel, async {
+        let moved = limited(cancel, async {
             if direct {
-                return session
-                    .uid_mv(&set, destination)
-                    .await
-                    .map_err(protocol_error);
+                session.uid_mv(&set, destination).await
+            } else {
+                session.uid_copy(&set, destination).await
             }
-            session
-                .uid_copy(&set, destination)
-                .await
-                .map_err(protocol_error)?;
-            {
-                let mut responses = session
-                    .uid_store(&set, "+FLAGS.SILENT (\\Deleted)")
-                    .await
-                    .map_err(protocol_error)?;
-                while responses
-                    .try_next()
-                    .await
-                    .map_err(protocol_error)?
-                    .is_some()
-                {}
+            .map_err(protocol_error)
+        })
+        .await;
+        self.keep(session, moved)?;
+        if direct {
+            Ok(())
+        } else {
+            self.remove_message(uid, cancel).await
+        }
+    }
+
+    /// Remove one UID, of which there is a copy elsewhere, from the selected mailbox.
+    ///
+    /// # Errors
+    /// As [`Self::move_message`]. A server without UIDPLUS is refused.
+    pub async fn remove_message(
+        &mut self,
+        uid: NonZeroU32,
+        cancel: &CancellationToken,
+    ) -> Result<(), Error> {
+        if !self.supports("UIDPLUS") {
+            return Err(Error::MoveUnavailable);
+        }
+        let mut session = self.session.take().ok_or(Error::Disconnected)?;
+        let removed = limited(cancel, async {
+            for command in [
+                format!("UID STORE {uid} +FLAGS.SILENT (\\Deleted)"),
+                format!("UID EXPUNGE {uid}"),
+            ] {
+                let answer = session.run_command_and_check_ok(command).await;
+                answer.map_err(protocol_error)?;
             }
-            let mut expunged =
-                core::pin::pin!(session.uid_expunge(&set).await.map_err(protocol_error)?);
-            while expunged.try_next().await.map_err(protocol_error)?.is_some() {}
             Ok(())
         })
-        .await?;
-        self.session = Some(session);
-        Ok(())
+        .await;
+        self.keep(session, removed)
     }
 
     /// Whether the selected mailbox already holds this exact Message-ID.
@@ -103,14 +114,9 @@ impl Connection {
             return Err(Error::Configuration);
         }
         let mut session = self.session.take().ok_or(Error::Disconnected)?;
-        let found = limited(cancel, async {
-            session
-                .uid_search(format!("HEADER Message-ID \"<{message_id}>\""))
-                .await
-                .map_err(protocol_error)
-        })
-        .await?;
-        self.session = Some(session);
+        let query = format!("HEADER Message-ID \"<{message_id}>\"");
+        let found = limited(cancel, uid_search(&mut session, &query)).await;
+        let found = self.keep(session, found)?;
         Ok(!found.is_empty())
     }
 

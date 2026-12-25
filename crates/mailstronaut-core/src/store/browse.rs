@@ -296,14 +296,43 @@ ORDER BY {order} LIMIT ?4",
     }
 }
 
+/// Forget the folders that are not in this list, and count the moves that lead to one.
+fn forget_unlisted(
+    tx: &rusqlite::Transaction<'_>,
+    account: &str,
+    listed: &str,
+) -> rusqlite::Result<usize> {
+    for (table, folder) in [
+        ("pending_moves", "folder_id"),
+        ("pending_operations", "folder_id"),
+        ("memberships", "folder_id"),
+        ("folders", "id"),
+    ] {
+        tx.execute(
+            &format!(
+                "DELETE FROM {table} WHERE account_id=?1 AND {folder} IN (
+                   SELECT id FROM folders WHERE account_id=?1 AND name NOT IN (SELECT value FROM json_each(?2)))"
+            ),
+            params![account, listed],
+        )?;
+    }
+    tx.execute(
+        "DELETE FROM pending_moves WHERE account_id=?1 AND destination<>'' AND destination NOT IN (SELECT value FROM json_each(?2))",
+        params![account, listed],
+    )
+}
+
 fn valid_name(name: &str) -> bool {
     !name.is_empty() && name.len() <= 4096 && !name.contains(['\0', '\r', '\n'])
 }
 
 impl Store {
-    /// Remember selectable mailboxes from a successful authenticated LIST. Existing
-    /// cached/removed folders are retained for offline use; only the configured
-    /// inbox participates in the unified inbox after discovery.
+    /// Remember selectable mailboxes from a successful authenticated LIST. Only the configured
+    /// inbox participates in the unified inbox after discovery. A folder which is no longer
+    /// listed is forgotten with the places of its messages, like a message that is gone from
+    /// a folder. The originals stay. A list without the inbox is not trusted that far.
+    ///
+    /// Returns how many moves were given up because the folder they lead to is gone.
     /// # Errors
     /// Rejects invalid/excessive names and storage failures. Caller binds the
     /// authenticated mailbox context first; this API never authenticates itself.
@@ -312,7 +341,7 @@ impl Store {
         account: &str,
         names: &[String],
         inbox: &str,
-    ) -> Result<(), Error> {
+    ) -> Result<usize, Error> {
         if names.len() > 4096
             || names.iter().map(String::len).sum::<usize>() > 4 * 1024 * 1024
             || !valid_name(inbox)
@@ -330,8 +359,18 @@ impl Store {
                 || (inbox.eq_ignore_ascii_case("INBOX") && name.eq_ignore_ascii_case("INBOX"));
             tx.execute("INSERT INTO folders(account_id,name,is_inbox) VALUES(?1,?2,?3) ON CONFLICT(account_id,name) DO UPDATE SET is_inbox=excluded.is_inbox",params![account,name,is_inbox])?;
         }
+        let whole: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM folders WHERE account_id=?1 AND is_inbox=1)",
+            [account],
+            |row| row.get(0),
+        )?;
+        let given_up = if whole {
+            forget_unlisted(&tx, account, &serde_json::to_string(names)?)?
+        } else {
+            0
+        };
         tx.commit()?;
-        Ok(())
+        Ok(given_up)
     }
     /// Enumerate at most 4096 known folders, including discovered uncached ones.
     /// Wire names are display text only and never filesystem paths.

@@ -18,13 +18,9 @@ use tokio_util::sync::CancellationToken;
 
 use super::{Access, Open, SyncFailure, history_floor};
 
-/// A cycle examines at most this many newest UID windows per folder, while new mail keeps
-/// arriving in them.
+/// A cycle fetches at most this many pages of new mail per folder before it joins what was
+/// there. The walk through history brings the rest, so that no folder keeps the others waiting.
 const CYCLE_PAGES: u32 = 8;
-
-/// The newest windows every cycle examines per folder, even when nothing new is found: they
-/// carry arrivals and flag changes.
-const RECENT_WINDOWS: u32 = 2;
 
 /// How long one cycle spends on history. New mail is only looked for between cycles, so this
 /// is also how long an arrival can wait during a first download. The rest of the history
@@ -37,6 +33,9 @@ const DROP_RETRIES: u32 = 4;
 
 /// At most this many undeliverable messages are passed over in one folder.
 const MAX_UNREADABLE: usize = 64;
+
+/// Undeliverable messages are asked for again after this long: it may have been the network.
+const PASS_OVER: Duration = Duration::from_mins(15);
 
 /// What a running cycle has to say.
 pub enum Report<'a> {
@@ -56,8 +55,11 @@ pub struct Cycle {
     pub actions: u32,
     /// Why a queued move could not be done, with the message back in its folder.
     pub move_failure: Option<imap::Error>,
-    /// Some folder still has history to fetch, and the next cycle should continue it soon.
-    pub backfill_pending: bool,
+    /// There is more history to fetch or more changes to send, and the next cycle should go
+    /// on with it soon.
+    pub unfinished: bool,
+    /// The server did not deliver some message, which is passed over for a while.
+    pub withheld: bool,
     /// A sent message's copy could not be appended to the Sent folder. It stays queued and is
     /// tried again by a later cycle.
     pub sent_copy_pending: bool,
@@ -67,14 +69,14 @@ pub struct Cycle {
 
 impl Access {
     /// Discover folders, send queued flag changes, then fetch recent mail and continue
-    /// each folder's history: the inbox, the standard role folders and any folder the user
-    /// just opened. `report` hears about mail as it is saved.
+    /// each folder's history: the inbox, the standard role folders and the folder that
+    /// is open. `report` hears about mail as it is saved.
     pub async fn sync_account(
         &self,
         store: &Handle,
         config: &Config,
         account: &Account,
-        extra: &[String],
+        open: Option<&str>,
         report: Reporter<'_>,
         cancel: &CancellationToken,
     ) -> Result<Cycle, SyncFailure> {
@@ -91,6 +93,7 @@ impl Access {
         let sync::Discovered {
             roles,
             archive_refused,
+            destination_gone,
         } = sync::discover(
             store,
             &mut connection,
@@ -102,39 +105,32 @@ impl Access {
         )
         .await
         .map_err(SyncFailure::from_sync)?;
-        let mut cycle = Cycle {
-            actions: actions::apply(
-                store,
-                &mut connection,
-                &actions::Request {
-                    account: &account.id,
-                    context: &context,
-                },
-                cancel,
-            )
-            .await
-            .map_err(SyncFailure::from_sync)?,
-            ..Cycle::default()
+        let request = actions::Request {
+            account: &account.id,
+            context: &context,
         };
-        let moves = actions::apply_moves(
-            store,
-            &mut connection,
-            &actions::Request {
-                account: &account.id,
-                context: &context,
-            },
-            cancel,
-        )
-        .await
-        .map_err(SyncFailure::from_sync)?;
-        cycle.actions += moves.moved;
-        cycle.move_failure = moves
-            .failure
-            .or_else(|| archive_refused.then_some(imap::Error::ArchiveUnavailable));
-        // A failed operation drops its connection, and mail still has to be fetched.
-        if moves.failure.is_some() {
+        let marks = actions::apply(store, &mut connection, &request, cancel)
+            .await
+            .map_err(SyncFailure::from_sync)?;
+        // Whatever happened to the changes, mail still has to be fetched.
+        if !connection.is_open() {
             connection = Self::connect(&opened, account, cancel).await?;
         }
+        let moves = actions::apply_moves(store, &mut connection, &request, cancel)
+            .await
+            .map_err(SyncFailure::from_sync)?;
+        if !connection.is_open() {
+            connection = Self::connect(&opened, account, cancel).await?;
+        }
+        let mut cycle = Cycle {
+            actions: marks.done + moves.done,
+            move_failure: moves
+                .failure
+                .or_else(|| archive_refused.then_some(imap::Error::ArchiveUnavailable))
+                .or_else(|| destination_gone.then_some(imap::Error::FolderGone)),
+            unfinished: marks.more || moves.more,
+            ..Cycle::default()
+        };
         if let Some((sent, _)) = roles.iter().find(|(_, role)| *role == FolderRole::Sent) {
             connection = Self::append_sent_copy(
                 &opened, account, store, connection, sent, &mut cycle, cancel,
@@ -152,7 +148,7 @@ impl Access {
             connection,
             config,
             &context,
-            (&roles, extra),
+            (&roles, open),
             report,
             &mut cycle,
         )
@@ -172,7 +168,7 @@ impl Access {
         mut connection: imap::Connection,
         config: &Config,
         context: &str,
-        (roles, extra): (&[(String, FolderRole)], &[String]),
+        (roles, open): (&[(String, FolderRole)], Option<&str>),
         report: Reporter<'_>,
         cycle: &mut Cycle,
     ) -> Result<(), SyncFailure> {
@@ -189,8 +185,8 @@ impl Access {
                 )
             })
             .map(|(name, _)| name.as_str())
-            .chain(extra.iter().map(String::as_str))
-            .filter(|name| *name != inbox);
+            .filter(|name| *name != inbox && Some(*name) != open)
+            .chain(open.filter(|name| *name != inbox));
         let folders: Vec<(&str, bool)> = core::iter::once((inbox, true))
             .chain(others.map(|name| (name, false)))
             .collect();
@@ -220,6 +216,7 @@ impl Access {
                     work.recent_pages(connection, &mut pass.request, cycle)
                         .await
                 };
+                cycle.withheld |= !pass.request.unreadable.is_empty();
                 self.remember_unreadable(key, pass.request.unreadable);
                 connection = match result {
                     Ok(connection) => connection,
@@ -239,21 +236,22 @@ impl Access {
     }
 
     fn unreadable(&self, key: &(String, String)) -> Vec<NonZeroU32> {
-        self.unreadable
+        let mut all = self
+            .unreadable
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(key)
-            .cloned()
-            .unwrap_or_default()
+            .unwrap_or_else(PoisonError::into_inner);
+        all.retain(|_, (since, _)| since.elapsed() < PASS_OVER);
+        all.get(key).map_or_default(|(_, uids)| uids.clone())
     }
 
-    /// For the life of the process: a restart gives such a message another chance.
     fn remember_unreadable(&self, key: (String, String), uids: Vec<NonZeroU32>) {
         if !uids.is_empty() {
             self.unreadable
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .insert(key, uids);
+                .entry(key)
+                .or_insert_with(|| (Instant::now(), Vec::new()))
+                .1 = uids;
         }
     }
 }
@@ -314,8 +312,8 @@ impl Work<'_> {
             })
     }
 
-    /// Fetch the newest windows of a folder. The first `RECENT_WINDOWS` are always examined;
-    /// older ones only while they still bring new mail.
+    /// Look at the newest messages of a folder, and then further down until this joins what was
+    /// there before. If that is too far, the walk through history begins again at the newest.
     async fn recent_pages(
         &self,
         mut connection: imap::Connection,
@@ -323,8 +321,8 @@ impl Work<'_> {
         cycle: &mut Cycle,
     ) -> Result<imap::Connection, sync::Error> {
         let mut recovery = Recovery::default();
-        let mut windows = 0;
-        while windows < CYCLE_PAGES {
+        let mut pages = 0;
+        loop {
             let page = match sync::page(self.store, &mut connection, request, self.cancel).await {
                 Ok(page) => page,
                 Err(error) if recovery.allows(error, request, self.cancel) => {
@@ -333,16 +331,20 @@ impl Work<'_> {
                 }
                 Err(error) => return Err(error),
             };
-            windows += 1;
+            pages += 1;
             cycle.downloaded += page.downloaded;
             cycle.refreshed += page.refreshed;
             request.before = page.next_before;
-            let settled = windows >= RECENT_WINDOWS && page.downloaded == 0;
-            if page.next_before.is_none() || settled {
-                break;
+            match page.next_before {
+                Some(position) if !page.joined => {
+                    if pages == CYCLE_PAGES {
+                        sync::leave_gap(self.store, request.account, position).await?;
+                        return Ok(connection);
+                    }
+                }
+                _ => return Ok(connection),
             }
         }
-        Ok(connection)
     }
 
     /// Advance one folder's history pass until this cycle's time for it is over. A window that
@@ -383,7 +385,7 @@ impl Work<'_> {
                 return Ok(connection);
             }
         }
-        cycle.backfill_pending = true;
+        cycle.unfinished = true;
         Ok(connection)
     }
 }
@@ -424,11 +426,13 @@ const fn folder_request<'a>(
 /// nothing. Cancellation is never retried.
 fn dropped(error: sync::Error, cancel: &CancellationToken) -> bool {
     !cancel.is_cancelled()
-        && matches!(
-            error,
-            sync::Error::Transport(error) | sync::Error::Message(_, error)
-                if matches!(SyncFailure::from_imap(error), SyncFailure::Retry(_))
-        )
+        && match error {
+            // The same question would only be refused again.
+            sync::Error::Transport(imap::Error::Refused) | sync::Error::Storage(_) => false,
+            sync::Error::Transport(error) | sync::Error::Message(_, error) => {
+                matches!(SyncFailure::from_imap(error), SyncFailure::Retry(_))
+            }
+        }
 }
 
 #[cfg(test)]
@@ -448,6 +452,10 @@ mod tests {
             &open
         ));
         assert!(dropped(sync::Error::Transport(imap::Error::Tls), &open));
+        assert!(!dropped(
+            sync::Error::Transport(imap::Error::Refused),
+            &open
+        ));
         let cancelled = CancellationToken::new();
         cancelled.cancel();
         assert!(!dropped(

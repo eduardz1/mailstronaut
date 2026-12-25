@@ -245,11 +245,6 @@ impl Workspace {
         let revision = self.declaration.revision();
         for account in &config.accounts {
             let account_id = account.id.clone();
-            let inbox = account
-                .folders
-                .inbox
-                .clone()
-                .unwrap_or_else(|| "INBOX".into());
             let view = cx.new(|cx| {
                 crate::accounts::AccountPane::new(
                     config.clone(),
@@ -283,11 +278,6 @@ impl Workspace {
                                 }
                                 this.wake_cache_indexes();
                                 this.refresh_rows(window, cx);
-                            }
-                            crate::accounts::Event::CredentialsChanged => {
-                                this.sync_session
-                                    .read(cx)
-                                    .include_folder(&account_id, inbox.clone());
                             }
                         }
                     }

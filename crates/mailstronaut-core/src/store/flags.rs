@@ -146,7 +146,8 @@ impl Store {
         Ok(())
     }
 
-    /// Claim one queued operation and commit its token before network handoff.
+    /// Claim one queued operation and commit its token before network handoff. Those that
+    /// were not tried yet come first, so that one which always fails holds up no other.
     /// Stale configuration/expunged/changed namespace targets become conflicts.
     /// Only one caller may have a submitted flag operation per account.
     ///
@@ -163,7 +164,7 @@ impl Store {
             return Err(Error::OperationConflict);
         }
         let selected = tx.query_row(
-            "SELECT p.id,p.revision,p.account_id,f.name,p.uidvalidity,p.uid,p.kind,p.desired FROM pending_operations p JOIN folders f ON f.id=p.folder_id AND f.account_id=p.account_id WHERE p.account_id=?1 AND p.kind IS NOT NULL AND p.state='pending' ORDER BY p.rowid LIMIT 1",
+            "SELECT p.id,p.revision,p.account_id,f.name,p.uidvalidity,p.uid,p.kind,p.desired FROM pending_operations p JOIN folders f ON f.id=p.folder_id AND f.account_id=p.account_id WHERE p.account_id=?1 AND p.kind IS NOT NULL AND p.state='pending' ORDER BY p.attempted,p.rowid LIMIT 1",
             [account], read_attempt,
         ).optional()?;
         if let Some(attempt) = &selected {

@@ -22,6 +22,8 @@ pub struct MoveAttempt {
     pub uid: NonZeroU32,
     /// Destination folder wire name.
     pub destination: String,
+    /// The Message-ID, if this move was tried before and may have got half way.
+    pub tried: Option<String>,
 }
 
 fn read_attempt(row: &Row<'_>) -> rusqlite::Result<MoveAttempt> {
@@ -32,6 +34,7 @@ fn read_attempt(row: &Row<'_>) -> rusqlite::Result<MoveAttempt> {
         validity: NonZeroU32::new(row.get(2)?).ok_or(rusqlite::Error::InvalidQuery)?,
         uid: NonZeroU32::new(row.get(3)?).ok_or(rusqlite::Error::InvalidQuery)?,
         destination: row.get(4)?,
+        tried: row.get(5)?,
     })
 }
 
@@ -195,7 +198,9 @@ impl Store {
 
     /// Claim the next move, committing its token before the network handoff. A move
     /// whose UID namespace or configuration changed is dropped: its message reappears
-    /// through normal synchronization rather than moving the wrong mail.
+    /// through normal synchronization rather than moving the wrong mail. Those that were not
+    /// tried yet come first. A message waits until its marks were tried, as they are lost
+    /// once it is elsewhere.
     ///
     /// # Errors
     /// Rejects a concurrent claim and storage failures.
@@ -224,9 +229,14 @@ impl Store {
         }
         let selected = tx
             .query_row(
-                "SELECT p.id,f.name,p.uidvalidity,p.uid,p.destination FROM pending_moves p
+                "SELECT p.id,f.name,p.uidvalidity,p.uid,p.destination,
+                  (SELECT m.message_id FROM messages m WHERE m.id=p.message_id AND p.attempted=1)
+                 FROM pending_moves p
                  JOIN folders f ON f.id=p.folder_id AND f.account_id=p.account_id
-                 WHERE p.account_id=?1 AND p.state='pending' AND p.not_before<=?2 AND p.destination<>'' ORDER BY p.rowid LIMIT 1",
+                 WHERE p.account_id=?1 AND p.state='pending' AND p.not_before<=?2 AND p.destination<>''
+                  AND NOT EXISTS(SELECT 1 FROM pending_operations o WHERE o.account_id=p.account_id AND o.folder_id=p.folder_id
+                   AND o.uidvalidity=p.uidvalidity AND o.uid=p.uid AND o.kind IS NOT NULL AND o.state='pending' AND o.attempted=0)
+                 ORDER BY p.attempted,p.rowid LIMIT 1",
                 params![account, now],
                 read_attempt,
             )
@@ -284,12 +294,12 @@ impl Store {
         Ok(())
     }
 
-    /// Give up on a move this server can never do: the message goes back to its folder,
-    /// and no later pass tries again.
+    /// Give up on a move: the message goes back to its folder, and no later pass tries again.
+    /// `never` says that this server can move nothing, which is shown until it is dismissed.
     ///
     /// # Errors
     /// Rejects a stale attempt token and storage failures.
-    pub fn abandon_move(&mut self, attempt: &MoveAttempt) -> Result<(), Error> {
+    pub fn abandon_move(&mut self, attempt: &MoveAttempt, never: bool) -> Result<(), Error> {
         let tx = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -298,8 +308,8 @@ impl Store {
             params![attempt.id, attempt.token], |row| Ok((row.get(0)?, row.get(1)?)),
         ).optional()?.ok_or(Error::OperationConflict)?;
         tx.execute(
-            "UPDATE accounts SET move_unavailable=1 WHERE id=?1 AND imap_context=?2",
-            params![account, context],
+            "UPDATE accounts SET move_unavailable=1 WHERE id=?1 AND imap_context=?2 AND ?3",
+            params![account, context, never],
         )?;
         tx.commit()?;
         Ok(())

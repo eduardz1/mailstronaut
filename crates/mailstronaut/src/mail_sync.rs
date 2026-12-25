@@ -74,6 +74,8 @@ pub struct Session {
     config: Option<Arc<Config>>,
     store: Option<Handle>,
     window_active: bool,
+    /// Account and name of the folder that is on the screen, if it is not a common one.
+    open: Option<(String, String)>,
     #[cfg(test)]
     observed_failure: bool,
 }
@@ -102,6 +104,7 @@ impl Session {
             config: None,
             store: None,
             window_active: false,
+            open: None,
             #[cfg(test)]
             observed_failure: false,
         }
@@ -153,6 +156,7 @@ impl Session {
             config,
             self.lifetime.child_token(),
         );
+        engine.open_folder(self.open.as_ref(), false);
         self.engine = Some(engine);
         cx.spawn(async move |this, cx| {
             while let Some(update) = updates.recv().await {
@@ -210,10 +214,11 @@ impl Session {
         }
     }
 
-    /// Include a requested folder in the next account pass.
-    pub fn include_folder(&self, account: &str, folder: String) {
+    /// Keep the folder that is on the screen up to date, and look at it now.
+    pub fn open_folder(&mut self, folder: Option<(String, String)>) {
+        self.open = folder;
         if let Some(engine) = &self.engine {
-            engine.include_folder(account, folder, self.automatic());
+            engine.open_folder(self.open.as_ref(), self.automatic());
         }
     }
 

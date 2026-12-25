@@ -9,6 +9,7 @@ fn pass(next_before: Option<u32>) -> Pass {
         total: Some(300),
         reviewed: 0,
         finished_at: None,
+        covered: 300,
     }
 }
 

@@ -197,6 +197,29 @@ async fn fixture_certificate(
     (port, task)
 }
 
+/// What the client says to sign in, in the way it chose.
+fn signed_in(command: &str) -> String {
+    if command.ends_with("XOAUTH2") {
+        format!("user={USER}\x01auth=Bearer {SECRET}\x01\x01")
+    } else if command.ends_with("OAUTHBEARER") {
+        format!("n,a={USER},\x01auth=Bearer {SECRET}\x01\x01")
+    } else {
+        format!("\0{USER}\0{SECRET}")
+    }
+}
+
+fn selected(tag: &str, mailbox: Option<&Mutations>) -> String {
+    let (validity, exists) = mailbox.map_or((42, 2), |state| (state.validity, state.exists));
+    let permanent = if mailbox.is_none_or(|state| state.permanent) {
+        "\\Seen \\Flagged"
+    } else {
+        ""
+    };
+    format!(
+        "* {exists} EXISTS\r\n* OK [UIDVALIDITY {validity}] generation\r\n* OK [UIDNEXT 1004] next\r\n* OK [PERMANENTFLAGS ({permanent})] flags\r\n{tag} OK [READ-WRITE] selected\r\n"
+    )
+}
+
 async fn serve(
     socket: tokio_rustls::server::TlsStream<TcpStream>,
     commands: &mut Vec<String>,
@@ -204,6 +227,11 @@ async fn serve(
     oauth: bool,
     mut mutations: Option<&mut Mutations>,
 ) -> Vec<String> {
+    let auth = if oauth {
+        "AUTH=XOAUTH2 AUTH=OAUTHBEARER"
+    } else {
+        "AUTH=PLAIN"
+    };
     let mut socket = BufReader::new(socket);
     if greeting {
         socket
@@ -225,11 +253,6 @@ async fn serve(
         commands.push(line.clone());
         let (tag, command) = line.trim_end().split_once(' ').expect("tagged command");
         if command == "CAPABILITY" {
-            let auth = if oauth {
-                "AUTH=XOAUTH2 AUTH=OAUTHBEARER"
-            } else {
-                "AUTH=PLAIN"
-            };
             socket
                 .get_mut()
                 .write_all(
@@ -252,31 +275,19 @@ async fn serve(
                 .await
                 .expect("SASL response");
             let decoded = STANDARD.decode(response.trim_end()).expect("SASL base64");
-            let expected = if command.ends_with("XOAUTH2") {
-                format!("user={USER}\x01auth=Bearer {SECRET}\x01\x01")
-            } else if command.ends_with("OAUTHBEARER") {
-                format!("n,a={USER},\x01auth=Bearer {SECRET}\x01\x01")
-            } else {
-                format!("\0{USER}\0{SECRET}")
-            };
-            assert_eq!(
-                decoded,
-                expected.as_bytes(),
-                "SASL exchange fixture mismatch"
-            );
+            assert_eq!(decoded, signed_in(command).as_bytes(), "SASL exchange");
             socket
                 .get_mut()
                 .write_all(format!("{tag} OK authenticated\r\n").as_bytes())
                 .await
                 .expect("authenticated");
         } else if command.starts_with("SELECT ") {
-            let validity = mutations.as_ref().map_or(42, |state| state.validity);
-            let permanent = if mutations.as_ref().is_none_or(|state| state.permanent) {
-                "\\Seen \\Flagged"
-            } else {
-                ""
-            };
-            socket.get_mut().write_all(format!("* 2 EXISTS\r\n* OK [UIDVALIDITY {validity}] generation\r\n* OK [UIDNEXT 1004] next\r\n* OK [PERMANENTFLAGS ({permanent})] flags\r\n{tag} OK [READ-WRITE] selected\r\n").as_bytes()).await.expect("SELECT");
+            let selected = selected(tag, mutations.as_deref());
+            socket
+                .get_mut()
+                .write_all(selected.as_bytes())
+                .await
+                .expect("SELECT");
         } else if command.starts_with("LIST ") {
             socket.get_mut().write_all(format!("* LIST (\\HasNoChildren) \"/\" INBOX\r\n* LIST (\\Archive) \"/\" \"&AMk-tudes\"\r\n{tag} OK folders\r\n").as_bytes()).await.expect("LIST");
         } else if command.starts_with("UID SEARCH ") {
@@ -285,6 +296,13 @@ async fn serve(
                 .write_all(format!("* SEARCH 1003 1001\r\n{tag} OK search\r\n").as_bytes())
                 .await
                 .expect("SEARCH");
+        } else if let Some(position) = command.strip_prefix("FETCH ") {
+            let position = position.strip_suffix(" (UID)").expect("only the UID");
+            socket
+                .get_mut()
+                .write_all(format!("* {position} FETCH (UID 804)\r\n{tag} OK fetch\r\n").as_bytes())
+                .await
+                .expect("UID of a position");
         } else if command.starts_with("UID FETCH ") {
             fetch_response(socket.get_mut(), tag, command, mutations.as_deref()).await;
         } else if command.starts_with("UID STORE ") && mutations.is_some() {
@@ -540,9 +558,9 @@ async fn sync_pages_commit_once_and_remain_readable_after_network_and_worker_res
         .await
         .expect("first sync page");
     assert_eq!((first.downloaded, first.refreshed), (1, 1));
-    assert_eq!(
-        first.next_before.map(|position| position.before.get()),
-        Some(804)
+    assert!(
+        first.next_before.is_none() && first.joined,
+        "a small folder is looked at in one go"
     );
     let again = sync::page(&store, &mut connection, &request, &cancel)
         .await
@@ -586,7 +604,9 @@ async fn paging_cursors_from_old_uid_or_account_context_restart_at_the_newest_ma
     let worker = Worker::open(root.path().to_owned())
         .await
         .expect("store worker");
-    let (port, server) = fixture(false, true, false).await;
+    let mut mailbox = Mutations::new(42, false, false);
+    mailbox.exists = 500;
+    let (port, server) = mutation_fixture(mailbox, 1, true).await;
     let cancel = CancellationToken::new();
     let password = SecretString::from(SECRET);
     let mut connection = Connection::connect(
@@ -855,6 +875,7 @@ async fn protocol_wire_traces_cannot_be_enabled_by_a_verbose_logger() {
 struct Mutations {
     validity: u32,
     permanent: bool,
+    exists: u32,
     reject: bool,
     drop_ack: bool,
     flags: std::collections::BTreeMap<&'static str, (bool, bool)>,
@@ -864,6 +885,7 @@ impl Mutations {
         Self {
             validity,
             permanent: true,
+            exists: 2,
             reject,
             drop_ack,
             flags: [("1001", (false, false)), ("1003", (true, true))].into(),
@@ -973,20 +995,26 @@ async fn durable_uid_flag_batches_confirm_refuse_retire_and_explicitly_recover_l
         .await
         .expect("verified TLS login");
         let result = actions::apply(&store, &mut connection, &request, &cancel).await;
+        let result = result.expect("no failed change stops the pass");
+        assert_eq!(
+            (result.done, result.failure.is_some(), connection.is_open()),
+            match (validity, reject, drop_ack) {
+                // The message is not known by this number any more.
+                (43, ..) => (0, false, true),
+                (_, true, _) => (0, true, true),
+                (_, _, true) => (0, true, false),
+                _ => (2, false, true),
+            }
+        );
         if validity != 42 {
-            assert!(result.is_err());
-            let next = store
-                .begin_flag("synthetic".into(), CONTEXT.into())
-                .await
-                .expect("queue");
             assert!(
-                next.is_some_and(|attempt| attempt.flag == FlagChange::Starred),
-                "the refused change is not tried again, and the other one waits"
+                store
+                    .begin_flag("synthetic".into(), CONTEXT.into())
+                    .await
+                    .expect("queue")
+                    .is_none(),
+                "both are given up"
             );
-        } else if reject || drop_ack {
-            assert!(result.is_err());
-        } else {
-            assert_eq!(result.expect("confirmed"), 2);
         }
         drop(connection);
         if drop_ack {
@@ -1002,7 +1030,8 @@ async fn durable_uid_flag_batches_confirm_refuse_retire_and_explicitly_recover_l
             assert_eq!(
                 actions::apply(&store, &mut connection, &request, &cancel)
                     .await
-                    .expect("tried again"),
+                    .expect("tried again")
+                    .done,
                 2
             );
             drop(connection);
@@ -1016,8 +1045,6 @@ async fn durable_uid_flag_batches_confirm_refuse_retire_and_explicitly_recover_l
             stores.len(),
             if validity != 42 {
                 0
-            } else if reject {
-                1
             } else if drop_ack {
                 3
             } else {
@@ -1105,7 +1132,8 @@ async fn flag_profile(context: &str) -> (tempfile::TempDir, mailstronaut_core::w
 }
 
 #[tokio::test]
-async fn nonpermanent_flag_support_stops_before_store_and_never_confirms_a_session_only_change() {
+async fn nonpermanent_flag_support_gives_up_before_store_and_never_confirms_a_session_only_change()
+{
     use mailstronaut_core::actions;
     const CONTEXT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     let (_root, owner) = flag_profile(CONTEXT).await;
@@ -1134,12 +1162,11 @@ async fn nonpermanent_flag_support_stops_before_store_and_never_confirms_a_sessi
         &cancel,
     )
     .await;
-    assert!(matches!(
-        result,
-        Err(mailstronaut_core::sync::Error::Transport(
-            Error::FlagUnavailable
-        ))
-    ));
+    assert_eq!(
+        result.expect("mail can still be fetched"),
+        actions::Applied::default(),
+        "given up, as this server can never do it"
+    );
     drop(connection);
     assert!(
         !server

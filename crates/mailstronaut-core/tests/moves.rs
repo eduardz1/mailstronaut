@@ -11,6 +11,7 @@ use mailstronaut_core::store::{
     moves::Source,
     reminders::Schedule,
 };
+use mailstronaut_mail::imap::FlagChange;
 
 const CONTEXT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OTHER: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -287,12 +288,12 @@ fn a_move_given_up_on_shows_the_message_and_is_never_tried_again() {
         .begin_move("a", CONTEXT)
         .expect("claim")
         .expect("attempt");
-    f.store.abandon_move(&attempt).expect("abandon");
+    f.store.abandon_move(&attempt, true).expect("abandon");
     assert_eq!(inbox_ids(&f.store), [message], "back where it was");
     f.store.retry_moves("a").expect("retry");
     assert!(f.store.begin_move("a", CONTEXT).expect("claim").is_none());
     assert!(
-        f.store.abandon_move(&attempt).is_err(),
+        f.store.abandon_move(&attempt, true).is_err(),
         "a stale attempt changes nothing"
     );
     drop(f.store);
@@ -348,7 +349,7 @@ fn a_transient_move_failure_leaves_no_permanent_warning_and_rebind_retires_it() 
         .begin_move("a", CONTEXT)
         .expect("claim")
         .expect("retry");
-    f.store.abandon_move(&retry).expect("unsupported");
+    f.store.abandon_move(&retry, true).expect("unsupported");
     f.store
         .bind_mailbox_context("a", OTHER)
         .expect("new authenticated context");
@@ -608,4 +609,76 @@ fn gmail_takes_deleted_mail_out_of_every_folder_and_archived_mail_only_out_of_on
         .map(|row| row.latest.id)
         .collect();
     assert_eq!(left, [elsewhere, archived], "still in Sent");
+}
+
+#[test]
+fn a_move_waits_for_its_marks_and_a_failed_one_holds_up_no_other() {
+    let mut f = fixture();
+    let inbox = f.inbox;
+    let first = add(&mut f, inbox, 42, 11, "first@example.test");
+    let second = add(&mut f, inbox, 42, 12, "second@example.test");
+    let archive = |store: &mut Store, message| {
+        store
+            .queue_move("a", message, Source::Inbox, "Archive", CONTEXT)
+            .expect("queue");
+    };
+    archive(&mut f.store, first);
+    let attempt = f.store.begin_move("a", CONTEXT).expect("claim");
+    let attempt = attempt.expect("the only one");
+    assert_eq!(attempt.tried, None);
+    f.store.finish_move(&attempt, false).expect("refused");
+    f.store
+        .set_flag("a", second, FlagChange::Starred, true, CONTEXT)
+        .expect("star");
+    archive(&mut f.store, second);
+    f.store.retry_moves("a").expect("next pass");
+
+    // The star would be lost if the message went first.
+    let attempt = f.store.begin_move("a", CONTEXT).expect("claim");
+    let attempt = attempt.expect("the one without a mark");
+    assert_eq!(
+        (attempt.uid.get(), attempt.tried.as_deref()),
+        (11, Some("first@example.test"))
+    );
+    f.store.finish_move(&attempt, false).expect("refused again");
+    assert!(f.store.begin_move("a", CONTEXT).expect("claim").is_none());
+
+    let mark = f
+        .store
+        .begin_flag("a", CONTEXT)
+        .expect("claim")
+        .expect("star");
+    f.store.fail_flag(&mark, false).expect("tried");
+    f.store.retry_moves("a").expect("next pass");
+    let attempt = f.store.begin_move("a", CONTEXT).expect("claim");
+    assert_eq!(attempt.expect("a new one goes first").uid.get(), 12);
+}
+
+#[test]
+fn a_folder_that_is_gone_takes_its_places_and_the_moves_into_it_along() {
+    let mut f = fixture();
+    let (inbox, archive) = (f.inbox, f.archive);
+    let kept = add(&mut f, inbox, 42, 11, "kept@example.test");
+    add(&mut f, archive, 43, 5, "archived@example.test");
+    f.store
+        .queue_move("a", kept, Source::Inbox, "Archive", CONTEXT)
+        .expect("queue");
+    assert_eq!(inbox_ids(&f.store), [] as [i64; 0]);
+    let names = |store: &Store| {
+        let folders = store.folders(&["a".into()]).expect("folders");
+        folders
+            .into_iter()
+            .map(|folder| folder.name)
+            .collect::<Vec<_>>()
+    };
+    // A list without the inbox is not the whole list.
+    let given_up = f.store.remember_folders("a", &["Sent".into()], "INBOX");
+    assert_eq!(given_up.expect("list"), 0);
+    assert_eq!(names(&f.store).len(), 3);
+    let given_up = f
+        .store
+        .remember_folders("a", &["INBOX".into(), "Sent".into()], "INBOX");
+    assert_eq!(given_up.expect("list"), 1);
+    assert_eq!(names(&f.store), ["INBOX", "Sent"]);
+    assert_eq!(inbox_ids(&f.store), [kept]);
 }

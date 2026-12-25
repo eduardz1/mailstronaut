@@ -2,7 +2,6 @@
 
 use core::num::NonZeroU32;
 
-use futures_util::TryStreamExt as _;
 use tokio_util::sync::CancellationToken;
 
 use super::{Connection, Error, Metadata, limited, protocol_error};
@@ -23,8 +22,9 @@ impl Connection {
     /// Other flags/keywords are preserved using +/-FLAGS.SILENT, not replacement.
     ///
     /// # Errors
-    /// Retires a failed/cancelled session. An expunged UID returns None. A missing
-    /// confirmation is never treated as successful merely because STORE said OK.
+    /// Retires a failed/cancelled session, unless the server only refused. An expunged UID
+    /// returns None. A missing confirmation is never treated as successful merely because
+    /// STORE said OK: a server which then shows the old value refused it.
     pub async fn set_flag(
         &mut self,
         uid: NonZeroU32,
@@ -54,22 +54,13 @@ impl Connection {
             (FlagChange::Starred, false) => "-FLAGS.SILENT (\\Flagged)",
         };
         let mut session = self.session.take().ok_or(Error::Disconnected)?;
-        limited(cancel, async {
-            let mut responses = session
-                .uid_store(uid.to_string(), query)
-                .await
-                .map_err(protocol_error)?;
-            let mut count = 0;
-            while let Some(fetch) = responses.try_next().await.map_err(protocol_error)? {
-                count += 1;
-                if count > 200 || fetch.body().is_some() {
-                    return Err(Error::ResponseLimit);
-                }
-            }
-            Ok(())
+        let command = format!("UID STORE {uid} {query}");
+        let stored = limited(cancel, async {
+            let answer = session.run_command_and_check_ok(command).await;
+            answer.map_err(protocol_error)
         })
-        .await?;
-        self.session = Some(session);
+        .await;
+        self.keep(session, stored)?;
         let mut found = self.metadata(&[uid], cancel).await?;
         let observed = found.pop();
         if let Some(observed) = &observed {
@@ -78,8 +69,7 @@ impl Connection {
                 FlagChange::Starred => observed.starred,
             };
             if actual != desired {
-                self.session = None;
-                return Err(Error::Protocol);
+                return Err(Error::Refused);
             }
         }
         Ok(observed)

@@ -171,11 +171,16 @@ impl Store {
 
     /// Retire expunged memberships only inside a successfully searched closed
     /// UID span. The caller must pass an unfiltered UID SEARCH result (no SINCE,
-    /// UNSEEN or other filter). Originals/user-owned state remain intact.
+    /// UNSEEN or other filter). Originals/user-owned state remain intact. Returns how many
+    /// there were.
     ///
     /// # Errors
-    /// Rejects spans over 1000, duplicate/out-of-range UIDs and stale generations.
-    pub fn reconcile_span(&mut self, account: &str, snapshot: &UidSnapshot) -> Result<(), Error> {
+    /// Rejects over 1000 messages, duplicate/out-of-range UIDs and stale generations.
+    pub fn reconcile_span(
+        &mut self,
+        account: &str,
+        snapshot: &UidSnapshot,
+    ) -> Result<usize, Error> {
         let UidSnapshot {
             folder,
             uid_validity: validity,
@@ -183,7 +188,7 @@ impl Store {
             last,
             present,
         } = snapshot;
-        if last < first || last.get() - first.get() >= 1000 || present.len() > 1000 {
+        if last < first || present.len() > mailstronaut_mail::imap::MAX_SPAN {
             return Err(Error::InvalidInput);
         }
         let unique = present
@@ -208,9 +213,9 @@ impl Store {
         )?;
         let present =
             serde_json::to_string(&present.iter().map(|uid| uid.get()).collect::<Vec<_>>())?;
-        tx.execute("DELETE FROM memberships WHERE account_id=?1 AND folder_id=?2 AND uidvalidity=?3 AND uid BETWEEN ?4 AND ?5 AND uid NOT IN (SELECT value FROM json_each(?6))",params![account,folder,validity.get(),first.get(),last.get(),present])?;
+        let gone = tx.execute("DELETE FROM memberships WHERE account_id=?1 AND folder_id=?2 AND uidvalidity=?3 AND uid BETWEEN ?4 AND ?5 AND uid NOT IN (SELECT value FROM json_each(?6))",params![account,folder,validity.get(),first.get(),last.get(),present])?;
         tx.commit()?;
-        Ok(())
+        Ok(gone)
     }
 
     /// Cache one PEEK-fetched original, its identity and server flags in

@@ -350,14 +350,17 @@ async fn only_the_exclusive_owner_recovers_interrupted_idempotent_flags() {
     let owner = mailstronaut_core::worker::Worker::open(root.path().to_owned())
         .await
         .expect("exclusive recovery");
-    let new = owner
-        .handle()
-        .begin_flag("a".into(), CONTEXT.into())
-        .await
-        .expect("recovered claim")
-        .expect("new");
-    assert_eq!(new.uid, old.uid);
-    assert_eq!(new.flag, FlagChange::Starred);
+    let handle = owner.handle();
+    let claim = async || {
+        let claimed = handle.begin_flag("a".into(), CONTEXT.into()).await;
+        claimed.expect("claim").expect("a star")
+    };
+    // The other copy goes first, as the interrupted one may be what ended the program.
+    let other = claim().await;
+    assert_ne!(other.uid, old.uid);
+    handle.fail_flag(other, false).await.expect("refused");
+    let again = claim().await;
+    assert_eq!((again.uid, again.flag), (old.uid, FlagChange::Starred));
     owner.shutdown().await.expect("shutdown");
 }
 

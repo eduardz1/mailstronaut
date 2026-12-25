@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use async_imap::{
     Client, Session,
-    imap_proto::{Capability, Response, Status},
+    imap_proto::{Capability, MailboxDatum, Response, Status},
 };
 use mailstronaut_config::{Endpoint, Sasl, Security, Tls};
 use secrecy::{ExposeSecret as _, SecretString};
@@ -17,7 +17,7 @@ use tokio_rustls::TlsConnector;
 use tokio_util::sync::CancellationToken;
 
 mod read;
-pub use read::{Folder, MAX_BATCH, MAX_ORIGINAL, MessageData, Metadata};
+pub use read::{Folder, MAX_BATCH, MAX_ORIGINAL, MAX_SPAN, MessageData, Metadata};
 
 mod flags;
 pub use flags::FlagChange;
@@ -61,8 +61,12 @@ pub enum Error {
     MoveUnavailable,
     /// The server has no Archive folder and refused to create one.
     ArchiveUnavailable,
+    /// The folder a message was to go to is no longer on the server.
+    FolderGone,
     /// Malformed or unexpected protocol response.
     Protocol,
+    /// The server understood the request and said no. The connection stays usable.
+    Refused,
     /// A response exceeded the local budget.
     ResponseLimit,
     /// Mandatory STARTTLS was unavailable or refused.
@@ -92,7 +96,9 @@ impl fmt::Display for Error {
             Self::ArchiveUnavailable => {
                 "this account has no Archive folder and its server refused to create one"
             }
+            Self::FolderGone => "its folder is no longer on the server",
             Self::Protocol => "the server gave an unexpected answer",
+            Self::Refused => "the server refused",
             Self::ResponseLimit => "the server sent more than is accepted at once",
             Self::StarttlsRequired => {
                 "the server offers no encryption, so the password was not sent"
@@ -259,7 +265,7 @@ impl Connection {
     /// The result's sequence-number fields must never be used for message identity.
     ///
     /// # Errors
-    /// Returns a redacted error and drops the connection after any failure.
+    /// Returns a redacted error and drops the connection, unless the server only refused.
     pub async fn select(
         &mut self,
         mailbox: &str,
@@ -271,8 +277,10 @@ impl Connection {
         let selected = limited(cancellation, async {
             session.select(mailbox).await.map_err(protocol_error)
         })
-        .await?;
+        .await;
+        let selected = self.keep(session, selected)?;
         if selected.uid_validity.is_none_or(|value| value == 0) {
+            self.session = None;
             return Err(Error::Protocol);
         }
         self.permanent_flags = Some((
@@ -283,8 +291,22 @@ impl Connection {
                 .permanent_flags
                 .contains(&async_imap::types::Flag::Flagged),
         ));
-        self.session = Some(session);
         Ok(selected)
+    }
+
+    /// Whether the connection can still be used after a failure.
+    #[must_use]
+    pub const fn is_open(&self) -> bool {
+        self.session.is_some()
+    }
+
+    /// Take a session back after an operation. After anything but an answer it is in an
+    /// unknown state and is dropped.
+    fn keep<T>(&mut self, session: Session<Wire>, result: Result<T, Error>) -> Result<T, Error> {
+        if matches!(result, Ok(_) | Err(Error::Refused)) {
+            self.session = Some(session);
+        }
+        result
     }
 }
 
@@ -389,6 +411,34 @@ async fn capabilities<T: AsyncRead + AsyncWrite + Unpin + fmt::Debug + Send>(
     }
     Ok(capabilities)
 }
+/// The library takes a refused search for one that found nothing, and mail that was not found
+/// is taken for deleted. So the answer is read here, to its end.
+async fn uid_search(
+    session: &mut Session<Wire>,
+    query: &str,
+) -> Result<BTreeSet<core::num::NonZeroU32>, Error> {
+    let asked = session
+        .run_command(format!("UID SEARCH {query}"))
+        .await
+        .map_err(protocol_error)?;
+    let mut found = BTreeSet::new();
+    loop {
+        let answer = session.read_response().await.map_err(|_| Error::Network)?;
+        match answer.ok_or(Error::Disconnected)?.parsed() {
+            Response::MailboxData(MailboxDatum::Search(uids)) => {
+                found.extend(uids.iter().copied().filter_map(core::num::NonZeroU32::new));
+            }
+            Response::Done { tag, status, .. } if *tag == asked => {
+                return match status {
+                    Status::Ok => Ok(found),
+                    Status::No => Err(Error::Refused),
+                    _ => Err(Error::Protocol),
+                };
+            }
+            _ => {}
+        }
+    }
+}
 fn protocol_capability_name(value: &Capability<'_>) -> String {
     match value {
         Capability::Imap4rev1 => "IMAP4REV1".into(),
@@ -411,16 +461,30 @@ fn protocol_error(error: async_imap::error::Error) -> Error {
     match error {
         async_imap::error::Error::ConnectionLost => Error::Disconnected,
         async_imap::error::Error::Io(_) => Error::Network,
+        async_imap::error::Error::No(_) => Error::Refused,
         _ => Error::Protocol,
     }
 }
 fn auth_error(error: async_imap::error::Error) -> Error {
     match error {
-        // RFC 5530: something the server needs is down, which says nothing about the password.
-        async_imap::error::Error::No(text) if text.contains("[UNAVAILABLE]") => Error::Network,
+        async_imap::error::Error::No(text) if passing(&text) => Error::Network,
         async_imap::error::Error::No(_) | async_imap::error::Error::Bad(_) => Error::Authentication,
         other => protocol_error(other),
     }
+}
+/// Whether a refused login says nothing about the password: RFC 5530 has codes for a server
+/// that is down or busy, and Gmail only has words for too many connections.
+fn passing(refusal: &str) -> bool {
+    let refusal = refusal.to_ascii_lowercase();
+    [
+        "[unavailable]",
+        "[inuse]",
+        "[limit]",
+        "[serverbug]",
+        "too many",
+    ]
+    .iter()
+    .any(|sign| refusal.contains(sign))
 }
 fn validate_secret(value: &SecretString) -> Result<(), Error> {
     let secret = value.expose_secret();

@@ -85,7 +85,7 @@ impl Handle {
         .await
     }
 
-    /// Persist an authenticated LIST result while retaining offline folders.
+    /// Persist an authenticated LIST result, and say how many moves lead nowhere now.
     /// # Errors
     /// Rejects invalid names and failed writes.
     pub async fn remember_folders(
@@ -93,7 +93,7 @@ impl Handle {
         account: String,
         names: Vec<String>,
         inbox: String,
-    ) -> Result<(), Error> {
+    ) -> Result<usize, Error> {
         self.commit(move |store| store.remember_folders(&account, &names, &inbox))
             .await
     }
@@ -143,7 +143,7 @@ impl Handle {
         &self,
         account: String,
         snapshot: UidSnapshot,
-    ) -> Result<(), Error> {
+    ) -> Result<usize, Error> {
         self.ask(move |store| store.reconcile_span(&account, &snapshot))
             .await
     }
@@ -219,6 +219,14 @@ impl Handle {
         pass: store::backfill::Pass,
     ) -> Result<(), Error> {
         self.ask(move |store| store.save_backfill(&account, folder, &pass))
+            .await
+    }
+
+    /// Forget a folder's pass, so that it is walked again.
+    /// # Errors
+    /// Returns a redacted worker or storage error.
+    pub async fn forget_backfill(&self, account: String, folder: i64) -> Result<(), Error> {
+        self.ask(move |store| store.forget_backfill(&account, folder))
             .await
     }
 

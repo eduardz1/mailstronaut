@@ -11,12 +11,14 @@ use chrono::NaiveDate;
 use futures_util::TryStreamExt as _;
 use tokio_util::sync::CancellationToken;
 
-use super::{Connection, Error, limited, protocol_error, within};
+use super::{Connection, Error, limited, protocol_error, uid_search, within};
 
 /// Maximum original accepted by the MIME/store boundary, in bytes.
 pub const MAX_ORIGINAL: u32 = 32 * 1024 * 1024;
 /// Maximum metadata records in a single FETCH operation.
 pub const MAX_BATCH: usize = 250;
+/// Maximum messages in one searched span.
+pub const MAX_SPAN: usize = 1000;
 /// Slowest useful transfer, in bytes per second. Waiting is extended by it for large mail.
 const SLOWEST_TRANSFER: u32 = 64 * 1024;
 
@@ -62,7 +64,8 @@ pub struct MessageData {
 }
 
 impl Connection {
-    /// List up to 4096 folders without decoding or normalizing their identities.
+    /// List up to 4096 folders without decoding or normalizing their identities. One whose
+    /// name cannot be sent back is left out: the others still have mail.
     ///
     /// # Errors
     /// Returns a redacted protocol/limit error and drops the connection.
@@ -78,11 +81,14 @@ impl Connection {
                 if result.len() >= 4096 || name.attributes().len() > 64 {
                     return Err(Error::ResponseLimit);
                 }
-                validate_mailbox(name.name()).map_err(|_| Error::Protocol)?;
+                let wire_name = unquoted(name.name());
+                if validate_mailbox(&wire_name).is_err() {
+                    continue;
+                }
                 result.push(Folder {
-                    wire_name: name.name().into(),
+                    wire_name,
                     selectable: !name.attributes().contains(&NameAttribute::NoSelect),
-                    delimiter: name.delimiter().map(str::to_owned),
+                    delimiter: name.delimiter().map(unquoted),
                     attributes: name.attributes().iter().map(attribute).collect(),
                 });
             }
@@ -93,12 +99,41 @@ impl Connection {
         Ok(folders)
     }
 
-    /// Search a closed span of at most 1000 UIDs, optionally restricted by the
-    /// server's civil INTERNALDATE. Empty gaps never become sequence-number work.
+    /// The UID of the message at this position in the selected mailbox. Only good for
+    /// choosing a span: another program can change every position at any moment.
+    ///
+    /// # Errors
+    /// Malformed responses, cancellation and timeouts drop the connection.
+    pub async fn uid_at(
+        &mut self,
+        position: NonZeroU32,
+        cancel: &CancellationToken,
+    ) -> Result<Option<NonZeroU32>, Error> {
+        let mut session = self.session.take().ok_or(Error::Disconnected)?;
+        let found = limited(cancel, async {
+            let mut stream = session
+                .fetch(position.to_string(), "(UID)")
+                .await
+                .map_err(protocol_error)?;
+            let mut found = None;
+            while let Some(fetch) = stream.try_next().await.map_err(protocol_error)? {
+                if fetch.message == position.get() {
+                    found = fetch.uid.and_then(NonZeroU32::new).or(found);
+                }
+            }
+            Ok(found)
+        })
+        .await;
+        self.keep(session, found)
+    }
+
+    /// Search a closed span of UIDs with at most [`MAX_SPAN`] messages, optionally restricted
+    /// by the server's civil INTERNALDATE. Empty gaps never become sequence-number work.
     ///
     /// # Errors
     /// Invalid spans are rejected before I/O. Malformed responses, cancellation and
-    /// timeouts drop the connection; UIDs nobody asked about are ignored.
+    /// timeouts drop the connection; UIDs nobody asked about are ignored. A refusal is an
+    /// error: only an answer says that the others are gone.
     pub async fn search(
         &mut self,
         first: NonZeroU32,
@@ -106,7 +141,7 @@ impl Connection {
         since: Option<NaiveDate>,
         cancel: &CancellationToken,
     ) -> Result<Vec<NonZeroU32>, Error> {
-        if last < first || last.get() - first.get() >= 1000 {
+        if last < first {
             return Err(Error::Configuration);
         }
         let query = format!(
@@ -119,17 +154,12 @@ impl Connection {
             ))
         );
         let mut session = self.session.take().ok_or(Error::Disconnected)?;
-        let found = limited(cancel, async {
-            session.uid_search(query).await.map_err(protocol_error)
-        })
-        .await?;
-        let mut found = found
-            .into_iter()
-            .filter(|uid| (first.get()..=last.get()).contains(uid))
-            .filter_map(NonZeroU32::new)
-            .collect::<Vec<_>>();
-        found.sort_unstable();
-        self.session = Some(session);
+        let found = limited(cancel, uid_search(&mut session, &query)).await;
+        let found = self.keep(session, found)?.into_iter();
+        let found: Vec<_> = found.filter(|uid| (first..=last).contains(uid)).collect();
+        if found.len() > MAX_SPAN {
+            return Err(Error::ResponseLimit);
+        }
         Ok(found)
     }
 
@@ -265,7 +295,7 @@ impl Connection {
                 }
                 continue;
             };
-            let Some(body) = fetch.body().filter(|body| !body.is_empty()) else {
+            let Some(body) = fetch.body() else {
                 continue;
             };
             let observed = metadata(&fetch, gmail)?;
@@ -317,6 +347,16 @@ pub(super) fn metadata(fetch: &Fetch, gmail: bool) -> Result<Metadata, Error> {
         starred,
         gmail_id,
     })
+}
+/// The library leaves a quoted name as it was sent, and quotes it again itself.
+fn unquoted(name: &str) -> String {
+    let mut characters = name.chars();
+    let mut result = String::with_capacity(name.len());
+    while let Some(character) = characters.next() {
+        let escaped = (character == '\\').then(|| characters.next()).flatten();
+        result.push(escaped.unwrap_or(character));
+    }
+    result
 }
 fn attribute(value: &NameAttribute<'_>) -> String {
     match value {

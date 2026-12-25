@@ -4,7 +4,7 @@ use crate::{store::backfill::Pass, worker};
 use mailstronaut_mail::imap::{self, Connection};
 use tokio_util::sync::CancellationToken;
 
-use super::{Error, Request, digest, select_folder, window};
+use super::{Error, RECENT_MESSAGES, Request, UID_WINDOW, digest, select_folder, window};
 
 /// How far one folder's history pass has got, as reported while it runs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -67,6 +67,7 @@ pub fn plan(stored: Option<Pass>, fence: Fence, next: u32, exists: u32, now: i64
         total: Some(exists),
         reviewed: 0,
         finished_at: None,
+        covered: next,
     };
     match stored {
         Some(pass)
@@ -150,7 +151,21 @@ pub async fn backfill_step(
             progress: progress(&pass),
         });
     }
-    let page = window(store, connection, request, &selected, upper, cancel).await?;
+    // A small folder is looked at in one go, however far apart its UIDs are.
+    let first = if selected.exists <= RECENT_MESSAGES {
+        1
+    } else {
+        upper.saturating_sub(UID_WINDOW - 1).max(1)
+    };
+    let page = window(
+        store,
+        connection,
+        request,
+        &selected,
+        (first, upper),
+        cancel,
+    )
+    .await?;
     pass.reviewed = pass.reviewed.saturating_add(page.reviewed);
     pass.next_before = page.next_before.map(|position| position.before.get());
     pass.finished_at = pass.next_before.is_none().then_some(now);
