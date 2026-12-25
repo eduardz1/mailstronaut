@@ -44,13 +44,13 @@
         {
           "type": "archive",
           "path": "../target/flatpak/app-source.tar.xz",
-          "sha256": "f6897704ea131e57dd12728c637a114cefa22bf47799adb76b79d2abaac30ba6",
+          "sha256": "0c8785bcbf351f0467ee4d2e5417fe93c3ca42f3a9405049ce6084a7d86005bf",
           "strip-components": 0
         },
         {
           "type": "archive",
           "path": "../target/flatpak/vendor.tar.xz",
-          "sha256": "9a7ae1315d4bb89ec9f23f749fd2aa8bff1e5ae134cc0ab554a393184a858ff7",
+          "sha256": "37882d5c5b8be02a9c7b5ba7047b0f9a325364c80da4a415a91b371b79d78636",
           "strip-components": 0
         },
         {
