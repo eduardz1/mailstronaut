@@ -15,7 +15,7 @@ soon = datetime.date.today() + datetime.timedelta(days=10)
 day = f"{soon.day} {months[soon.month - 1]} {soon.year}"
 deliver("work", "École doctorale <ecole@example.test>", "Réinscription en école doctorale", f"Votre dossier de réinscription doit être déposé avant le {day}.", 4)
 deliver("work", "Dipartimento <dip@example.test>", "Riunione del dipartimento", "La riunione è confermata per giovedì a Torino.", 3)
-deliver("work", "Finance Office <money@example.test>", "Quarterly budget review", "Please review the attached budget before Friday.", 2)
+deliver("work", "Finance Office <money@example.test>", "Quarterly budget review", f"Please review the attached budget before {soon:%A}.", 2)
 deliver("work", "Library <library@example.test>", "Book return", "Your books are due back next week.", 1)
 
 
