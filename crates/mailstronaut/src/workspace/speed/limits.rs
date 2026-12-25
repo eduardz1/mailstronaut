@@ -32,10 +32,11 @@ pub const LIMITS: [(&str, Counts, f64); 14] = [
     ("scroll the list",      [100,   4,   3, 100, 0,   0, 2500, 0,  0,   10],  600.),
     ("point at rows",        [ 30,   2,   2,  30, 0,   0,  720, 0,  0,    5],  150.),
     ("choose rows",          [110,  30,  30, 110, 0,   0, 2650, 0,  0,    5],  600.),
-    ("open a message",       [ 80,  10,  10,  80, 5,  40, 1400, 5, 18,   40],  400.),
+    // It is read from then on, and the number of unread mail beside its folder turns over.
+    ("open a message",       [ 80,  25,  10,  80, 5,  40, 1400, 3, 14,   40],  400.),
     // The list beside it stands still.
     ("scroll a message",     [100,   2,   2,   2, 0, 100,   50, 6, 24,    5],  350.),
-    ("open the next one",    [ 85,  10,  10,  80, 3,  80, 1400, 5, 18,   40],  400.),
+    ("open the next one",    [ 85,  25,  10,  80, 3,  80, 1400, 3, 14,   40],  400.),
     ("change the window",    [100,  50,  50, 100, 3,  50, 1900, 5, 28,    5],  450.),
     ("close it",             [ 80,  20,  20,  80, 3,   5, 1900, 2,  3,    5],  400.),
     // The words are typed at once, and looked for once.
