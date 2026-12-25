@@ -265,7 +265,13 @@ impl Content {
         let mut builder = Message::builder()
             .envelope(envelope.map_err(|_| Error::Invalid)?)
             .from(from)
-            .subject(&self.subject)
+            // Lettre drops one of two spaces between encoded words, and with it the other.
+            .subject(
+                self.subject
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            )
             .message_id(Some(format!("<{id}>")));
         // All at once: to add one more, the library would read the header again, and drop a long address.
         if !to.is_empty() {

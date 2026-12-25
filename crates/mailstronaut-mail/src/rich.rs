@@ -282,7 +282,8 @@ struct Page<'a> {
     styles: &'a Styles,
     finder: LinkFinder,
     /// The lists around the current item, each with an item that is not closed yet.
-    open: Vec<List>,
+    /// With it, the number a program gives the next item by itself.
+    open: Vec<(List, usize)>,
     output: String,
 }
 
@@ -301,7 +302,7 @@ impl Page<'_> {
         };
         self.close(item.level + 1);
         if self.open.len() == item.level + 1 {
-            if self.open.last() == Some(&item.list) {
+            if self.open.last().is_some_and(|(list, _)| *list == item.list) {
                 self.output.push_str("</li>");
             } else {
                 self.close(item.level);
@@ -318,9 +319,22 @@ impl Page<'_> {
                     self.output.push_str("\">");
                 }
             }
-            self.open.push(item.list);
+            self.open.push((item.list, item.number));
         }
-        self.output.push_str("<li>");
+        // An answer to somebody's third question keeps its number.
+        match self.open.last_mut() {
+            Some((List::Numbers, next)) => {
+                if *next == item.number {
+                    self.output.push_str("<li>");
+                } else {
+                    self.output.push_str("<li value=\"");
+                    self.output.push_str(&item.number.to_string());
+                    self.output.push_str("\">");
+                }
+                *next = item.number.saturating_add(1);
+            }
+            _ => self.output.push_str("<li>"),
+        }
         self.words(start + item.mark..start + line.len());
     }
 
@@ -328,7 +342,7 @@ impl Page<'_> {
     fn close(&mut self, level: usize) {
         while self.open.len() > level {
             self.output.push_str(match self.open.pop() {
-                Some(List::Numbers) => "</li></ol>",
+                Some((List::Numbers, _)) => "</li></ol>",
                 _ => "</li></ul>",
             });
         }

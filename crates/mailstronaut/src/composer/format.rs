@@ -65,6 +65,8 @@ pub(super) fn init(cx: &mut App) {
         KeyBinding::new("backspace", LeaveItem, text),
         KeyBinding::new("tab", ItemInwards, text),
         KeyBinding::new("shift-tab", ItemOutwards, text),
+        // Kit has only Ctrl+Y.
+        KeyBinding::new("ctrl-shift-z", Redo, Some("Input")),
     ]);
 }
 

@@ -192,12 +192,6 @@ fn malformed_incomplete_encrypted_and_oversized_input_never_creates_a_partial_qu
         reply::prepare(&account(), &[], &message, Kind::ReplyAll),
         Err(reply::Error::Incomplete)
     ));
-    message = original.clone();
-    message.headers.subject = Some("injected\r\nBcc: hidden@example.test".into());
-    assert!(matches!(
-        reply::prepare(&account(), &[], &message, Kind::Reply),
-        Err(reply::Error::Addresses)
-    ));
     message = original;
     message.text = Some("\n".repeat(mime::MAX_BODY_BYTES / 2));
     assert!(matches!(
@@ -326,4 +320,47 @@ fn own_text_stops_at_the_signature_and_the_quote() {
     ] {
         assert_eq!(reply::own_text(body), own, "{body}");
     }
+}
+
+#[test]
+fn mail_with_damaged_headers_can_still_be_answered() {
+    let answer = |message: &mime::Projection, kind| {
+        let content = reply::prepare(&account(), &[], message, kind)
+            .expect("an answer")
+            .content;
+        (content.to, content.subject, content.quote)
+    };
+    let original = source(
+        "Message-ID: <a@example.test>\r\nFrom: Ada <ada@example.test>\r\nTo: me@example.test",
+    );
+    let mut message = original.clone();
+    message.headers.subject = Some("injected\r\nBcc: hidden@example.test\tx".into());
+    message.headers.from[0].name = Some("Ada\tRossi".into());
+    let (to, subject, _) = answer(&message, Kind::Reply);
+    assert_eq!(to, "Ada Rossi <ada@example.test>");
+    assert_eq!(subject, "Re: injected  Bcc: hidden@example.test x");
+
+    // Whoever cannot be written to stays in sight, and has to be mended before it is sent.
+    let unreachable = |address: &str| {
+        let mut mailbox = original.headers.to[0].clone();
+        mailbox.address = Some(address.into());
+        mailbox
+    };
+    message.headers.to.push(unreachable("broken at example"));
+    let (to, ..) = answer(&message, Kind::ReplyAll);
+    assert_eq!(to, "Ada Rossi <ada@example.test>, broken at example");
+
+    // An address for answers which is none leaves the sender.
+    message.headers.reply_to = vec![unreachable("noreply")];
+    assert_eq!(
+        answer(&message, Kind::Reply).0,
+        "Ada Rossi <ada@example.test>"
+    );
+
+    message.headers.reply_to.clear();
+    message.headers.from[0].address = None;
+    assert_eq!(answer(&message, Kind::Reply).0, "");
+    let (.., quote) = answer(&message, Kind::Forward);
+    assert!(quote.contains("From: Ada Rossi\n"), "{quote}");
+    assert!(quote.contains("broken at example"), "{quote}");
 }

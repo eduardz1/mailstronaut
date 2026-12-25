@@ -82,7 +82,7 @@ pub fn prepare(
         })
         .collect::<Result<BTreeSet<_>, _>>()?;
     let is_self = |address: &Address| all_own.contains(&identity_key(address));
-    let from = parse(&message.headers.from)?;
+    let from = parse(&message.headers.from);
     let sent_by_self = !from.is_empty() && from.iter().all(|(address, _)| is_self(address));
     let receiving_identity =
         |address: &Address| own.iter().any(|identity| same_identity(identity, address));
@@ -198,9 +198,7 @@ fn same_identity(left: &Address, right: &Address) -> bool {
         && left.domain().eq_ignore_ascii_case(right.domain())
 }
 fn subject(subject: &str, kind: Kind) -> Result<String, Error> {
-    if subject.chars().any(char::is_control) {
-        return Err(Error::Addresses);
-    }
+    let subject = one_line(subject);
     let (prefix, already) = match kind {
         Kind::Forward => (
             "Fwd: ",
@@ -216,7 +214,7 @@ fn subject(subject: &str, kind: Kind) -> Result<String, Error> {
         ),
     };
     let subject = if already {
-        subject.into()
+        subject
     } else {
         format!("{prefix}{subject}")
     };
@@ -233,10 +231,11 @@ fn recipients(
     is_self: &impl Fn(&Address) -> bool,
     content: &mut Content,
 ) -> Result<(), Error> {
-    let targets = if !message.headers.reply_to.is_empty() {
-        parse(&message.headers.reply_to)?
+    let asked = parse(&message.headers.reply_to);
+    let targets = if !asked.is_empty() {
+        asked
     } else if sent_by_self {
-        parse(&message.headers.to)?
+        parse(&message.headers.to)
     } else {
         from.clone()
     };
@@ -245,20 +244,27 @@ fn recipients(
     let mut cc = Vec::new();
     add(targets, &mut to, &mut seen, is_self);
     if kind == Kind::ReplyAll {
-        add(parse(&message.headers.to)?, &mut to, &mut seen, is_self);
-        add(parse(&message.headers.cc)?, &mut cc, &mut seen, is_self);
+        for (others, field) in [
+            (&message.headers.to, &mut to),
+            (&message.headers.cc, &mut cc),
+        ] {
+            add(parse(others), field, &mut seen, is_self);
+            // Nobody can be written to there, which is for the reader to see and to mend.
+            field.extend(others.iter().filter_map(|other| {
+                let address = other.address.as_deref()?;
+                (address::parse(address).is_none()).then(|| one_line(address))
+            }));
+        }
     }
     if to.is_empty() && cc.is_empty() {
         // Everyone is the reader: mail between their own accounts, or a note to themselves.
         let targets = if sent_by_receiving {
-            parse(&message.headers.to)?
+            parse(&message.headers.to)
         } else {
             from
         };
+        // Who sent it may be unknown, and is then left to the reader.
         add(targets, &mut to, &mut seen, &|_: &Address| false);
-    }
-    if to.is_empty() && cc.is_empty() {
-        return Err(Error::Addresses);
     }
     if seen.len() > 256 {
         return Err(Error::TooLarge);
@@ -272,17 +278,35 @@ fn recipients(
 }
 
 type Recipients = Vec<(Address, String)>;
-fn parse(mailboxes: &[Mailbox]) -> Result<Recipients, Error> {
+/// Whom one can write to.
+fn parse(mailboxes: &[Mailbox]) -> Recipients {
     mailboxes
         .iter()
-        .map(|mailbox| {
-            let address = mailbox.address.as_deref().ok_or(Error::Addresses)?;
-            let parsed = address::parse(address).ok_or(Error::Addresses)?;
-            let display = compose::sender(address, mailbox.name.as_deref().unwrap_or_default())
-                .map_err(|_| Error::Addresses)?;
-            Ok((parsed, display))
+        .filter_map(|mailbox| {
+            let address = mailbox.address.as_deref()?;
+            let name = one_line(mailbox.name.as_deref().unwrap_or_default());
+            let display = compose::sender(address, &name).ok()?;
+            Some((address::parse(address)?, display))
         })
         .collect()
+}
+/// Everybody as the message has them, which can be a name alone or no real address.
+fn listed(mailboxes: &[Mailbox]) -> String {
+    let shown = mailboxes.iter().map(|mailbox| {
+        let name = one_line(mailbox.name.as_deref().unwrap_or_default());
+        let address = one_line(mailbox.address.as_deref().unwrap_or_default());
+        compose::sender(&address, &name).unwrap_or_else(|_| {
+            match (name.is_empty(), address.is_empty()) {
+                (false, false) => format!("{name} <{address}>"),
+                _ => name + &address,
+            }
+        })
+    });
+    shown.collect::<Vec<_>>().join(", ")
+}
+/// What came in a header, without its breaks and tabs.
+fn one_line(value: &str) -> String {
+    value.replace(char::is_control, " ").trim().to_owned()
 }
 fn add(
     recipients: Recipients,
@@ -405,33 +429,12 @@ fn quoted(message: &Projection, kind: Kind) -> Result<String, Error> {
         for (label, value) in [
             (
                 "Subject",
-                message.headers.subject.clone().unwrap_or_default(),
+                one_line(message.headers.subject.as_deref().unwrap_or_default()),
             ),
-            (
-                "From",
-                parse(&message.headers.from)?
-                    .into_iter()
-                    .map(|(_, display)| display)
-                    .collect::<Vec<_>>()
-                    .join(", "),
-            ),
+            ("From", listed(&message.headers.from)),
             ("Date", date.unwrap_or_default()),
-            (
-                "To",
-                parse(&message.headers.to)?
-                    .into_iter()
-                    .map(|(_, display)| display)
-                    .collect::<Vec<_>>()
-                    .join(", "),
-            ),
-            (
-                "Cc",
-                parse(&message.headers.cc)?
-                    .into_iter()
-                    .map(|(_, display)| display)
-                    .collect::<Vec<_>>()
-                    .join(", "),
-            ),
+            ("To", listed(&message.headers.to)),
+            ("Cc", listed(&message.headers.cc)),
         ] {
             if !value.is_empty() {
                 push(&mut body, &format!("{label}: {value}\n"))?;
@@ -440,11 +443,7 @@ fn quoted(message: &Projection, kind: Kind) -> Result<String, Error> {
         push(&mut body, "\n")?;
         push(&mut body, &text)?;
     } else {
-        let sender = parse(&message.headers.from)?
-            .into_iter()
-            .map(|(_, display)| display)
-            .collect::<Vec<_>>()
-            .join(", ");
+        let sender = listed(&message.headers.from);
         push(
             &mut body,
             &date.map_or_else(

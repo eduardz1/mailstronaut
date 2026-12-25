@@ -10,11 +10,16 @@ use mailstronaut_core::{
     store::drafts::Draft,
     worker::{self, Handle},
 };
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use super::{Activity, Composer, Event, Opened, Target, files::missing_files};
 
 const AUTOSAVE_DELAY: Duration = Duration::from_millis(500);
+/// Who types without a pause loses no more than this.
+const AUTOSAVE_LATEST: Duration = Duration::from_secs(3);
 
 /// Flatten a spawned store job into one redacted, displayable result.
 pub(super) fn joined<T, E: ToString>(
@@ -210,6 +215,7 @@ impl Composer {
     }
 
     fn saved(&mut self, revision: u64, result: Result<(), String>, cx: &mut Context<Self>) {
+        self.unsaved_since = None;
         match result {
             Ok(()) => {
                 self.saved_revision = self.saved_revision.max(revision);
@@ -285,13 +291,13 @@ impl Composer {
         };
         let (cancel, revision, generation) =
             (self.autosave.clone(), draft.revision, self.generation);
+        let since = self.unsaved_since.get_or_insert_with(Instant::now);
+        let delay = AUTOSAVE_DELAY.min(AUTOSAVE_LATEST.saturating_sub(since.elapsed()));
         let job = self.runtime.spawn(async move {
             cancel
-                .run_until_cancelled(async {
-                    tokio::time::sleep(AUTOSAVE_DELAY).await;
-                    save_snapshot(&store, draft).await
-                })
-                .await
+                .run_until_cancelled(tokio::time::sleep(delay))
+                .await?;
+            Some(save_snapshot(&store, draft).await)
         });
         cx.spawn(async move |this, cx| {
             let result = job.await;
@@ -386,7 +392,11 @@ impl Composer {
                         this.load(opened.draft, stored, window, cx);
                         this.error = opened.warning.map(SharedString::from);
                     }
-                    Err(error) => this.error = Some(error.into()),
+                    Err(error) => {
+                        this.error = Some(error.into());
+                        // Another sender may have been chosen, and this one stayed.
+                        this.sync_identity(window, cx);
+                    }
                 }
                 this.refresh_lists(cx);
                 cx.notify();
@@ -404,6 +414,7 @@ impl Composer {
     ) {
         self.copies_open = !draft.content.cc.is_empty() || !draft.content.bcc.is_empty();
         self.saved_revision = if stored { draft.revision } else { 0 };
+        self.unsaved_since = None;
         let content = &draft.content;
         for (field, value) in [
             (&self.to, &content.to),

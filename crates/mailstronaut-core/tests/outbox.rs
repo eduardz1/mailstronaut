@@ -286,3 +286,25 @@ fn editing_a_definite_rejection_creates_a_saved_new_draft_and_disables_the_old_i
         Err(Error::OperationConflict)
     ));
 }
+
+#[test]
+fn a_message_not_sent_stays_in_sight_after_many_others() {
+    let root = tempfile::tempdir().expect("fixture");
+    let mut store = store(root.path());
+    let mut send = |outcome| {
+        let draft = draft();
+        store.save_draft(&draft).expect("save");
+        let queued = store
+            .queue_draft("a", &draft.id, draft.revision, false)
+            .expect("queue");
+        let attempt = store.begin_submission("a", &queued.id).expect("begin");
+        store.finish_submission(&attempt, outcome).expect("finish");
+        queued.id
+    };
+    let refused = send(Outcome::Rejected { temporary: true });
+    for _ in 0..101 {
+        send(Outcome::Accepted);
+    }
+    let listed = store.outbox(&["a".into()]).expect("outbox");
+    assert_eq!((listed.len(), &listed[0].id), (100, &refused));
+}

@@ -200,7 +200,6 @@ fn run(
             gpui::init(cx);
             look::init(cx);
             cx.bind_keys([KeyBinding::new("ctrl-q", QuitApplication, None)]);
-            cx.on_action(|_: &QuitApplication, cx| cx.quit());
             let services = Services {
                 reminders: cx.new(|_| reminders::Session::new(runtime.clone())),
                 sync: cx.new(|_| mail_sync::Session::new(runtime.clone())),

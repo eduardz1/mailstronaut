@@ -42,9 +42,7 @@ impl Handle {
     /// # Errors
     /// Rejects oversized input, stale/closed drafts and unavailable storage.
     pub async fn save_draft(&self, draft: Draft) -> Result<(), Error> {
-        if draft.content.body.len() > mailstronaut_mail::compose::MAX_BODY_BYTES
-            || draft.content.references.len() > 256
-        {
+        if draft.content.references.len() > 256 {
             return Err(Error::InvalidRequest);
         }
         let size = [
