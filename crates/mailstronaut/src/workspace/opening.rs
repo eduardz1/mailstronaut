@@ -1,7 +1,7 @@
 //! Opening a message and showing its body, and links and pictures in it.
 
 use crate::mailbox::Row;
-use gpui::component::WindowExt as _;
+use gpui::component::{WindowExt as _, button::ButtonVariant};
 use gpui::{Context, Window};
 use mailstronaut_core::mailto::Mailto;
 use mailstronaut_mail::imap::FlagChange;
@@ -343,6 +343,7 @@ impl Workspace {
                     link.as_str().chars().take(300).collect::<String>()
                 ))
                 .ok_text("Open anyway")
+                .ok_variant(ButtonVariant::Secondary)
                 .on_ok(move |_, window, cx| {
                     _ = this.update(cx, |this, cx| {
                         this.follow_link(epoch, link.clone(), window, cx);
@@ -359,7 +360,10 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let revision = self.declaration.revision();
+        // The question about it can be answered after another message was opened.
+        if epoch != self.open.generation {
+            return;
+        }
         let cancel = self.lifetime.child_token();
         self.link_cancel = Some(cancel.clone());
         let work_cancel = cancel.clone();
@@ -369,10 +373,8 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             let result = job.await;
             _ = this.update_in(cx, |this, window, cx| {
-                if cancel.is_cancelled()
-                    || epoch != this.open.generation
-                    || revision != this.declaration.revision()
-                {
+                // Opening another message ends it.
+                if cancel.is_cancelled() {
                     return;
                 }
                 this.link_cancel = None;

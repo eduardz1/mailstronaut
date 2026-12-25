@@ -2,6 +2,7 @@
 
 use core::time::Duration;
 use std::{
+    collections::HashSet,
     fs, io,
     os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _},
     path::{Path, PathBuf},
@@ -178,7 +179,7 @@ impl Store {
         Ok(id)
     }
 
-    /// Remove blobs not referenced by any cached message.
+    /// Remove the files that no message, draft or outbox entry has any more.
     ///
     /// # Errors
     /// Returns an error if SQLite or filesystem access fails.
@@ -186,6 +187,13 @@ impl Store {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let used = transaction
+            .prepare(
+                "SELECT blob_hash FROM messages UNION SELECT blob_hash FROM draft_attachments
+                 UNION SELECT blob_hash FROM outbox WHERE blob_hash IS NOT NULL",
+            )?
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<HashSet<String>, _>>()?;
         for result in fs::read_dir(&self.blobs)? {
             let entry = result?;
             let filename = entry.file_name();
@@ -199,12 +207,7 @@ impl Store {
             {
                 continue;
             }
-            let count: i64 = transaction.query_row(
-                "SELECT (SELECT count(*) FROM messages WHERE blob_hash=?1)+(SELECT count(*) FROM outbox WHERE blob_hash=?1)+(SELECT count(*) FROM draft_attachments WHERE blob_hash=?1)",
-                params![name],
-                |row| row.get(0),
-            )?;
-            if count == 0 && entry.file_type()?.is_file() {
+            if !used.contains(name) && entry.file_type()?.is_file() {
                 fs::remove_file(entry.path())?;
             }
         }

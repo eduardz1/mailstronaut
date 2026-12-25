@@ -314,8 +314,17 @@ impl Composer {
         self.outgoing.clear();
         self.error = None;
         self.status = "".into();
-        let address = |config: &Config| Some(config.account(&self.sender)?.address.clone());
-        if self.config.as_deref().and_then(address) != address(config) {
+        let addresses = |config: &Config| {
+            let account = config.account(&self.sender);
+            account.map_or_else(Vec::new, |account| {
+                let mut all = account.aliases.clone();
+                all.push(account.address.clone());
+                all
+            })
+        };
+        let kept = addresses(config);
+        let before = self.config.as_deref().map_or_else(Vec::new, addresses);
+        if before.iter().any(|address| !kept.contains(address)) {
             self.send_cancel.cancel();
         }
         self.config = Some(config.clone());
@@ -472,7 +481,7 @@ impl Composer {
             }
             return;
         }
-        if self.untouched(&draft) {
+        if self.blank(&draft) {
             self.switch(Target::New(choice), window, cx);
             return;
         }

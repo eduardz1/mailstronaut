@@ -241,6 +241,9 @@ async fn open_store(root: PathBuf) -> Result<Arc<Worker>, String> {
         while matches!(store.look_for_files(10).await, Ok(true)) {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
+        // Not while somebody waits for the first window.
+        tokio::time::sleep(Duration::from_mins(1)).await;
+        _ = store.tidy().await;
     });
     Ok(Arc::new(owner))
 }

@@ -21,7 +21,7 @@ use mailstronaut_mail::{
 };
 
 use crate::{
-    mime::Projection,
+    mime::{Projection, visible},
     reply::{self, Kind},
     store::drafts::Draft,
 };
@@ -114,7 +114,7 @@ impl Person {
             .parameter(&ICalendarParameterName::Cn)
             .and_then(ICalendarParameterValue::as_text)
             .or(misplaced)
-            .map(clean)
+            .map(visible)
             .filter(|name| !name.is_empty() && *name != address);
         let choice = match entry.parameter(&ICalendarParameterName::Partstat) {
             Some(ICalendarParameterValue::Partstat(status)) => match status {
@@ -198,14 +198,6 @@ impl core::fmt::Debug for Invitation {
     }
 }
 
-/// Text from outside in one line.
-fn clean(text: &str) -> String {
-    text.replace(char::is_control, " ")
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 impl Invitation {
     /// The first event a message carries, and which attachment it is.
     #[must_use]
@@ -262,7 +254,7 @@ impl Invitation {
         };
         let text = |name| {
             let value = event.property(&name)?.values.first()?.as_text()?;
-            Some(clean(value)).filter(|value| !value.is_empty())
+            Some(visible(value)).filter(|value| !value.is_empty())
         };
         let person = |name| event.properties(&name).filter_map(Person::of).collect();
         let mut organizers: Vec<_> = person(ICalendarProperty::Organizer);
@@ -510,7 +502,7 @@ fn when(calendar: &ICalendar, id: usize, event: &ICalendarComponent) -> Option<W
         let last = end.naive_local().date().pred_opt()?;
         When::Days(first, last.max(first))
     } else if start.timezone().is_floating() {
-        let zone = entry.tz_id().map(clean).filter(|zone| !zone.is_empty());
+        let zone = entry.tz_id().map(visible).filter(|zone| !zone.is_empty());
         When::Clock(start.naive_local(), end.naive_local(), zone)
     } else {
         When::Times(start.with_timezone(&Utc), end.with_timezone(&Utc))

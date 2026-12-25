@@ -23,6 +23,8 @@ use mailstronaut_mail::{
     smtp::Outcome,
 };
 
+use tokio_util::sync::CancellationToken;
+
 use super::Workspace;
 use crate::account_actions::Sent;
 use crate::notices::say;
@@ -281,9 +283,10 @@ impl Workspace {
         cx.notify();
         let told = meeting.asks.clone().unwrap_or_default();
         let access = self.account_access.clone();
-        let cancel = self.account_lifetime.child_token();
-        let job = self.runtime.spawn(async move {
+        // Like any message on its way, it outlasts a new configuration and the window.
+        let job = self.account_access.sends.track_future(async move {
             let id = draft.id.clone();
+            let cancel = CancellationToken::new();
             let sent = access.send_draft(&store, &account, draft, &cancel).await;
             if matches!(sent, Sent::NotQueued(_)) {
                 // There is nothing in it to go on writing.
@@ -292,6 +295,7 @@ impl Workspace {
             let answered = store.answered(account.id, invitation.event).await;
             (sent, answered.ok().flatten())
         });
+        let job = self.runtime.spawn(job);
         let generation = self.open.generation;
         cx.spawn_in(window, async move |this, cx| {
             let result = job.await;

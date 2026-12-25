@@ -85,6 +85,14 @@ impl Handle {
         .await
     }
 
+    /// Remove the files of mail and drafts that are gone.
+    ///
+    /// # Errors
+    /// Reports storage failures.
+    pub async fn tidy(&self) -> Result<(), Error> {
+        self.ask(crate::store::Store::collect_orphan_blobs).await
+    }
+
     /// Persist an authenticated LIST result, and say how many moves lead nowhere now.
     /// # Errors
     /// Rejects invalid names and failed writes.

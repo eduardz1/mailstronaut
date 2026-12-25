@@ -358,6 +358,7 @@ async fn private_portal_reminders_replace_after_crash_and_honor_actions_privacy_
         handle.clone(),
         Arc::new(config),
         Arc::new(Notify::new()),
+        super::service::Desktop::default(),
         &CancellationToken::new(),
     );
     tokio::time::timeout(Duration::from_secs(4), async {

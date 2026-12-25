@@ -5,11 +5,11 @@ use super::{desktop, now};
 use mailstronaut_config::Config;
 use mailstronaut_core::{
     reminders::{self, When},
-    store::reminders::{Reminder, Schedule},
+    store::reminders::{Reminder, Schedule, State},
     worker::Handle,
 };
 use std::{sync::Arc, time::Duration};
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::{Mutex, Notify, mpsc};
 use tokio_util::sync::CancellationToken;
 
 /// A sleeping loop still rechecks this often, in case the clock or timezone moved.
@@ -25,6 +25,10 @@ pub(super) enum Update {
     Open(Reminder),
     Error(&'static str),
 }
+
+/// The connection that the desktop answers when somebody clicks a notification. It outlasts the
+/// configuration that it was made for, as the notifications do.
+pub(super) type Desktop = Arc<Mutex<Option<Arc<desktop::Client>>>>;
 
 /// Reminders of one configuration, until this is dropped. The receiver must be read even
 /// while there is no window: opening a notification is what makes one.
@@ -42,11 +46,19 @@ impl Service {
         store: Handle,
         config: Arc<Config>,
         wake: Arc<Notify>,
+        desktop: Desktop,
         parent: &CancellationToken,
     ) -> (Self, mpsc::Receiver<Update>) {
         let cancel = parent.child_token();
         let (updates, receiver) = mpsc::channel(8);
-        runtime.spawn(engine(store, config, wake, updates, cancel.clone()));
+        runtime.spawn(engine(
+            store,
+            config,
+            wake,
+            desktop,
+            updates,
+            cancel.clone(),
+        ));
         (Self(cancel), receiver)
     }
 }
@@ -113,19 +125,34 @@ pub(super) async fn engine(
     store: Handle,
     config: Arc<Config>,
     wake: Arc<Notify>,
+    desktop: Desktop,
     updates: mpsc::Sender<Update>,
     cancel: CancellationToken,
 ) {
-    let mut client = None;
+    // The engine of the configuration before lets go of it when it ends.
+    let mut client = desktop.lock().await;
+    follow(&store, &config, &wake, &mut client, &updates, &cancel).await;
+    drop(client);
+}
+
+async fn follow(
+    store: &Handle,
+    config: &Config,
+    wake: &Notify,
+    client: &mut Option<Arc<desktop::Client>>,
+    updates: &mpsc::Sender<Update>,
+    cancel: &CancellationToken,
+) {
     loop {
-        let (records, status, next) = step(&store, &config, &mut client, &cancel).await;
-        let pause = if status.is_empty() {
+        let (records, status, next) = step(store, config, client, cancel).await;
+        // One that is due and may not be shown is not waited for.
+        let hidden = !config.notifications.enabled && next.is_some_and(|at| at <= now());
+        let pause = if status.is_empty() && !hidden {
             sleep_for(next, now())
         } else {
             PAUSE
         };
-        if !crate::cancellable_send::send(&updates, Update::Current(records, status), &cancel).await
-        {
+        if !crate::cancellable_send::send(updates, Update::Current(records, status), cancel).await {
             return;
         }
         let events = client
@@ -143,12 +170,12 @@ pub(super) async fn engine(
             () = tokio::time::sleep(pause) => {}
             action = action => {
                 if let Some(action) = action {
-                    let update = match handle_action(&store, &config, action).await {
+                    let update = match handle_action(store, config, action).await {
                         Ok(Some(record)) => Some(Update::Open(record)),
                         Ok(None) => None,
                         Err(error) => Some(Update::Error(error)),
                     };
-                    if let Some(update) = update && !crate::cancellable_send::send(&updates, update, &cancel).await { return; }
+                    if let Some(update) = update && !crate::cancellable_send::send(updates, update, cancel).await { return; }
                 }
             }
         }
@@ -172,7 +199,14 @@ pub(super) async fn step(
         .unwrap_or_default();
     let next = store.next_reminder(accounts.clone()).await.ok().flatten();
     let due = config.notifications.enabled && next.is_some_and(|at| at <= now());
-    if (!withdrawals.is_empty() || due) && client.is_none() {
+    // One that is on the screen since the last start still has its buttons.
+    let shown = config.notifications.enabled && client.is_none() && {
+        let records = store.reminders(accounts.clone()).await.unwrap_or_default();
+        records
+            .iter()
+            .any(|record| record.state == State::Delivered)
+    };
+    if (!withdrawals.is_empty() || due || shown) && client.is_none() {
         match desktop::bounded(desktop::Client::connect()).await {
             Ok(connected) => *client = Some(connected),
             Err(error) => error.clone_into(&mut status),
