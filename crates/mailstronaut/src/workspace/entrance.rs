@@ -18,6 +18,9 @@ use crate::{
     motion::{LONG, SHORT, arrive, settle},
 };
 
+/// From how far the next message comes to the place of the one before.
+const STEP: Pixels = px(28.);
+
 /// What of the open message is seen to come.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Way {
@@ -25,8 +28,9 @@ pub(super) enum Way {
     Pane,
     /// Its head. The list beside it shows which one it is.
     Head,
-    /// Nothing: it is another message of the same conversation.
-    Within,
+    /// It is another message of the same conversation, whose page [`super::unfold`] moves. Where that
+    /// is a list beside the letter, the letter comes from below or from above, as in the list.
+    Within(Pixels),
     /// The next one or the one before, where the list is out of sight: from below or from above.
     Page(Pixels),
 }
@@ -100,7 +104,8 @@ impl Workspace {
             return Way::Pane;
         };
         if open.same_group(row) {
-            return Way::Within;
+            let later = row.received_at >= open.received_at;
+            return Way::Within(if later { STEP } else { -STEP });
         }
         if !self.covers_list(Layout::of(window), cx) {
             return Way::Head;
@@ -108,7 +113,11 @@ impl Workspace {
         let rows = self.list.read(cx).delegate();
         let place = |row| rows.place(row).map(|place| (place.section, place.row));
         // One that has just left the list was before the one that follows it.
-        Way::Page(px(if place(row) >= place(open) { 28. } else { -28. }))
+        Way::Page(if place(row) >= place(open) {
+            STEP
+        } else {
+            -STEP
+        })
     }
 
     /// The open message has just taken the place of the one that was `left`.
@@ -137,9 +146,13 @@ impl Workspace {
             return;
         };
         if before.is_some_and(|before| before.same_group(row)) {
+            if matches!(self.comes(), Some(Way::Within(_))) {
+                self.unfold.set_out();
+            }
             let place = self.open_place(row.id, Layout::of(window), cx);
             self.page.scroll_to_top_of_item(place);
         } else {
+            self.unfold.forget();
             self.page.set_offset(gpui::Point::default());
             self.facts.set_offset(gpui::Point::default());
         }
@@ -170,20 +183,24 @@ impl Workspace {
         let from = match self.comes() {
             Some(Way::Head) => px(8.),
             Some(Way::Page(from)) => from,
-            Some(Way::Pane | Way::Within) | None => return element.into_any_element(),
+            Some(Way::Pane | Way::Within(_)) | None => return element.into_any_element(),
         };
         arrive((part, self.open.generation), from, element).into_any_element()
     }
 
     /// The sheet with the page and what is below it, which come as well when nothing else shows
-    /// that it is another.
+    /// that it is another. `alone` says that the rest of the conversation is not around it.
     pub(super) fn coming_page<E: Styled + IntoElement + 'static>(
         &self,
         part: &'static str,
+        alone: bool,
         element: E,
     ) -> AnyElement {
         match self.comes() {
             Some(Way::Page(_)) => self.coming(part, element),
+            Some(Way::Within(from)) if alone => {
+                arrive((part, self.open.generation), from, element).into_any_element()
+            }
             _ => element.into_any_element(),
         }
     }

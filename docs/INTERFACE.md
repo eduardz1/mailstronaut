@@ -112,6 +112,9 @@ of what.
 - **From one message to the next** nothing is half of each. `workspace/open.rs` has all that is known of
   the open message in one value, so the one before can be drawn as it was until the page of the next is
   there, for 250 ms at most. The same value is what is seen of a message on its way out.
+- **From one message of a conversation to another** (`workspace/unfold.rs`) the line that was chosen
+  grows into the sheet of its message, and the sheet that was open shrinks to a line. Where the
+  conversation is a list beside the letter, the mark of the open message goes to its new place in it.
 - **An open message** (`workspace/entrance.rs`) is a sheet that slides over the list and off it again. Its
   width is not animated: Blitz would have to lay out the page for every step. Messages opened quickly
   one after another are there at once.

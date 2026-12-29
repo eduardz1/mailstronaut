@@ -58,7 +58,7 @@ impl Workspace {
         });
         self.composer.update(cx, |composer, cx| composer.flush(cx));
         let way = self.way(&row, window, cx);
-        let conversation = if way == Way::Within {
+        let conversation = if matches!(way, Way::Within(_)) {
             self.open.conversation.clone()
         } else {
             Self::conversation(&self.runtime, cx)

@@ -18,9 +18,9 @@ use gpui::{
     AnyElement, App, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, StyleRefinement, Styled, div, prelude::FluentBuilder as _, px,
 };
-use mailstronaut_core::reply::Kind;
+use mailstronaut_core::{reply::Kind, store::mailbox::Summary};
 
-use super::{ANSWER, Layout, Opened, Workspace, panes::WIDEST_LETTER};
+use super::{ANSWER, Layout, Opened, Workspace, panes::WIDEST_LETTER, unfold::Piece};
 use crate::{conversation::Line, mailbox::Row};
 
 /// In the middle of a pane that is wider than a letter.
@@ -33,9 +33,15 @@ fn column<E: Styled>(part: E, layout: Layout) -> E {
 }
 
 /// What one message lies on.
-fn sheet(cx: &App) -> GroupBox {
+fn sheet(edge: bool, cx: &App) -> GroupBox {
+    let style = StyleRefinement::default();
+    let style = if edge {
+        style
+    } else {
+        style.border_color(gpui::transparent_black())
+    };
     GroupBox::new().outline().content_style(
-        StyleRefinement::default()
+        style
             .p_0()
             .gap_0()
             .overflow_hidden()
@@ -243,7 +249,7 @@ impl Workspace {
         // Laid out, as the page is only made for a place in the window, but not seen.
         let unseen = |part: gpui::Div| part.when(self.before_page(cx), |part| part.opacity(0.));
         let answers = (!answering && !self.demo)
-            .then(|| self.coming_page("opened-answers", unseen(self.answers(cx))));
+            .then(|| self.coming_page("opened-answers", layout.facts, unseen(self.answers(cx))));
         let page = if layout.facts {
             // The facts keep their distance from the sheet by themselves.
             let beside = |part: gpui::Div| {
@@ -252,9 +258,11 @@ impl Workspace {
                     .when(answering, |part| part.pl(layout.margin()))
                     .pr(layout.margin())
             };
-            page.child(unseen(beside(div())).py_2().child(
-                self.coming_page("opened-page", self.moving(sheet(cx).child(self.letter(cx)))),
-            ))
+            page.child(unseen(beside(div())).py_2().child(self.coming_page(
+                "opened-page",
+                true,
+                self.moving(sheet(true, cx).child(self.letter(cx))),
+            )))
             .children(answers.map(|answers| beside(div()).pb_4().child(answers)))
             // An answer has the place where the conversation was listed.
             .children(
@@ -265,10 +273,15 @@ impl Workspace {
             )
         } else {
             let (earlier, later) = self.open.conversation.read(cx).around(row.id);
-            let member = |member| {
-                column(div(), layout)
-                    .child(sheet(cx).child(self.member_line(member, cx)))
-                    .into_any_element()
+            let place = |piece, part: AnyElement| {
+                let new = piece == Piece::Message(row.id);
+                self.unfold.draw(piece, new, part)
+            };
+            let sheet = || sheet(!self.unfold.moves(), cx);
+            let member = |member: &Summary| {
+                let line = sheet().child(self.member_line(member, cx));
+                let line = place(Piece::Message(member.id), line.into_any_element());
+                column(div(), layout).child(line).into_any_element()
             };
             let about = div()
                 .px_6()
@@ -280,21 +293,31 @@ impl Workspace {
                 .children(self.about(row, false, cx));
             let about = self.coming("opened-about", about);
             let subject = column(self.large_subject(row), layout).px_8().pt_5().pb_3();
-            page.child(self.coming("opened-subject", subject))
-                .children(earlier.into_iter().map(|line| match line {
-                    Line::Message(message) => member(message),
-                    Line::Folded(count) => {
-                        column(Self::folded_line(count, cx), layout).into_any_element()
-                    }
-                }))
-                .child(column(div(), layout).child(self.coming_page(
+            page.child(place(
+                Piece::Subject,
+                self.coming("opened-subject", subject),
+            ))
+            .children(earlier.into_iter().map(|line| match line {
+                Line::Message(message) => member(message),
+                Line::Folded(count) => {
+                    let line = Self::folded_line(count, cx).into_any_element();
+                    let line = place(Piece::Folded, line);
+                    column(div(), layout).child(line).into_any_element()
+                }
+            }))
+            .child(column(div(), layout).child(place(
+                Piece::Message(row.id),
+                self.coming_page(
                     "opened-page",
-                    self.moving(
-                        sheet(cx).child(div().w_full().child(about).child(self.letter(cx))),
-                    ),
-                )))
-                .children(later.into_iter().map(member))
-                .children(answers.map(|answers| column(div(), layout).pb_4().child(answers)))
+                    false,
+                    self.moving(sheet().child(div().w_full().child(about).child(self.letter(cx)))),
+                ),
+            )))
+            .children(later.into_iter().map(member))
+            .children(answers.map(|answers| {
+                let answers = place(Piece::Answers, answers);
+                column(div(), layout).pb_4().child(answers)
+            }))
         };
         div()
             .relative()

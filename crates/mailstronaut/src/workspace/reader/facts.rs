@@ -20,7 +20,7 @@ use mailstronaut_core::{
     store::mailbox::Summary,
 };
 
-use super::super::{Layout, Workspace};
+use super::super::{Layout, Workspace, unfold::Piece};
 use crate::{
     conversation::Line,
     faces,
@@ -344,6 +344,9 @@ impl Workspace {
                         count => format!("{count} more messages"),
                     })
                     .on_click(cx.listener(|this, _, _, cx| {
+                        if !cx.reduce_motion() {
+                            this.unfold.set_out();
+                        }
                         this.open
                             .conversation
                             .update(cx, crate::conversation::Conversation::unfold);
@@ -358,9 +361,16 @@ impl Workspace {
         if earlier.is_empty() && later.is_empty() {
             return None;
         }
-        let here = div()
+        // It goes from the one that was open before to this one, below what they say.
+        let mark = div()
+            .w_full()
+            .h_full()
             .rounded(cx.theme().radius)
-            .bg(cx.theme().list_active)
+            .bg(cx.theme().list_active);
+        let mark = self.unfold.draw(Piece::Mark, false, mark);
+        let here = div()
+            .relative()
+            .child(div().absolute().inset_0().child(mark))
             .px_2()
             .py_1()
             .child(self.member(

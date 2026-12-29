@@ -58,6 +58,7 @@ mod selection;
 mod shift;
 mod sync_view;
 mod translate;
+mod unfold;
 mod warnings;
 mod writing;
 
@@ -213,6 +214,7 @@ pub struct Workspace {
     query_generation: u64,
     entrance: entrance::Entrance,
     shift: shift::Shift,
+    unfold: unfold::Unfold,
     parts: parts::Parts,
     written: parts::Written,
     demo: bool,
@@ -366,6 +368,7 @@ impl Workspace {
             query_generation: 0,
             entrance: entrance::Entrance::new(),
             shift: shift::Shift::default(),
+            unfold: unfold::Unfold::default(),
             parts: parts::Parts::new(cx),
             written: parts::Written::default(),
             demo,
