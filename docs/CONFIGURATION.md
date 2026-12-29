@@ -147,8 +147,9 @@ and what you write, always have opaque paper behind them.
 ## Animations
 
 With `animations = "system"` things move unless the desktop asks for less motion. GNOME and KDE have a
-setting for that. `"off"` stops them everywhere in Mailstronaut, and `"on"` shows them whatever the
-desktop says. It is under Settings → Appearance too.
+setting for that. With `"off"` nothing moves, also no menu or dialog; only the highlight on a setting
+that you searched for still fades. `"on"` shows them whatever the desktop says. It is under Settings →
+Appearance too.
 
 ## Home Manager
 
