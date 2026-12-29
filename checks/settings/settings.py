@@ -7,6 +7,7 @@ from ui import BUTTON, ENTRY, App, Portal, config, copied, folder, key, run, say
 import os
 
 program = os.environ["APP"]
+SLIDER = 51
 
 
 def show(app, words):
@@ -64,7 +65,13 @@ with App() as app:
     switch(app, "Include message previews")
     switch(app, "Notify me about new mail and reminders")
     switch(app, "Keep running after closing")
-    switch(app, "Transparent window")
+    show(app, "Animations")
+    app.click("Animations: System")
+    app.click("Off", 35)
+    show(app, "Window opacity")
+    app.click("Window opacity", SLIDER)
+    key("Left")
+    opacity = app.find("%").name
     number(app, "Poll interval", "120")
     number(app, "History limit", "30")
     show(app, "appearance")
@@ -75,7 +82,8 @@ with App() as app:
     app.click("Save preferences")
     wait("the file to be written", lambda: config.read_text() != original)
     saved = settings()
-    assert saved["theme"]["transparent"]
+    assert saved["animations"] == "off"
+    assert opacity == f"{saved['theme']['opacity']:.0%}" and 0.3 < saved["theme"]["opacity"] < 0.6, (opacity, saved["theme"])
     assert saved["appearance"] == "dark" and saved["timeZone"] == "Europe/Rome"
     assert saved["reminders"] == {"morning": "10:30", "evening": "19:15"}, saved["reminders"]
     assert saved["notifications"] == {"enabled": False, "showPreview": True}, saved["notifications"]

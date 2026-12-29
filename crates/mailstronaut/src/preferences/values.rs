@@ -1,6 +1,6 @@
 //! The settings the page can change, and how they are written back.
 
-use mailstronaut_config::{Appearance, Config, native, source::Ownership};
+use mailstronaut_config::{Animations, Appearance, Config, native, source::Ownership};
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc};
 
@@ -29,7 +29,9 @@ impl Snapshot {
 )]
 pub(super) struct Values {
     pub(super) appearance: String,
-    pub(super) transparent: bool,
+    pub(super) animations: String,
+    /// Of the window, in percent.
+    pub(super) opacity: f64,
     pub(super) automatic: bool,
     pub(super) background: bool,
     pub(super) poll_seconds: f64,
@@ -58,7 +60,13 @@ impl Values {
                 _ => "system",
             }
             .into(),
-            transparent: config.theme.transparent,
+            animations: match config.animations {
+                Animations::On => "on",
+                Animations::Off => "off",
+                _ => "system",
+            }
+            .into(),
+            opacity: (100. * config.theme.opacity).round(),
             automatic: config.sync.automatic,
             background: config.background.enabled,
             poll_seconds: f64::from(config.sync.poll_seconds),
@@ -86,11 +94,12 @@ impl Values {
         if self.appearance != baseline.appearance {
             native::merge(&mut patch, json!({"appearance": self.appearance}));
         }
-        if self.transparent != baseline.transparent {
-            native::merge(
-                &mut patch,
-                json!({"theme": {"transparent": self.transparent}}),
-            );
+        if self.animations != baseline.animations {
+            native::merge(&mut patch, json!({"animations": self.animations}));
+        }
+        if self.opacity != baseline.opacity {
+            let opacity = self.opacity / 100.;
+            native::merge(&mut patch, json!({"theme": {"opacity": opacity}}));
         }
         if self.automatic != baseline.automatic {
             native::merge(&mut patch, json!({"sync": {"automatic": self.automatic}}));

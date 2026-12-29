@@ -89,9 +89,9 @@ of what.
   behind the list. The main button glows, and a chosen row has a light of its own that goes with the
   choice.
 - **Glass** (`look/glass.rs`). Where the user wants it and the compositor can blur what is behind a
-  window, `look::sky` and `look::page` let it through: as much as the settings of the desktop say where
-  it has any that are known here, and otherwise a fixed part. Each place has only one
-  of the two behind it, as two layers would let less through. Letters, what one writes, menus and
+  window, `look::sky` and `look::page` let it through, as much as `theme.opacity` says: the protocols
+  for blurring have no word for it. Each place has only one of the two behind it, as two layers would
+  let less through. Letters, what one writes, menus and
   dialogs stay opaque, with `theme.background` or `theme.popover`.
 - **A colour for each account** (`look::account`) stands beside its name, in the folders and in the rows. The
   letters or the name say the same without it. A row in one line beside a message has only the dot, with the
@@ -138,8 +138,9 @@ of what.
   each other, as GPUI draws everything inside a view that it draws. While a screen reader listens, all of
   the window is drawn each time, because GPUI leaves the names in a part it reuses out of the tree;
   `checks/mailbox/parts.py` compares the two pictures.
-- **Reduced motion** is a setting of the desktop, which Kit reads. What has a clock of its own, as the
-  rows, the panes and the open message, asks `cx.reduce_motion()` by itself.
+- **Reduced motion** is a setting of the desktop, which Kit reads, unless `animations` says on or off.
+  What has a clock of its own, as the rows, the panes and the open message, asks `cx.reduce_motion()` by
+  itself. `checks/settings/motion.py` looks at the pictures between two views.
 
 ## Where the components need care
 

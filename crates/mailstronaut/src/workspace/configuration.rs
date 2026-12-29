@@ -1,5 +1,6 @@
 //! Taking over a loaded configuration, and the Settings page.
 
+use gpui::base::{ReduceMotionPreference, set_reduce_motion_preference};
 use gpui::component::{
     ActiveTheme as _, Disableable as _, Theme, ThemeMode,
     button::Button,
@@ -9,7 +10,7 @@ use gpui::component::{
 use gpui::{
     AppContext as _, Context, IntoElement, ParentElement as _, Styled as _, Window, div, px,
 };
-use mailstronaut_config::{Appearance, Config, source};
+use mailstronaut_config::{Animations, Appearance, Config, source};
 use mailstronaut_core::{store::browse::Scope, worker::Worker};
 use std::{
     path::{Path, PathBuf},
@@ -295,6 +296,14 @@ impl Workspace {
     }
 
     fn apply_appearance(&mut self, config: &Config, window: &mut Window, cx: &mut Context<Self>) {
+        set_reduce_motion_preference(
+            match config.animations {
+                Animations::On => ReduceMotionPreference::Allow,
+                Animations::Off => ReduceMotionPreference::Reduce,
+                _ => ReduceMotionPreference::System,
+            },
+            cx,
+        );
         self.theme_override = match config.appearance {
             Appearance::Dark => Some(ThemeMode::Dark),
             Appearance::Light => Some(ThemeMode::Light),
@@ -316,14 +325,13 @@ impl Workspace {
         }
     }
 
-    /// Somebody who writes a theme, or changes the transparency of the desktop, sees what it looks
-    /// like on coming back to the window.
+    /// Somebody who writes a theme sees what it looks like on coming back to the window.
     pub(super) fn reread_themes(&self, window: &Window, cx: &Context<Self>) {
         let config = self.declaration.active().map(|config| config.theme.clone());
         let Some((theme, path)) = config.zip(self.config_path.clone()) else {
             return;
         };
-        if theme.light.is_none() && theme.dark.is_none() && !theme.transparent {
+        if theme.light.is_none() && theme.dark.is_none() {
             return;
         }
         let Ok(executable) = std::env::current_exe() else {

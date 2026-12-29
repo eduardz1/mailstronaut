@@ -20,11 +20,12 @@ in
   schemaVersion = 1;
   timeZone = "Europe/Paris";
   appearance = "system"; # system | light | dark
+  animations = "system"; # system | on | off
   theme = {
     # Colours of your own, from themes/NAME.nix beside this file. Omit one for the built-in colours.
     light = "paper";
     dark = "mine";
-    transparent = true; # let what is behind the window show through, blurred; false unless set
+    opacity = 0.8; # below 1, what is behind the window shows through, blurred; 1 unless set
   };
 
   background.enabled = true; # keep running after the window is closed; false unless set
@@ -137,13 +138,17 @@ built-in colours are used.
 
 ### Transparency
 
-With `theme.transparent = true`, or the switch under Settings → Appearance, what is behind the window
-shows through, blurred. This works on every desktop whose compositor offers the Wayland protocol
-`ext-background-effect-v1`, or the older one of KDE. On others the window stays opaque.
+With `theme.opacity` below 1, or "Window opacity" in Settings below 100%, what is behind the window
+shows through, blurred. This works the same on every desktop whose compositor offers the Wayland
+protocol `ext-background-effect-v1`, or the older one of KDE. On others the window stays opaque. The
+protocols say nothing about how transparent a desktop wants its windows, so this is set here. Messages,
+and what you write, always have opaque paper behind them.
 
-If the settings of the desktop say how transparent windows are, and whether they are at all, the
-window follows them. So far that is read on COSMIC. A window that fills the screen stays opaque unless
-the desktop is set otherwise. Messages, and what you write, always have opaque paper behind them.
+## Animations
+
+With `animations = "system"` things move unless the desktop asks for less motion. GNOME and KDE have a
+setting for that. `"off"` stops them everywhere in Mailstronaut, and `"on"` shows them whatever the
+desktop says. It is under Settings → Appearance too.
 
 ## Home Manager
 

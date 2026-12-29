@@ -14,7 +14,7 @@ pub use account::{
 };
 pub use validate::ValidationError;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 /// Configuration format supported by this crate.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -31,6 +31,9 @@ pub struct Config {
     /// Light or dark.
     #[serde(default)]
     pub appearance: Appearance,
+    /// Whether things move on their way.
+    #[serde(default)]
+    pub animations: Animations,
     /// Colours of one's own.
     #[serde(default)]
     pub theme: Theme,
@@ -83,8 +86,22 @@ pub enum Appearance {
     Dark,
 }
 
+/// Whether things move on their way, or are at once where they go.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum Animations {
+    #[default]
+    /// As the desktop has it.
+    System,
+    /// They move.
+    On,
+    /// Nothing moves.
+    Off,
+}
+
 /// Colours. `NAME` as `light` or `dark` is the file `themes/NAME.nix` beside the configuration.
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 #[non_exhaustive]
 pub struct Theme {
@@ -92,8 +109,34 @@ pub struct Theme {
     pub light: Option<String>,
     /// The colours in the dark.
     pub dark: Option<String>,
-    /// Whether what is behind the window shows through, blurred, on desktops that can do that.
-    pub transparent: bool,
+    /// How opaque the window is, from 0 to 1. What is behind it shows through, blurred, on
+    /// desktops that can do that.
+    #[serde(deserialize_with = "number")]
+    pub opacity: f64,
+}
+
+/// To Nix, `1` is of another kind than `0.5`.
+fn number<'de, D: Deserializer<'de>>(source: D) -> Result<f64, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Number {
+        Whole(i32),
+        Part(f64),
+    }
+    Number::deserialize(source).map(|number| match number {
+        Number::Whole(whole) => whole.into(),
+        Number::Part(part) => part,
+    })
+}
+
+impl Default for Theme {
+    fn default() -> Self {
+        Self {
+            light: None,
+            dark: None,
+            opacity: 1.,
+        }
+    }
 }
 
 /// Background operation settings.

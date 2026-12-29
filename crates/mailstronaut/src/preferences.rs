@@ -11,6 +11,7 @@ use gpui::component::{
     combobox::{ComboboxEvent, ComboboxState},
     searchable_list::SearchableVec,
     setting::{SelectIndex, SettingGroup},
+    slider::{SliderEvent, SliderState},
     time_field::{HourCycle, TimeFieldEvent, TimeFieldState},
 };
 use gpui::{
@@ -48,6 +49,8 @@ pub struct Preferences {
     morning: Entity<TimeFieldState>,
     evening: Entity<TimeFieldState>,
     zone: Entity<ComboboxState<SearchableVec<SharedString>>>,
+    /// Of the window, in percent.
+    opacity: Entity<SliderState>,
     languages: Entity<languages::Languages>,
     /// The dictionaries on this computer.
     dictionaries: Vec<String>,
@@ -83,42 +86,37 @@ impl Preferences {
         for (field, is_morning) in [(&morning, true), (&evening, false)] {
             events.push(
                 cx.subscribe(field, move |this, _, event: &TimeFieldEvent, cx| {
-                    if this.editable()
-                        && !this.busy()
-                        && let Some(draft) = &mut this.draft
-                    {
-                        let TimeFieldEvent::Change(time) = event;
-                        let value = time.strftime("%H:%M").to_string();
+                    let TimeFieldEvent::Change(time) = event;
+                    let value = time.strftime("%H:%M").to_string();
+                    let field = |draft: &mut Values| {
                         if is_morning {
                             draft.morning = value;
                         } else {
                             draft.evening = value;
                         }
-                        this.error = None;
-                        cx.emit(Event::Changed);
-                    }
+                    };
+                    this.edit(field, cx);
                 }),
             );
         }
         events.push(cx.subscribe(
             &zone,
             |this, _, event: &ComboboxEvent<SearchableVec<SharedString>>, cx| {
-                if this.editable()
-                    && !this.busy()
-                    && let Some(draft) = &mut this.draft
-                {
-                    // This pin can reuse a filtered row index and skip Change.
-                    // Confirm still supplies the actual selection on dismissal.
-                    let (ComboboxEvent::Change(values) | ComboboxEvent::Confirm(values)) = event;
-                    draft.zone = values
-                        .first()
-                        .filter(|value| value.as_ref() != SYSTEM_ZONE)
-                        .map_or_else(String::new, ToString::to_string);
-                    this.error = None;
-                    cx.emit(Event::Changed);
-                }
+                // This pin can reuse a filtered row index and skip Change.
+                // Confirm still supplies the actual selection on dismissal.
+                let (ComboboxEvent::Change(values) | ComboboxEvent::Confirm(values)) = event;
+                let zone = values
+                    .first()
+                    .filter(|value| value.as_ref() != SYSTEM_ZONE)
+                    .map_or_else(String::new, ToString::to_string);
+                this.edit(|draft| draft.zone = zone, cx);
             },
         ));
+        let opacity = cx.new(|_| SliderState::new());
+        events.push(cx.subscribe(&opacity, |this, _, event: &SliderEvent, cx| {
+            let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
+            this.edit(|draft| draft.opacity = value.start().into(), cx);
+        }));
         let languages = cx.new(|_| languages::Languages::new(runtime.handle().clone()));
         // Its progress is shown on this page.
         events.push(cx.observe(&languages, |_, _, cx| cx.emit(Event::Changed)));
@@ -145,11 +143,24 @@ impl Preferences {
             morning,
             evening,
             zone,
+            opacity,
             dictionaries: installed()
                 .iter()
                 .map(|dictionary| dictionary.name.clone())
                 .collect(),
             _field_events: events,
+        }
+    }
+
+    /// Change what will be saved.
+    fn edit(&mut self, change: impl FnOnce(&mut Values), cx: &mut Context<Self>) {
+        if self.editable()
+            && !self.busy()
+            && let Some(draft) = &mut self.draft
+        {
+            change(draft);
+            self.error = None;
+            cx.emit(Event::Changed);
         }
     }
 
@@ -197,6 +208,10 @@ impl Preferences {
         self.zone.update(cx, |field, cx| {
             field.set_selected_values(&[SharedString::from(zone.to_owned())], window, cx);
         });
+        #[expect(clippy::cast_possible_truncation, reason = "It is a percentage.")]
+        let opacity = draft.opacity as f32;
+        self.opacity
+            .update(cx, |field, cx| field.set_value(opacity, window, cx));
     }
 
     pub fn loading(&mut self, cx: &mut Context<Self>) {

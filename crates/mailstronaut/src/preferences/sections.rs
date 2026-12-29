@@ -7,8 +7,10 @@ use gpui::component::{
     clipboard::Clipboard,
     combobox::Combobox,
     description_list::DescriptionList,
+    h_flex,
     label::Label,
     setting::{NumberFieldOptions, SettingField, SettingGroup, SettingItem},
+    slider::Slider,
     time_field::TimeField,
     toolbar::Toolbar,
 };
@@ -85,16 +87,7 @@ impl Preferences {
         (
             move |cx| read.read(cx).draft.as_ref().map_or_else(T::default, get),
             move |value, cx| {
-                write.update(cx, |this, cx| {
-                    if this.editable()
-                        && !this.busy()
-                        && let Some(draft) = &mut this.draft
-                    {
-                        set(draft, value);
-                        this.error = None;
-                        cx.emit(Event::Changed);
-                    }
-                });
+                write.update(cx, |this, cx| this.edit(|draft| set(draft, value), cx));
             },
         )
     }
@@ -106,8 +99,12 @@ impl Preferences {
             |v| v.appearance.clone().into(),
             |v, value| v.appearance = value.to_string(),
         );
-        let (get_transparent, set_transparent) =
-            Self::bind(view, |v| v.transparent, |v, value| v.transparent = value);
+        let (get_animations, set_animations) = Self::bind::<SharedString>(
+            view,
+            |v| v.animations.clone().into(),
+            |v, value| v.animations = value.to_string(),
+        );
+        let opacity = view.read(cx).opacity.clone();
         crate::preferences::group()
             .title("Appearance")
             .item(
@@ -129,13 +126,45 @@ impl Preferences {
             )
             .item(
                 SettingItem::new(
-                    "Transparent window",
-                    SettingField::switch(get_transparent, set_transparent),
+                    "Animations",
+                    SettingField::dropdown(
+                        vec![
+                            ("system".into(), "System".into()),
+                            ("on".into(), "On".into()),
+                            ("off".into(), "Off".into()),
+                        ],
+                        get_animations,
+                        set_animations,
+                    ),
+                )
+                .description("System follows the desktop, if it has a setting for less motion.")
+                .keywords(["animation", "motion", "movement", "transition"])
+                .disabled(disabled),
+            )
+            .item(
+                SettingItem::new(
+                    "Window opacity",
+                    SettingField::render(move |options, _, cx| {
+                        h_flex()
+                            .gap_3()
+                            .child(
+                                Slider::new(&opacity)
+                                    .w(px(200.))
+                                    .disabled(options.is_disabled())
+                                    .accessibility_label("Window opacity"),
+                            )
+                            .child(
+                                Label::new(format!("{}%", opacity.read(cx).value().start()))
+                                    .w(px(44.))
+                                    .text_sm()
+                                    .text_right(),
+                            )
+                    }),
                 )
                 .description(
-                    "Shows what is behind the window, blurred, where the desktop supports it.",
+                    "Below 100%, what is behind the window shows through, blurred, if the desktop can blur it.",
                 )
-                .keywords(["transparency", "glass", "blur", "frosted", "opacity"])
+                .keywords(["transparency", "transparent", "glass", "blur", "frosted"])
                 .disabled(disabled),
             )
     }

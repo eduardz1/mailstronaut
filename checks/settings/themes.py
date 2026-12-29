@@ -10,7 +10,7 @@ folder.mkdir()
 theme = folder / "mine.nix"
 theme.write_text('{ page = "#123456"; }')
 text = config.read_text()
-config.write_text(text.replace('appearance = "light";', 'appearance = "dark"; theme.dark = "mine";'))
+config.write_text(text.replace('appearance = "light";', 'appearance = "dark"; theme.dark = "mine"; theme.opacity = 0.5;'))
 
 
 def come_back():
@@ -28,7 +28,7 @@ def fills(rgb):
 with App() as app:
     app.arrived()
     wait("the page of the theme", lambda: fills(PAGE))
-    say("a window has the colours of a theme file")
+    say("a window has the colours of a theme file, and lets nothing through where nothing can blur it")
 
     theme.write_text('{ page = "#563412"; }')
     come_back()

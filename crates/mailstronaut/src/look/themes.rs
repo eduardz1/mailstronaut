@@ -56,7 +56,7 @@ pub(super) fn built_in() -> Looks {
     Looks {
         light: look(&Colors::default(), &lotus()),
         dark: look(&Colors::default(), &dragon()),
-        glass: [None; 2],
+        opacity: 1.,
         problem: None,
     }
 }
@@ -69,9 +69,10 @@ pub async fn read(
     cancel: &CancellationToken,
 ) -> Looks {
     let mut looks = built_in();
-    if wanted.transparent {
-        let read = || [false, true].map(glass::read);
-        looks.glass = tokio::task::spawn_blocking(read).await.unwrap_or_default();
+    if wanted.opacity < 1. && matches!(tokio::task::spawn_blocking(glass::blurs).await, Ok(true)) {
+        #[expect(clippy::cast_possible_truncation, reason = "It is from 0 to 1.")]
+        let opacity = wanted.opacity as f32;
+        looks.opacity = opacity;
     }
     for (name, dark) in [(&wanted.light, false), (&wanted.dark, true)] {
         let Some(name) = name else { continue };

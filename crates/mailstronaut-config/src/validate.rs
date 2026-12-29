@@ -316,6 +316,11 @@ impl Config {
         for name in [&self.theme.light, &self.theme.dark].into_iter().flatten() {
             check(valid_id(name), "theme", "expected the name of a theme file");
         }
+        check(
+            (0. ..=1.).contains(&self.theme.opacity),
+            "theme.opacity",
+            "expected a number from 0 to 1",
+        );
         if let Some(zone) = self.time_zone.as_ref() {
             check(
                 zone.parse::<chrono_tz::Tz>().is_ok(),

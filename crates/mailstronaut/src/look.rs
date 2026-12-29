@@ -81,8 +81,8 @@ impl Inks {
 pub struct Looks {
     light: Look,
     dark: Look,
-    /// In the light and in the dark.
-    glass: [Option<glass::Glass>; 2],
+    /// How opaque the window is.
+    opacity: f32,
     /// Why one that was asked for is not among them.
     pub problem: Option<String>,
 }
@@ -238,27 +238,18 @@ fn look(cx: &App) -> &Look {
     }
 }
 
-/// How opaque the window is now.
-struct Opacity(f32);
-
-impl Global for Opacity {}
-
 fn opacity(cx: &App) -> f32 {
-    cx.try_global::<Opacity>().map_or(1., |opacity| opacity.0)
+    cx.global::<Looks>().opacity
 }
 
 /// Let as much show through this window as is set. Below everything lies either [`sky`] or
 /// [`page`], and only one of them, as two would let less through.
-pub fn see_through(window: &Window, cx: &mut App) {
-    let glass = cx.global::<Looks>().glass[usize::from(cx.theme().mode.is_dark())];
-    let maximized = window.is_maximized() || window.is_fullscreen();
-    let glass = glass.and_then(|glass| glass.opacity(maximized));
-    window.set_background_appearance(if glass.is_some() {
+pub fn see_through(window: &Window, cx: &App) {
+    window.set_background_appearance(if is_glass(cx) {
         WindowBackgroundAppearance::Blurred
     } else {
         WindowBackgroundAppearance::Opaque
     });
-    cx.set_global(Opacity(glass.unwrap_or(1.)));
 }
 
 pub fn is_glass(cx: &App) -> bool {
@@ -458,9 +449,9 @@ pub fn init(cx: &mut App) {
 /// Take these colours. They are seen once the mode is set again.
 fn put_on(looks: Looks, cx: &mut App) {
     Theme::update(cx, |theme| {
-        let [light, dark] = looks.glass.map(|glass| glass.is_some());
-        theme.light_theme = looks.light.apply(&theme.light_theme, light);
-        theme.dark_theme = looks.dark.apply(&theme.dark_theme, dark);
+        let glass = looks.opacity < 1.;
+        theme.light_theme = looks.light.apply(&theme.light_theme, glass);
+        theme.dark_theme = looks.dark.apply(&theme.dark_theme, glass);
     });
     cx.set_global(looks);
 }

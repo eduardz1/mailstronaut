@@ -1,7 +1,7 @@
 //! How things move: briefly, once, and only to show what became of what.
 //!
-//! Everything here ends by itself and then asks for no more frames. Kit reads from the desktop
-//! whether motion should be reduced, and then all of it is where it ends from the start.
+//! Everything here ends by itself and then asks for no more frames. Where the
+//! desktop or the configuration wants no motion, all of it is where it ends from the start.
 
 use std::{
     fmt::Debug,

@@ -39,6 +39,24 @@ fn a_null_age_limit_is_the_complete_history_and_a_number_still_caps_it() {
 }
 
 #[test]
+fn how_opaque_the_window_is_survives_writing_and_stays_within_bounds() {
+    let read = |theme: &str| {
+        let source = format!("{{ schemaVersion = 1; animations = \"off\"; {theme} }}");
+        crate::evaluate_unisolated(&source)
+    };
+    assert_eq!(read("").expect("no theme").theme.opacity.to_string(), "1");
+    let config = read("theme.opacity = 0.43;").expect("an opacity");
+    let written = export(&config).expect("Nix");
+    let again = crate::evaluate_unisolated(&written).expect("what was written");
+    assert_eq!(again.theme.opacity.to_string(), "0.43");
+    assert_eq!(again.animations, crate::Animations::Off);
+    assert!(read("theme.opacity = 1;").is_ok());
+    for outside in ["1.1", "-0.1", "43"] {
+        assert!(read(&format!("theme.opacity = {outside};")).is_err());
+    }
+}
+
+#[test]
 fn declared_values_win_while_undeclared_ones_and_whole_lists_follow_the_contract() {
     let mut current = json!({
         "appearance": "dark",
