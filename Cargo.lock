@@ -5927,6 +5927,7 @@ dependencies = [
  "parley",
  "peniko",
  "stylo",
+ "taffy 0.17.0",
  "unicode-normalization",
  "uuid",
 ]

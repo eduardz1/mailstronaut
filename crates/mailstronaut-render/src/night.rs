@@ -3,7 +3,8 @@
 //! Few senders write a dark style, so a dark reader would otherwise show white pages. This sits
 //! between Blitz and the rasterizer: light surfaces become dark ones, dark text becomes light,
 //! and hue is kept. Colours which already suit a dark page are left alone, so an email with its
-//! own `prefers-color-scheme: dark` rules keeps them. Photographs and logos are never altered.
+//! own `prefers-color-scheme: dark` rules keeps them, and so are buttons in a strong colour, with
+//! the words on them. Photographs and logos are never altered.
 
 use std::{any::Any, sync::Arc};
 
@@ -14,13 +15,17 @@ use anyrender::{
 use peniko::{
     BlendMode, Color, Fill, FontData, Gradient, StyleRef,
     color::{Oklch, Srgb},
-    kurbo::{Affine, Shape, Stroke, Vec2},
+    kurbo::{Affine, Point, Rect, Shape, Stroke, Vec2},
 };
 
 /// Surfaces at or below this lightness already suit a dark page.
 const SURFACE: f32 = 0.5;
 /// Text at or above this lightness is already readable on a dark page.
 const INK: f32 = 0.7;
+/// From this much colour on, a surface as high as a button stays as it is.
+const VIVID: f32 = 0.1;
+/// How high buttons are, in CSS pixels.
+const BUTTON: core::ops::RangeInclusive<f64> = 24.0..=72.0;
 /// Lightness of black text once adapted.
 const PAPER_WHITE: f32 = 0.93;
 
@@ -73,8 +78,23 @@ fn line(color: Color, page: f32) -> Color {
     }
 }
 
+fn vivid(color: Color) -> bool {
+    color.components[3] > 0.5 && color.convert::<Oklch>().components[1] >= VIVID
+}
+
+/// A surface as the mail has it, and where it is in the picture.
+struct Laid {
+    place: Rect,
+    color: Color,
+    /// Whether it was painted as it is.
+    kept: bool,
+}
+
 pub struct Night<'a, S> {
     scene: &'a mut S,
+    scale: f64,
+    /// The surfaces so far, the lowest first.
+    laid: Vec<Laid>,
     /// Shapes no thicker than this many physical pixels are drawn as lines.
     line: f64,
     page: f32,
@@ -84,9 +104,40 @@ impl<'a, S: PaintScene> Night<'a, S> {
     pub fn new(scene: &'a mut S, scale: f64, paper: Color) -> Self {
         Self {
             scene,
+            scale,
+            laid: Vec::new(),
             page: paper.convert::<Oklch>().components[0],
             line: 4.0 * scale,
         }
+    }
+
+    /// The topmost surface that is behind all of a place.
+    fn behind(&self, place: Rect) -> Option<&Laid> {
+        let inside = |laid: &&Laid| laid.place.inflate(1.0, 1.0).contains_rect(place);
+        self.laid.iter().rev().find(inside)
+    }
+
+    /// How a shape is painted, and what it is from now on for what lies on it.
+    fn lay(&mut self, brush: &PaintRef<'_>, place: Rect, thin: bool) -> fn(Color, f32) -> Color {
+        let Paint::Solid(color) = *brush else {
+            return if thin { line } else { surface };
+        };
+        let below = self.behind(place);
+        if thin {
+            // The edge of a button belongs to it, unless it is as pale as the page was. A strip in
+            // the colour of the page is no rule.
+            return match below {
+                Some(below) if below.kept && vivid(color) => |color, _| color,
+                Some(below) if below.kept => surface,
+                Some(below) if below.color == color => surface,
+                _ => line,
+            };
+        }
+        let kept = vivid(color) && BUTTON.contains(&(place.height() / self.scale));
+        if color.components[3] > 0.5 {
+            self.laid.push(Laid { place, color, kept });
+        }
+        if kept { |color, _| color } else { surface }
     }
 
     fn paint(
@@ -173,7 +224,10 @@ impl<S: PaintScene> PaintScene for Night<'_, S> {
         shape: &impl Shape,
         anti_aliasing: AntiAliasing,
     ) {
-        self.paint(brush.into(), line, |scene, brush| {
+        let brush = brush.into();
+        let place = transform.transform_rect_bbox(shape.bounding_box());
+        let map = self.lay(&brush, place, true);
+        self.paint(brush, map, |scene, brush| {
             scene.stroke(
                 style,
                 transform,
@@ -196,12 +250,10 @@ impl<S: PaintScene> PaintScene for Night<'_, S> {
     ) {
         // A rule covers little for its length; so does a frame, whose middle is empty.
         let bounds = shape.bounding_box();
-        let map = if shape.area().abs() <= self.line * (bounds.width() + bounds.height()) {
-            line
-        } else {
-            surface
-        };
-        self.paint(brush.into(), map, |scene, brush| {
+        let thin = shape.area().abs() <= self.line * (bounds.width() + bounds.height());
+        let brush = brush.into();
+        let map = self.lay(&brush, transform.transform_rect_bbox(bounds), thin);
+        self.paint(brush, map, |scene, brush| {
             scene.fill(
                 style,
                 transform,
@@ -228,8 +280,13 @@ impl<S: PaintScene> PaintScene for Night<'_, S> {
         glyphs: impl Iterator<Item = Glyph> + Clone,
         anti_aliasing: AntiAliasing,
     ) {
+        let on_button = glyphs.clone().next().is_some_and(|glyph| {
+            let point = transform * Point::new(glyph.x.into(), glyph.y.into());
+            let below = self.behind(Rect::from_points(point, point));
+            below.is_some_and(|below| below.kept)
+        });
         let brush = match brush.into() {
-            Paint::Solid(color) => Paint::Solid(ink(color, self.page)),
+            Paint::Solid(color) if !on_button => Paint::Solid(ink(color, self.page)),
             other => other,
         };
         self.scene.draw_glyphs(
@@ -315,6 +372,53 @@ mod tests {
         }
         let translucent = surface(Color::from_rgba8(255, 255, 255, 128), PAGE);
         assert!((translucent.components[3] - 128.0 / 255.0).abs() < 0.001);
+    }
+
+    /// The colour at a place of a page that is painted for the dark theme.
+    fn dark_at(html: &str, x: usize, y: usize) -> [u8; 3] {
+        let frame = render(html, 200, 100, true).expect("dark");
+        let at = (y * 200 + x) * 4;
+        [frame.pixels[at], frame.pixels[at + 1], frame.pixels[at + 2]]
+    }
+
+    #[test]
+    fn a_button_keeps_its_colours_and_a_large_surface_does_not() {
+        let button = |height: u32, color: &str| {
+            format!(
+                "<body style='margin:0'><div style='width:100px;height:{height}px;\
+                 background:#ffd814;border:2px solid {color}'></div>"
+            )
+        };
+        assert_eq!(dark_at(&button(32, "#fcd200"), 50, 20), [0xff, 0xd8, 0x14]);
+        assert_eq!(dark_at(&button(32, "#fcd200"), 50, 0), [0xfc, 0xd2, 0]);
+        assert!(dark_at(&button(90, "#fcd200"), 50, 20)[0] < 100);
+        // An edge that was not seen on a white page is not seen on a dark one.
+        assert!(dark_at(&button(32, "#fff"), 50, 0)[0] < 50);
+        // Black words on it stay black, and those beside it become light.
+        let words = |background: &str| {
+            let html = format!(
+                "<body style='margin:0'><div style='font:bold 40px/40px sans-serif;color:#000;\
+                 {background}'>\u{2588}\u{2588}</div>"
+            );
+            dark_at(&html, 20, 20)
+        };
+        assert!(words("background:#ffd814")[0] < 50);
+        assert!(words("")[0] > 200);
+    }
+
+    #[test]
+    fn a_low_strip_of_a_dark_page_is_no_rule() {
+        let page = |strip: &str| {
+            format!(
+                "<body style='margin:0;background:#191a19'><div style='height:20px'></div>\
+                 <div style='height:1px;background:{strip}'></div>"
+            )
+        };
+        assert_eq!(dark_at(&page("#191a19"), 50, 20), [0x19, 0x1a, 0x19]);
+        assert!(
+            dark_at(&page("#000"), 50, 20)[0] > 200,
+            "a black rule is seen"
+        );
     }
 
     #[test]

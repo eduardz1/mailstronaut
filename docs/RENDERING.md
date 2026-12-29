@@ -48,8 +48,9 @@ shown where they stand.
 Pictures from the web are left out until the reader presses **Load images**, for that message only. The
 renderer never fetches: it lists the addresses, and `mail/web_images.rs` loads them over HTTPS, without
 cookies, a referring page or the name of the application. Addresses in the own network are refused, also
-behind a redirect. Pictures of a pixel or two only report that a mail was opened, and are never offered.
-The sender can still see that somebody loaded the others.
+behind a redirect. Pictures of a pixel or two only report that a mail was opened, and are never offered,
+nor are hidden ones, unless they have a class: a logo can have one picture for each theme. The sender can
+still see that somebody loaded the others.
 
 Pictures behind words, in the style of an element or its old `background` attribute, are treated the same.
 Those of a style sheet are not offered. While one is missing, light words that would stand on a light page
@@ -59,7 +60,8 @@ get a dark surface behind them (`backdrops.rs`).
 
 A page that has dark colours of its own uses them. For the others `night.rs` changes the colours while they
 are painted: light surfaces take the background of the window, dark text becomes light, and the hue stays.
-Pictures are never changed.
+Something as high as a button and in a strong colour keeps it, with the words on it. Pictures are never
+changed.
 
 ## Text, keyboard and screen readers
 
@@ -78,6 +80,12 @@ It is also shown when a page cannot be laid out.
   makes buttons, becomes an inline block.
 - It draws every dot of a border as a shape. Enough of them take all memory, so a page with 400,000 pixels
   of dotted and dashed lines gets plain ones.
+- It lays a table out as a grid, and newsletters are made of tables. `tables.rs` puts right what differs
+  from browsers. A cell with another `display`, such as `flex` or `block`, was left out with everything in
+  it: it becomes a cell again, or all parts of the table become blocks if none of them is a cell. Widths
+  in percent, and those below the first row, had no effect: the columns get them after the first layout,
+  and never less than their longest word. A height was fixed, so that more content lay on what comes next:
+  it is the least height now.
 - It is not a browser: some layouts will look different.
 
 ## Versions

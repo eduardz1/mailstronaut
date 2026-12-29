@@ -9,6 +9,7 @@ mod passages;
 mod privacy;
 mod quotes;
 mod resources;
+mod tables;
 mod viewport;
 pub use links::{Link, MAX_LINK_BYTES, MAX_LINKS};
 pub use passages::{Passage, Piece};
@@ -134,6 +135,7 @@ fn sanitize(input: &str, images: Arc<resources::Images>) -> Result<String, Error
         .add_generic_attributes(&[
             "style",
             "class",
+            "id",
             "dir",
             "align",
             "valign",

@@ -16,6 +16,7 @@ use super::{
     passages::{self, Passage},
     quotes::{self, Quote},
     resources, sanitize,
+    tables::{self, Shown},
 };
 use peniko::{
     Color, Fill,
@@ -117,17 +118,31 @@ pub struct Document {
     passages: Option<Vec<Passage>>,
     /// Whether text changed since the last layout.
     rewritten: bool,
+    shown: Shown,
     arranged: Option<View>,
 }
 
+/// Nothing is fetched and nothing can be navigated to.
+fn config(resources: Arc<DenyResources>) -> DocumentConfig {
+    DocumentConfig {
+        base_url: Some("mailstronaut://message/".into()),
+        net_provider: Some(resources),
+        navigation_provider: Some(Arc::new(DummyNavigationProvider)),
+        shell_provider: Some(Arc::new(DummyShellProvider)),
+        font_ctx: Some(fonts::context()),
+        ..DocumentConfig::default()
+    }
+}
+
 /// Whether an image is too small to be looked at, or hidden: it only tells the sender that
-/// the mail was opened.
+/// the mail was opened. One with a class may be hidden in one theme only, as logos are.
 fn reports_opening(node: &blitz_dom::Node) -> bool {
     let tiny = |size: &str| {
         let digits = size.trim().trim_end_matches("px").trim_end();
         digits.parse::<f32>().is_ok_and(|size| size <= 2.)
     };
     let attribute = |name| node.data.attr(name).is_some_and(tiny);
+    let classless = node.data.attr(blitz_dom::local_name!("class")).is_none();
     attribute(blitz_dom::local_name!("width"))
         || attribute(blitz_dom::local_name!("height"))
         || node
@@ -141,7 +156,7 @@ fn reports_opening(node: &blitz_dom::Node) -> bool {
                         "width" | "height" | "max-width" | "max-height" => {
                             tiny(value.trim().trim_end_matches("!important"))
                         }
-                        "display" => value.trim().starts_with("none"),
+                        "display" => classless && value.trim().starts_with("none"),
                         _ => false,
                     })
             })
@@ -198,15 +213,7 @@ impl Document {
             blocked: AtomicUsize::new(0),
             images: images.clone(),
         });
-        let config = DocumentConfig {
-            base_url: Some("mailstronaut://message/".into()),
-            net_provider: Some(resources.clone()),
-            navigation_provider: Some(Arc::new(DummyNavigationProvider)),
-            shell_provider: Some(Arc::new(DummyShellProvider)),
-            font_ctx: Some(fonts::context()),
-            ..DocumentConfig::default()
-        };
-        let mut document = BaseDocument::new(config);
+        let mut document = BaseDocument::new(config(resources.clone()));
         images.install(&mut document);
         DocumentHtmlParser::parse_into_mutator(&mut document.mutate(), &html);
         let mut pending = vec![(document.root_node().id, 0_usize)];
@@ -241,6 +248,7 @@ impl Document {
                 .or_else(|| node.data.attr(blitz_dom::local_name!("style")));
             if let Some(style) = style
                 .and_then(|style| button_style(node, style))
+                .or_else(|| tables::style(&document, node, style.unwrap_or_default()))
                 .or(pictures)
             {
                 styles.push((id, style));
@@ -293,6 +301,7 @@ impl Document {
             remote_images: remote_images.into(),
             passages: None,
             rewritten: false,
+            shown: Shown::default(),
             arranged: None,
         })
     }
@@ -429,12 +438,19 @@ impl Document {
         );
         let folded = self.quote.set(&mut self.dom, view.quote);
         if std::mem::take(&mut self.rewritten) || folded || self.dom.viewport() != &viewport {
+            self.shown.undo(&mut self.dom);
             self.dom.set_viewport(viewport);
             self.dom.resolve_at_frame_time();
+            if tables::show_all(&mut self.dom, &mut self.shown) {
+                self.dom.resolve_at_frame_time();
+            }
             if backdrops::stand_in(&mut self.dom) {
                 self.dom.resolve_at_frame_time();
             }
             self.limit_dots()?;
+            if tables::size_columns(&mut self.dom) {
+                self.dom.resolve_at_frame_time();
+            }
         }
         let layout = self.dom.root_element().final_layout();
         let content_width = f64::from(
