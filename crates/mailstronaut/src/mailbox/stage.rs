@@ -17,6 +17,9 @@ use super::{Row, Rows, Shape, shape::margin};
 /// The edges of a row, inside of which Kit draws what is chosen.
 pub(super) const SIDE: Pixels = px(8.);
 
+/// From there to the dot of unread mail, clear of the mark of the chosen row.
+pub(super) const EDGE: Pixels = px(10.);
+
 /// What the light adds to the colour of the chosen row: it comes from the left.
 pub(super) fn glint(cx: &App) -> Div {
     let accent = cx.theme().ring;
@@ -110,7 +113,7 @@ pub fn stage(list: &ListState<Rows>, window: &Window, cx: &App) -> Option<impl I
             .left(SIDE + rows.indent() - px(60.) * progress)
             .right(SIDE + px(60.) * progress)
             .opacity(1. - progress)
-            .pl_1()
+            .pl(EDGE)
             .pr_3()
             .flex()
             .id(("leaving", gone.id.cast_unsigned()))
@@ -165,7 +168,7 @@ fn written(rows: &Rows, shown: &[(IndexPath, Pixels)], now: Instant, cx: &App) -
             .left(SIDE + rows.indent() + across)
             .right(SIDE - across)
             .opacity(rows.presence(row, now))
-            .pl_1()
+            .pl(EDGE)
             .pr_3()
             .flex()
             // The words of each row need a name of their own.
@@ -196,7 +199,8 @@ fn headings(rows: &Rows, offset: Pixels, now: Instant, cx: &App) -> Vec<AnyEleme
             return Some(place.children(rows.over(section, cx)).into_any_element());
         }
         let attention = section < rows.mailbox_section();
-        let place = place.h(rows.shape.row()).px(SIDE);
+        let over = rows.shape.heading();
+        let place = place.h(over + rows.shape.row()).pt(over);
         let place = place.when(section > 0, |place| place.child(line(cx)));
         let place = place.flex().items_center().pl(SIDE + px(4.));
         let name = margin(rows.heading(section), attention, cx);
@@ -205,11 +209,11 @@ fn headings(rows: &Rows, offset: Pixels, now: Instant, cx: &App) -> Vec<AnyEleme
     (0..rows.sections()).filter_map(heading).collect()
 }
 
-/// Parts a section from the one above where headings stand beside the rows.
+/// Parts a section from the one above where headings stand beside the rows, half-way between them.
 pub(super) fn line(cx: &App) -> Div {
     div()
         .absolute()
-        .top_0()
+        .top(px(4.))
         .left_3()
         .right_3()
         .h(px(1.))
@@ -247,6 +251,7 @@ impl Seen {
     pub fn draw(&self, rows: &Rows, cx: &App) -> impl IntoElement + use<> {
         let drawn = self.rows.iter().map(|(row, index, top)| {
             let parted = self.indent > px(0.) && index.row == 0 && index.section > 0;
+            let line = line(cx).mt(-self.shape.heading());
             div()
                 .absolute()
                 .id(("seen", row.id.cast_unsigned()))
@@ -254,8 +259,8 @@ impl Seen {
                 .right(SIDE)
                 .top(*top)
                 .h(self.shape.row())
-                .when(parted, |place| place.child(line(cx)))
-                .pl(self.indent + px(4.))
+                .when(parted, |place| place.child(line))
+                .pl(self.indent + EDGE)
                 .pr_3()
                 .flex()
                 .child(rows.say(row, None).arrange(row, self.shape, cx))

@@ -43,7 +43,8 @@ impl Shape {
 
     pub(super) const fn heading(self) -> Pixels {
         match self {
-            Self::Wide => px(0.),
+            // The headings are beside the rows. This is the room for a line between two sections.
+            Self::Wide => px(9.),
             Self::Line => px(28.),
             Self::Two => px(32.),
         }

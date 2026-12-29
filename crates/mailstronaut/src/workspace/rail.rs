@@ -6,7 +6,10 @@ use gpui::component::{
     badge::Badge,
     sidebar::{SidebarItem, SidebarMenu, SidebarMenuItem},
 };
-use gpui::{App, ElementId, Hsla, IntoElement, ParentElement as _, Styled as _, Window, div, px};
+use gpui::{
+    App, ElementId, Hsla, IntoElement, ParentElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
+};
 
 /// A menu. In the narrow sidebar each has one item, over which its number lies, and a sign in the
 /// place of its picture. Kit's pictures are drawings and never letters.
@@ -111,6 +114,8 @@ impl SidebarItem for Entry {
         let place = div().absolute().inset_0().flex();
         div()
             .relative()
+            // Kit puts none between the parts of a group, and the backgrounds would touch.
+            .when(self.menu.is_collapsed(), |entry| entry.mb(px(6.)))
             .child(self.menu.render(id, window, cx))
             .child(
                 place

@@ -245,12 +245,10 @@ fn rows_are_listed_under_how_long_ago_they_came_except_in_a_search() {
     assert_eq!(offsets, [HEADING, older, older + ROW]);
     rows.shape = Shape::Wide;
     let offsets: Vec<_> = rows.positions().map(|(_, y)| y).collect();
-    let line = Shape::Wide.row();
-    assert_eq!(
-        offsets,
-        [px(0.), line, line * 2.],
-        "headings are beside the rows"
-    );
+    let (line, gap) = (Shape::Wide.row(), Shape::Wide.heading());
+    let older = gap * 2. + line;
+    assert_eq!(offsets, [gap, older, older + line]);
+    assert!(gap < line, "headings are beside the rows");
     rows.searching = true;
     rows.set_dates();
     assert!(!rows.has_headings() && rows.sections() == 1);

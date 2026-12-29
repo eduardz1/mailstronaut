@@ -12,7 +12,7 @@ use gpui::component::{
     list::{ListDelegate, ListItem, ListState},
 };
 use gpui::{
-    App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
@@ -21,7 +21,7 @@ use super::{
     cells::{Due, HOVERED},
     dates::{due_brief, due_label, mailbox_today, short_date},
     shape::{Beside, margin},
-    stage::{SIDE, glint, line},
+    stage::{EDGE, SIDE, glint, line},
 };
 use crate::{
     countdown::{self, Nearness},
@@ -62,9 +62,14 @@ impl Rows {
         }
     }
 
-    /// The heading over a section, where it does not stand beside it.
-    pub(super) fn over(&self, section: usize, cx: &App) -> Option<impl IntoElement + use<>> {
+    /// What is over a section: its heading, or a line where that stands beside the rows.
+    pub(super) fn over(&self, section: usize, cx: &App) -> Option<AnyElement> {
         let title = self.heading(section)?;
+        if self.shape == Shape::Wide {
+            let parted = (section > 0).then(|| line(cx));
+            let room = div().relative().h(self.shape.heading()).children(parted);
+            return Some(room.into_any_element());
+        }
         let attention = section < self.mailbox_section();
         let show_all = self
             .on_show_all
@@ -77,7 +82,8 @@ impl Rows {
                 .flex()
                 .items_center()
                 .gap_1p5()
-                .px_4()
+                .pl(SIDE + EDGE)
+                .pr_4()
                 .pt_1()
                 .when(attention, |view| {
                     view.child(
@@ -95,7 +101,8 @@ impl Rows {
                             title.text_color(cx.theme().muted_foreground)
                         }),
                 )
-                .children(show_all.map(show_all_button)),
+                .children(show_all.map(show_all_button))
+                .into_any_element(),
         )
     }
 }
@@ -121,9 +128,7 @@ impl ListDelegate for Rows {
         _: &mut Window,
         cx: &mut Context<ListState<Self>>,
     ) -> Option<impl IntoElement> {
-        (self.shape != Shape::Wide)
-            .then(|| self.over(section, cx))
-            .flatten()
+        self.over(section, cx)
     }
 
     fn render_item(
@@ -169,7 +174,7 @@ impl ListDelegate for Rows {
             .flex()
             .items_center()
             .gap_2()
-            .pl_1()
+            .pl(EDGE)
             .pr_3()
             .when_some(open, |view, (open, row)| {
                 view.on_click(move |click, window, cx| {
@@ -180,9 +185,6 @@ impl ListDelegate for Rows {
                 })
             })
             .relative()
-            .when(first && index.section > 0, |view| {
-                view.child(line(cx).left(px(12.) - indent))
-            })
             .children(beside)
             .children(content);
         Some(
@@ -202,10 +204,6 @@ impl ListDelegate for Rows {
                 // Keeps chosen rows apart.
                 .border_y_1()
                 .border_color(crate::look::gap(cx))
-                // Its round corners would cut the line of a section, which parts the rows too.
-                .when(first && index.section > 0, |item| {
-                    item.border_t_0().pt(px(1.))
-                })
                 .accessibility_label(label)
                 .when(chosen, |item| item.child(glint(cx)))
                 .child(content),
