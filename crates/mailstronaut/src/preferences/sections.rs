@@ -108,32 +108,36 @@ impl Preferences {
         );
         let (get_transparent, set_transparent) =
             Self::bind(view, |v| v.transparent, |v, value| v.transparent = value);
-        crate::preferences::group().title("Appearance").item(
-            SettingItem::new(
-                "Theme",
-                SettingField::dropdown(
-                    vec![
-                        ("system".into(), "System".into()),
-                        ("light".into(), "Light".into()),
-                        ("dark".into(), "Dark".into()),
-                    ],
-                    get,
-                    set,
-                ),
+        crate::preferences::group()
+            .title("Appearance")
+            .item(
+                SettingItem::new(
+                    "Theme",
+                    SettingField::dropdown(
+                        vec![
+                            ("system".into(), "System".into()),
+                            ("light".into(), "Light".into()),
+                            ("dark".into(), "Dark".into()),
+                        ],
+                        get,
+                        set,
+                    ),
+                )
+                .description("The button below the folders changes it only until the next start.")
+                .keywords(["appearance", "dark", "light", "colours"])
+                .disabled(disabled),
             )
-            .description("The button below the folders changes it only until the next start.")
-            .keywords(["appearance", "dark", "light", "colours"])
-            .disabled(disabled),
-        )
-        .item(
-            SettingItem::new(
-                "Transparent like the desktop",
-                SettingField::switch(get_transparent, set_transparent),
+            .item(
+                SettingItem::new(
+                    "Transparent window",
+                    SettingField::switch(get_transparent, set_transparent),
+                )
+                .description(
+                    "Shows what is behind the window, blurred, where the desktop supports it.",
+                )
+                .keywords(["transparency", "glass", "blur", "frosted", "opacity"])
+                .disabled(disabled),
             )
-            .description("As much shows through as you have set for windows in COSMIC, under Appearance.")
-            .keywords(["transparency", "glass", "blur", "frosted", "opacity"])
-            .disabled(disabled),
-        )
     }
 
     pub fn sync(view: &Entity<Self>, cx: &App) -> SettingGroup {

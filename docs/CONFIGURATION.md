@@ -24,7 +24,7 @@ in
     # Colours of your own, from themes/NAME.nix beside this file. Omit one for the built-in colours.
     light = "paper";
     dark = "mine";
-    transparent = true; # let as much show through as COSMIC's own windows do; false unless set
+    transparent = true; # let what is behind the window show through, blurred; false unless set
   };
 
   background.enabled = true; # keep running after the window is closed; false unless set
@@ -137,11 +137,13 @@ built-in colours are used.
 
 ### Transparency
 
-With `theme.transparent = true`, or the switch under Settings → Appearance, the window is as
-transparent and as blurred as COSMIC's own. How much that is, you set in COSMIC's settings for the
-appearance of the desktop, where windows with frosted glass have to be on. As with those, a window
-that fills the screen stays opaque unless COSMIC is set otherwise. Messages, and what you write,
-always have opaque paper behind them. On other desktops the window stays opaque.
+With `theme.transparent = true`, or the switch under Settings → Appearance, what is behind the window
+shows through, blurred. This works on every desktop whose compositor offers the Wayland protocol
+`ext-background-effect-v1`, or the older one of KDE. On others the window stays opaque.
+
+If the settings of the desktop say how transparent windows are, and whether they are at all, the
+window follows them. So far that is read on COSMIC. A window that fills the screen stays opaque unless
+the desktop is set otherwise. Messages, and what you write, always have opaque paper behind them.
 
 ## Home Manager
 

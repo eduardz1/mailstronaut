@@ -64,7 +64,7 @@ with App() as app:
     switch(app, "Include message previews")
     switch(app, "Notify me about new mail and reminders")
     switch(app, "Keep running after closing")
-    switch(app, "Transparent like the desktop")
+    switch(app, "Transparent window")
     number(app, "Poll interval", "120")
     number(app, "History limit", "30")
     show(app, "appearance")

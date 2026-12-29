@@ -5795,6 +5795,7 @@ dependencies = [
  "tokio-util",
  "uuid",
  "wait-timeout",
+ "wayland-client",
  "zbus 6.8.0",
 ]
 

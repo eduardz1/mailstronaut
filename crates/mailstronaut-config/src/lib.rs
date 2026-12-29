@@ -92,7 +92,7 @@ pub struct Theme {
     pub light: Option<String>,
     /// The colours in the dark.
     pub dark: Option<String>,
-    /// Whether as much shows through the window as through those of COSMIC.
+    /// Whether what is behind the window shows through, blurred, on desktops that can do that.
     pub transparent: bool,
 }
 

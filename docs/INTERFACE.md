@@ -88,8 +88,9 @@ of what.
 - **Light.** `look::sky` lies behind the folders, the bars and the sheets of the open message, never
   behind the list. The main button glows, and a chosen row has a light of its own that goes with the
   choice.
-- **Glass** (`look/glass.rs`). Where COSMIC has transparent windows and the user wants that here too,
-  `look::sky` and `look::page` let as much through as the settings of COSMIC say. Each place has only one
+- **Glass** (`look/glass.rs`). Where the user wants it and the compositor can blur what is behind a
+  window, `look::sky` and `look::page` let it through: as much as the settings of the desktop say where
+  it has any that are known here, and otherwise a fixed part. Each place has only one
   of the two behind it, as two layers would let less through. Letters, what one writes, menus and
   dialogs stay opaque, with `theme.background` or `theme.popover`.
 - **A colour for each account** (`look::account`) stands beside its name, in the folders and in the rows. The
