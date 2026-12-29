@@ -5,7 +5,7 @@ import datetime
 
 from zoneinfo import ZoneInfo
 
-from ui import BUTTON, ROW, App, config, key, query, say, unread, wait, write
+from ui import BUTTON, ROW, App, config, deliver, key, query, say, unread, wait, write
 
 ZONE = ZoneInfo("Europe/Paris")
 now = lambda: datetime.datetime.now(ZONE)
@@ -117,6 +117,11 @@ with App() as app:
     assert kept[1][2] == "Europe/Paris"
     say("each message has its own reminder, and a new time zone leaves the old ones alone")
 
+# More than the list shows at first, and one that is older than all of them.
+for number in range(130):
+    deliver("work", "News <news@example.test>", f"Old news {number}", "Nothing new.", age=24 * (100 + number))
+deliver("work", "Archive <archive@example.test>", "Notes from last winter", "It was cold.", age=24 * 300)
+
 with App() as app:
     app.click("Reminders", 91)
     app.find("Dinner on Friday?")
@@ -126,3 +131,22 @@ with App() as app:
         wait("one less", lambda: sum(row[3] == "pending" for row in reminders()) == left)
     assert query("SELECT (SELECT count(*) FROM drafts) + (SELECT count(*) FROM outbox)") == [(0,)]
     say("reminders survive a restart, and can be cancelled")
+
+    app.click("Inbox")
+    wait("the oldest message", lambda: query("SELECT 1 FROM messages WHERE subject='Notes from last winter'"), 30)
+    app.search("last winter")
+    app.open("Notes from last winter", "It was cold")
+    remind(app, "Tomorrow morning")
+    wait("its reminder", lambda: any(row[3] == "pending" for row in reminders()))
+    app.click("Reminders", 91)
+    app.click("Open", BUTTON)
+    app.page("It was cold")
+    app.find("Notes from last winter", ROW)
+    # The keys go on from the chosen row.
+    key("Escape")
+    app.gone("Back to the list")
+    key("Up")
+    key("Return")
+    app.page("Nothing new")
+    wait("the one above it to be read", lambda: "Old news 129" not in unread())
+    say("a message opened from its reminder is chosen in the list, however far down it is")

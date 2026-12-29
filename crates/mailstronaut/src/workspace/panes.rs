@@ -312,9 +312,6 @@ impl Workspace {
         let Some(row) = open.and_then(|open| rows.beside(open, after)).cloned() else {
             return;
         };
-        let place = rows.place(&row);
-        self.list
-            .update(cx, |list, cx| list.set_selected_index(place, window, cx));
         self.open(row, window, cx);
     }
 

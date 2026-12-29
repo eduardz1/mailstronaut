@@ -50,10 +50,11 @@ impl Workspace {
     pub(super) fn open(&mut self, row: Row, window: &mut Window, cx: &mut Context<Self>) {
         // The list may become smaller for the message, and its row stays in sight.
         self.list.update(cx, |list, cx| {
-            if let Some(place) = list.delegate().place(&row) {
+            let place = list.delegate().place(&row);
+            if place.is_some() {
                 crate::mailbox::follow_open(list);
-                list.scroll_to_item(place, gpui::ScrollStrategy::Nearest, window, cx);
             }
+            crate::mailbox::choose(list, place, gpui::ScrollStrategy::Nearest, window, cx);
         });
         self.composer.update(cx, |composer, cx| composer.flush(cx));
         let way = self.way(&row, window, cx);

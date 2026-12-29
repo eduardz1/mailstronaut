@@ -68,6 +68,7 @@ pub(in crate::workspace) async fn conversation_prefix(
     cancel: &CancellationToken,
 ) -> Result<Vec<Summary>, String> {
     let mut rows: Vec<Summary> = Vec::new();
+    let mut loaded = HashSet::new();
     loop {
         if cancel.is_cancelled() {
             return Err("Local query cancelled.".into());
@@ -77,10 +78,7 @@ pub(in crate::workspace) async fn conversation_prefix(
             () = cancel.cancelled() => return Err("Local query cancelled.".into()),
             result = indexes::conversation_rows(handle, words, page.clone()) => result?,
         };
-        if batch
-            .iter()
-            .any(|row| rows.iter().any(|loaded| loaded.latest.id == row.latest.id))
-        {
+        if !batch.iter().all(|row| loaded.insert(row.latest.id)) {
             return Err("Local search results changed. Refresh to retry.".into());
         }
         page.after = batch.last().map(|row| row.latest.cursor());

@@ -264,7 +264,6 @@ impl Workspace {
         };
         match action {
             RowAction::Open => {
-                self.choose_only(&row, window, cx);
                 self.open(row, window, cx);
             }
             RowAction::Flag(flag, desired) => {
@@ -272,13 +271,6 @@ impl Workspace {
             }
             RowAction::Move(role) => self.move_to_role(rows, role, window, cx),
         }
-    }
-
-    fn choose_only(&self, row: &Row, window: &mut Window, cx: &mut Context<Self>) {
-        self.list.update(cx, |list, cx| {
-            let place = list.delegate().place(row);
-            list.set_selected_index(place, window, cx);
-        });
     }
 
     /// Go back from several rows to the open one. False if there were not several.

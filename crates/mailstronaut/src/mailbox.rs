@@ -182,6 +182,8 @@ pub struct Browse {
     pub loaded: usize,
     pub more: bool,
     pub pending: bool,
+    /// The open message, while the list is read as far as to its row.
+    pub reach: Option<Row>,
 }
 
 pub fn addresses(addresses: &[mailstronaut_core::mime::Mailbox]) -> String {
@@ -541,6 +543,22 @@ impl Rows {
             let found = rows.position(|other| other.same_group(&row))?;
             Some(IndexPath::new(found).section(section))
         })
+    }
+}
+
+/// Make this the only chosen row and have it in sight, or choose none.
+pub fn choose(
+    list: &mut ListState<Rows>,
+    place: Option<IndexPath>,
+    strategy: gpui::ScrollStrategy,
+    window: &mut Window,
+    cx: &mut Context<ListState<Rows>>,
+) {
+    if list.selected_indices(cx) != place.as_slice() {
+        list.set_selected_index(place, window, cx);
+    }
+    if let Some(place) = place {
+        list.scroll_to_item(place, strategy, window, cx);
     }
 }
 

@@ -79,16 +79,19 @@ impl Workspace {
         let revision = self.declaration.revision();
         let job = self.runtime.spawn(async move {
             let (account, id) = message.await?;
-            let page = PageRequest {
-                hits: Some(vec![id]),
-                ..PageRequest::newest(vec![account.clone()], Scope::Account(account.clone()))
-            };
-            if let Some(found) = handle.conversation_page(page).await.ok()?.pop() {
-                return Some(found.into());
+            for scope in [Scope::Inbox, Scope::Account(account.clone())] {
+                let listed = scope == Scope::Inbox;
+                let page = PageRequest {
+                    hits: Some(vec![id]),
+                    ..PageRequest::newest(vec![account.clone()], scope)
+                };
+                if let Some(found) = handle.conversation_page(page).await.ok()?.pop() {
+                    return Some((Row::from(found), listed));
+                }
             }
             // On its way to another folder, or in one that is not kept in step. It is still here.
             let message = handle.message(account.clone(), id).await.ok()?;
-            Some(Row::alone(account, id, &message.headers))
+            Some((Row::alone(account, id, &message.headers), false))
         });
         cx.spawn_in(window, async move |this, cx| {
             let found = job.await.ok().flatten();
@@ -97,8 +100,11 @@ impl Workspace {
                     return;
                 }
                 this.go_to(Scope::Inbox, window, cx);
-                if let Some(row) = found {
-                    this.open(row, window, cx);
+                if let Some((row, listed)) = found {
+                    this.open(row.clone(), window, cx);
+                    if listed && this.list.read(cx).delegate().place(&row).is_none() {
+                        this.reach(row, window, cx);
+                    }
                 } else {
                     say("This message is no longer available.", window, cx);
                 }

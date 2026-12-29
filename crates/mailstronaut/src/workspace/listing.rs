@@ -3,7 +3,10 @@
 use crate::mailbox::{Row, Rows};
 use gpui::component::{IndexPath, list::ListState};
 use gpui::{App, Context, Entity, Task, Window};
-use mailstronaut_core::store::browse::{PAGE, PageRequest, Scope, SearchFilter};
+use mailstronaut_core::store::{
+    browse::{PAGE, PageRequest, Scope, SearchFilter},
+    mailbox::Cursor,
+};
 use mailstronaut_search::excerpt::BodyExcerpt;
 use std::{collections::HashMap, rc::Rc, sync::Arc, time::Duration};
 
@@ -193,6 +196,7 @@ impl Workspace {
             list.delegate_mut().body_excerpt = excerpt;
             list.delegate_mut().more = self.browse.more;
         });
+        self.show_reached(window, cx);
         // A refused configuration is told until it is right, also when mail arrives meanwhile.
         self.status = self.configuration_problem().unwrap_or_default();
         self.found = self.count_found(count, cx);
@@ -284,6 +288,40 @@ impl Workspace {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Read the list as far as to the row of the open message, however old that is.
+    pub(super) fn reach(&mut self, row: Row, window: &Window, cx: &mut Context<Self>) {
+        let there = Cursor {
+            received_at: row.received_at,
+            message_id: row.id,
+        };
+        let before = |after: Cursor| {
+            (there.received_at, there.message_id) < (after.received_at, after.message_id)
+        };
+        if self.browse.after.is_none_or(before) {
+            self.browse.after = Some(there);
+        }
+        self.browse.reach = Some(row);
+        self.refresh_rows(window, cx);
+    }
+
+    fn show_reached(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(row) = self.browse.reach.take() else {
+            return;
+        };
+        if !self
+            .open
+            .row
+            .as_ref()
+            .is_some_and(|open| open.same_group(&row))
+        {
+            return;
+        }
+        self.list.update(cx, |list, cx| {
+            let place = list.delegate().place(&row);
+            crate::mailbox::choose(list, place, gpui::ScrollStrategy::Center, window, cx);
+        });
     }
 
     /// Add mail that is about the search below the mail that contains its words.
