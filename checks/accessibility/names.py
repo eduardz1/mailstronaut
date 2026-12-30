@@ -24,8 +24,9 @@ with App() as app:
     # What a message says, with everything around it.
     app.open("Thesis committee form due soon", "Please send your thesis committee form")
     assert "states a deadline" in app.find("Due ", NOTE).name
-    for name in ("Save committee-form.pdf", "Open committee-form.pdf", "Message details", "Archive", "Trash", "Star"):
+    for name in ("Save committee-form.pdf", "Open committee-form.pdf", "Archive", "Trash", "Star"):
         app.find(name)
+    assert not app.has("Message details"), "everything is there already"
     key("ctrl", "shift", "t")
     app.focus("Message text")
     write("this cannot be written here")
