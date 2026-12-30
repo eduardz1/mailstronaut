@@ -8,7 +8,8 @@ use mailstronaut_core::{mime::Projection, outline::Omitted, store::analysis::Dea
 use mailstronaut_priority::Analysis;
 
 use super::{
-    ReaderMode, Workspace, invitation::Meeting, translate::Reading, web_images::WebImages,
+    ReaderMode, Workspace, invitation::Meeting, translate::Reading, unsubscribe::Leaving,
+    web_images::WebImages,
 };
 use crate::{conversation::Conversation, mailbox::Row};
 
@@ -32,6 +33,7 @@ pub(super) struct Open {
     pub(super) body: String,
     pub(super) reading: Reading,
     pub(super) web_images: WebImages,
+    pub(super) leaving: Leaving,
     /// Whether all of its header is shown.
     pub(super) headers: bool,
 }
@@ -52,6 +54,7 @@ impl Open {
             body: String::new(),
             reading: Reading::default(),
             web_images: WebImages::default(),
+            leaving: Leaving::Not,
             headers: false,
         }
     }

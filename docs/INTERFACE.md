@@ -15,6 +15,7 @@ that can be shown. Import everything through `gpui_kit`.
 | Window | `Root`, `h_resizable` and `Sidebar` with Settings and the light/dark button at its foot. Each pane has a `TitleBar` of its own with what belongs to it: Compose and refresh over the folders, the search over the list, the commands of the message over the message. Only the last one has the buttons of the window. The application asks to draw them itself, or COSMIC puts a bar with nothing else in it above all of this. `StatusBar` appears while there is something to say. Where the names of the folders do not fit, the `Sidebar` is collapsed to its icons, with the first letters of each account and a `Badge` for unread mail (`workspace/rail.rs`), or is a `Sheet`. |
 | List of mail | `List` with a `ListDelegate`, sections for "Needs attention", dates, "Matches" and "Related"; `Avatar`, `Tag`, `Label`. |
 | Message | Blitz draws it ([RENDERING.md](RENDERING.md)). They lie on outlined `GroupBox`es as on sheets of paper. `Toolbar`, `Separator`, `DropdownMenu`, `Attachment`, `DescriptionList`; `Textarea` for "View as plain text". |
+| All mail of a place | `DropdownMenu` beside the search: only unread mail, choose all, mark all as read. The last asks in an `AlertDialog`, with the number. |
 | Search filters | `Popover` with a `Form` of `Input` and `DatePicker`. |
 | Writing | A bar on top with Send, the marks and what became of the draft. `Select` for the sender, `Input` with a list for recipients, `Textarea` with decorations for bold, italic and links. Kit has no rich text field, so `mailstronaut-mail/src/rich.rs` keeps the marks beside the text. |
 | Settings | `Settings` with its pages, fields and outlined groups; `Form`, `Combobox`, `TimeField`, `NumberInput`, `Switch`. They take the place of the folders. Save and Discard stay outside the pages, so that a search cannot hide them. |
@@ -51,7 +52,10 @@ goes where there is room to spare, and nothing stands on top of a letter where h
 
 ## Rules
 
-- **Selecting is not opening.** Arrows, a list that is loaded again and a view that comes back change
+- **Selecting is not opening.** The arrow keys go past mail, and where they are looks like what the pointer is on.
+  While another message is open that row has a ring as well, because Delete and its like are for it.
+  Only the open message has the strong colour and the light. The pointer is not seen while keys are used, and
+  with Alt the same keys open what they come to. Arrows, a list that is loaded again and a view that comes back change
   nothing. A click or Enter opens a message, and only then can it be marked as read.
 - **Routine work is silent.** Only what the user asked for shows a spinner, and a long first download
   one line with a real total.
@@ -88,8 +92,8 @@ The window is a quiet piece of space. Light falls into it from above, and what m
 of what.
 
 - **Light.** `look::sky` lies behind the folders, the bars and the sheets of the open message, never
-  behind the list. The main button glows, and a chosen row has a light of its own that goes with the
-  choice.
+  behind the list. The main button glows, and the row of the open message has a light of its own that goes
+  with it to the next.
 - **Glass** (`look/glass.rs`). Where the user wants it and the compositor can blur what is behind a
   window, `look::sky` and `look::page` let it through, as much as `theme.opacity` says: the protocols
   for blurring have no word for it. A window that fills the screen has only other windows behind it
@@ -106,6 +110,9 @@ of what.
   the words beside it say the same.
 - **Empty places** show a drawing from `assets/scenes`, which take their colours from `look::scene`. The
   drawings have no words in them. They are made in the background, as that takes longer than a frame.
+- **A place that is fetched for the first time** shows the rocket until its first page of mail or all of it is there, and
+  then the list at once. The rocket hovers and stars go by for as long as it takes, as the only thing that moves
+  without an end (`Waiting` in `scene.rs`). The astronaut stands still: there is nothing to wait for.
 - **Motion** (`motion.rs`) ends within 250 ms, or 420 ms for a letter that was sent, is fast at first and never makes anyone wait. Only opacity,
   colour and an offset change. What moves is a picture above parts that have their new places already
   and take the pointer and the keys.
@@ -133,7 +140,8 @@ of what.
 - **A message that was sent** (`composer/leaving.rs`) folds down into the notice "Sent to …", with its
   words fading on it. The mailbox is there at once and can be used. Kit slides a notice in from below,
   so this one is not seen until the letter lies on its place.
-- **At rest no frame is drawn.** Whatever moves asks for frames only until it ends.
+- **At rest no frame is drawn.** Whatever moves asks for frames only until it ends, and the rocket only while it
+  waits.
 - **Only what changed is drawn again** (`workspace/parts.rs`): at 240 Hz a frame has 4 ms. The folders, the
   head of the list, its rows and the open message are views of their own, and GPUI takes one that nobody
   notified from the last frame. So whatever a part shows has to tell it of a change: the workspace does, a

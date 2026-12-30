@@ -1,6 +1,7 @@
 //! One automatic pass over an account: folders, queued changes, new mail, then history.
 
 use std::{
+    collections::HashSet,
     num::NonZeroU32,
     sync::PoisonError,
     time::{Duration, Instant},
@@ -16,7 +17,7 @@ use mailstronaut_core::{
 use mailstronaut_mail::imap;
 use tokio_util::sync::CancellationToken;
 
-use super::{Access, Open, SyncFailure, history_floor};
+use super::{Access, Open, Rounds, SyncFailure, history_floor};
 
 /// A cycle fetches at most this many pages of new mail per folder before it joins what was
 /// there. The walk through history brings the rest, so that no folder keeps the others waiting.
@@ -24,7 +25,8 @@ const CYCLE_PAGES: u32 = 8;
 
 /// How long one cycle spends on history. New mail is only looked for between cycles, so this
 /// is also how long an arrival can wait during a first download. The rest of the history
-/// continues in the next cycle from its cursor.
+/// continues in the next cycle from its cursor. The newest mail of the reader's own folders gets
+/// as long again.
 const HISTORY_BUDGET: Duration = Duration::from_secs(15);
 
 /// A dropped connection is retried on a new connection this many times in one folder's
@@ -71,14 +73,14 @@ pub struct Cycle {
 
 impl Access {
     /// Discover folders, send queued flag changes, then fetch recent mail and continue
-    /// each folder's history: the inbox, the standard role folders and the folder that
-    /// is open. `report` hears about mail as it is saved.
+    /// each folder's history: the inbox, the folder that is open, and those of the others in which
+    /// something happened. `report` hears about mail as it is saved.
     pub async fn sync_account(
         &self,
         store: &Handle,
         config: &Config,
         account: &Account,
-        open: Option<&str>,
+        rounds: &mut Rounds,
         report: Reporter<'_>,
         cancel: &CancellationToken,
     ) -> Result<Cycle, SyncFailure> {
@@ -94,6 +96,7 @@ impl Access {
         let mut connection = Self::connect(&opened, account, cancel).await?;
         let sync::Discovered {
             roles,
+            kept,
             archive_refused,
             destination_gone,
         } = sync::discover(
@@ -151,7 +154,7 @@ impl Access {
             connection,
             config,
             &context,
-            (&roles, open),
+            (kept, rounds),
             report,
             &mut cycle,
         )
@@ -171,36 +174,28 @@ impl Access {
         mut connection: imap::Connection,
         config: &Config,
         context: &str,
-        (roles, open): (&[(String, FolderRole)], Option<&str>),
+        (kept, rounds): (Vec<sync::Kept>, &mut Rounds),
         report: Reporter<'_>,
         cycle: &mut Cycle,
     ) -> Result<(), SyncFailure> {
         let account = work.account;
-        let inbox = account.inbox();
         let now = chrono::Utc::now().timestamp();
         let earliest = history_floor(config, now);
-        let others = roles
-            .iter()
-            .filter(|(_, role)| {
-                matches!(
-                    role,
-                    FolderRole::Sent | FolderRole::Archive | FolderRole::Drafts
-                )
-            })
-            .map(|(name, _)| name.as_str())
-            .filter(|name| *name != inbox && Some(*name) != open)
-            .chain(open.filter(|name| *name != inbox));
-        let folders: Vec<(&str, bool)> = core::iter::once((inbox, true))
-            .chain(others.map(|name| (name, false)))
-            .collect();
+        let folders = turns(account.inbox(), kept, rounds.open.as_deref());
         let arrived = || report(Report::Arrived);
-        let mut history_until = Instant::now();
+        // Those that are left out of this cycle.
+        let mut resting = HashSet::new();
+        let mut until = None;
         for history in [false, true] {
             if history {
-                history_until = Instant::now() + HISTORY_BUDGET;
+                until = Some(Instant::now() + HISTORY_BUDGET);
             }
-            for &(folder, is_inbox) in &folders {
-                let key = (account.id.clone(), folder.to_owned());
+            for (folder, turn) in &folders {
+                if history && resting.contains(folder) {
+                    continue;
+                }
+                let key = (account.id.clone(), folder.clone());
+                let is_inbox = *turn == Turn::Inbox;
                 let mut request = folder_request(&account.id, context, folder, is_inbox, earliest);
                 request.unreadable = self.unreadable(&key);
                 if !history {
@@ -210,14 +205,27 @@ impl Access {
                     request,
                     cap_days: config.sync.initial_days,
                     now,
-                    until: history_until,
+                    until: until.unwrap_or_else(Instant::now),
                     report,
                 };
                 let result = if history {
-                    work.backfill_folder(connection, &mut pass, cycle).await
-                } else {
-                    work.recent_pages(connection, &mut pass.request, cycle)
+                    work.backfill_folder(connection, &mut pass, rounds, cycle)
                         .await
+                } else {
+                    if *turn == Turn::Own {
+                        let until = *until.get_or_insert_with(|| Instant::now() + HISTORY_BUDGET);
+                        if Instant::now() > until {
+                            cycle.unfinished = true;
+                            continue;
+                        }
+                    }
+                    let looked = work.look(connection, &mut pass.request, *turn, rounds, cycle);
+                    looked.await.map(|(connection, rests)| {
+                        if rests {
+                            resting.insert(folder.clone());
+                        }
+                        connection
+                    })
                 };
                 cycle.withheld |= !pass.request.unreadable.is_empty();
                 self.remember_unreadable(key, pass.request.unreadable);
@@ -257,6 +265,34 @@ impl Access {
                 .1 = uids;
         }
     }
+}
+
+/// How a cycle treats a folder.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Turn {
+    Inbox,
+    /// The reader looks at it.
+    Open,
+    /// Sent, Archive or Drafts.
+    Common,
+    /// Junk, or a folder that only this reader has.
+    Own,
+}
+
+/// The folders of one cycle in the order in which they have their turn.
+fn turns(inbox: &str, kept: Vec<sync::Kept>, open: Option<&str>) -> Vec<(String, Turn)> {
+    let open = open.filter(|name| *name != inbox);
+    let others = kept
+        .into_iter()
+        .filter(|folder| Some(folder.name.as_str()) != open)
+        .map(|folder| {
+            let turn = if folder.own { Turn::Own } else { Turn::Common };
+            (folder.name, turn)
+        });
+    core::iter::once((inbox.to_owned(), Turn::Inbox))
+        .chain(open.map(|name| (name.to_owned(), Turn::Open)))
+        .chain(others)
+        .collect()
 }
 
 /// What every folder of one automatic cycle shares.
@@ -315,6 +351,38 @@ impl Work<'_> {
             })
     }
 
+    /// Look at the newest messages of a folder, unless nothing happened in it since the last cycle.
+    /// Returns whether there is nothing to do in its history either.
+    async fn look(
+        &self,
+        mut connection: imap::Connection,
+        request: &mut sync::Request<'_>,
+        turn: Turn,
+        rounds: &mut Rounds,
+        cycle: &mut Cycle,
+    ) -> Result<(imap::Connection, bool), sync::Error> {
+        let folder = request.folder;
+        let mut glance = None;
+        if matches!(turn, Turn::Common | Turn::Own) {
+            glance = match connection.glance(folder, self.cancel).await {
+                Ok(glance) => Some(glance),
+                // Not every folder that is listed can be read. Whoever opens it is told.
+                Err(imap::Error::Refused) if turn == Turn::Own => return Ok((connection, true)),
+                Err(imap::Error::Refused) => None,
+                Err(error) => return Err(error.into()),
+            };
+            if glance.is_some_and(|glance| rounds.is_known(folder, glance, turn == Turn::Own)) {
+                return Ok((connection, rounds.is_complete(folder)));
+            }
+        }
+        let connection = self.recent_pages(connection, request, cycle).await?;
+        // As it was before the look, so that whatever came meanwhile is seen next time.
+        if let Some(glance) = glance {
+            rounds.looked(folder, glance);
+        }
+        Ok((connection, false))
+    }
+
     /// Look at the newest messages of a folder, and then further down until this joins what was
     /// there before. If that is too far, the walk through history begins again at the newest.
     async fn recent_pages(
@@ -357,6 +425,7 @@ impl Work<'_> {
         &self,
         mut connection: imap::Connection,
         pass: &mut FolderPass<'_>,
+        rounds: &mut Rounds,
         cycle: &mut Cycle,
     ) -> Result<imap::Connection, sync::Error> {
         let mut recovery = Recovery::default();
@@ -385,6 +454,7 @@ impl Work<'_> {
                 (pass.report)(Report::History(pass.request.folder, step.progress));
             }
             if step.finished {
+                rounds.completed(pass.request.folder);
                 return Ok(connection);
             }
         }

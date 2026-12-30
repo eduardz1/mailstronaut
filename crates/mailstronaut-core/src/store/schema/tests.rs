@@ -11,10 +11,12 @@ fn version_18() -> (tempfile::TempDir, Connection) {
     database
         .execute_batch(
             "PRAGMA wal_autocheckpoint=0; PRAGMA foreign_keys=OFF;
+             DROP INDEX flags_to_send;
+             CREATE UNIQUE INDEX one_flag_attempt ON pending_operations(account_id) WHERE kind IS NOT NULL AND state='submitted';
              DROP TABLE image_sources;
              DROP TABLE events;
              DROP INDEX answered_events; ALTER TABLE drafts DROP COLUMN event;
-             ALTER TABLE backfill DROP COLUMN covered;
+             ALTER TABLE backfill DROP COLUMN covered; ALTER TABLE backfill DROP COLUMN fetched;
              DROP INDEX files_unknown; ALTER TABLE messages DROP COLUMN files;
              PRAGMA user_version=18;
              INSERT INTO accounts(id) VALUES('a');

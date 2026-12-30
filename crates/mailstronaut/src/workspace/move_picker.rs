@@ -12,7 +12,7 @@ use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, IntoElement as _, SharedString, Styled as _,
     Subscription, Window, px,
 };
-use mailstronaut_core::store::folders::Folder;
+use mailstronaut_core::store::folders::{Folder, FolderRole};
 
 use crate::mailbox::Row;
 
@@ -36,6 +36,7 @@ fn destinations<'a>(folders: impl Iterator<Item = &'a Folder>, scope: &Scope) ->
     let mut options: Vec<_> = folders
         .filter(|folder| match scope {
             Scope::Folder { folder: source, .. } => *source != folder.id,
+            Scope::Junk => folder.role != Some(FolderRole::Junk),
             Scope::Inbox | Scope::Kept | Scope::Account(_) => !folder.inbox,
         })
         .map(|folder| Destination {

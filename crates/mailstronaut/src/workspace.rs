@@ -1,7 +1,7 @@
 //! The main window.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     path::PathBuf,
     rc::Rc,
     sync::Arc,
@@ -60,6 +60,7 @@ mod shift;
 mod sync_view;
 mod translate;
 mod unfold;
+mod unsubscribe;
 mod warnings;
 mod web_images;
 mod writing;
@@ -136,6 +137,12 @@ gpui::actions!(
         #[derive(Eq)]
         /// Move the open conversation to the account's trash.
         Trash,
+        #[derive(Eq)]
+        /// Move the open conversation to Junk, or out of it.
+        Spam,
+        #[derive(Eq)]
+        /// Choose every conversation of the list.
+        SelectAll,
         #[derive(Eq)]
         /// Show scheduled and overdue reminders.
         ShowReminders,
@@ -232,6 +239,8 @@ pub struct Workspace {
     faces: crate::faces::Faces,
     /// Senders and websites whose images are loaded without asking.
     image_sources: BTreeSet<String>,
+    /// Messages whose way out of a mailing list was taken since the start.
+    unsubscribed: HashSet<i64>,
     /// Shows pictures as they arrive.
     _faces: Task<()>,
     search_pause: Task<()>,
@@ -279,7 +288,10 @@ impl Workspace {
         Self::bind_keys(cx);
         // Messages about what just happened stay clear of Compose and of the open message's
         // own buttons, which are along the top.
-        Theme::global_mut(cx).notification.placement = Anchor::BottomCenter;
+        let notices = &mut Theme::global_mut(cx).notification;
+        notices.placement = Anchor::BottomCenter;
+        // Over the line of commands for several chosen conversations.
+        notices.margins.bottom = gpui::px(60.);
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search mail"));
@@ -368,6 +380,7 @@ impl Workspace {
             _faces: follow_faces,
             faces: services.faces,
             image_sources: BTreeSet::new(),
+            unsubscribed: HashSet::new(),
             search,
             filters,
             filter: SearchFilter::default(),
@@ -440,7 +453,11 @@ impl Workspace {
             }),
             cx.subscribe_in(&self.filters, window, |this, _, event, window, cx| {
                 let crate::search_filters::Event::Applied(filter) = event;
-                this.filter = filter.clone();
+                let unread = this.filter.unread;
+                this.filter = SearchFilter {
+                    unread,
+                    ..filter.clone()
+                };
                 this.browse = crate::mailbox::Browse::default();
                 this.clear_page(window, cx);
                 this.refresh(window, cx);

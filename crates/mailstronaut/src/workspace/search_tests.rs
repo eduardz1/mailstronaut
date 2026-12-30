@@ -1,5 +1,5 @@
 //! How a list of search results is refreshed.
-use super::listing::page::conversation_prefix;
+use super::listing::page::{Until, conversation_prefix};
 use crate::mail_search::MailSearch;
 use core::num::NonZeroU32;
 use mailstronaut_core::{
@@ -69,7 +69,10 @@ async fn prefix(
             query: "budget".into(),
             ..PageRequest::newest(vec!["a".into()], Scope::Inbox)
         },
-        boundary,
+        Until {
+            boundary,
+            all: false,
+        },
         cancel,
     )
     .await

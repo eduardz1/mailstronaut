@@ -68,6 +68,10 @@ namespace inbox {
     auto = subscribe
     special_use = \\Trash
   }
+  mailbox Junk {
+    auto = subscribe
+    special_use = \\Junk
+  }
   $dovecot_archive
 }
 # Notice other connections' changes within a second instead of the default 30.

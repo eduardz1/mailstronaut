@@ -8,8 +8,9 @@ use std::time::Instant;
 
 use gpui::component::{ActiveTheme as _, IndexPath, list::ListState};
 use gpui::{
-    AnyElement, App, Div, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Size,
-    Styled as _, Window, div, linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px,
+    AnyElement, App, Div, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _,
+    Pixels, Size, Styled as _, Window, div, linear_color_stop, linear_gradient,
+    prelude::FluentBuilder as _, px,
 };
 
 use super::{Row, Rows, Shape, shape::margin};
@@ -44,11 +45,24 @@ pub(super) fn glint(cx: &App) -> Div {
         )
 }
 
+/// Around the row that the keys act on, while the strong mark is on another one that is open.
+pub(super) fn ring(cx: &App) -> Div {
+    div()
+        .absolute()
+        .inset_0()
+        .rounded(cx.theme().radius)
+        .border_1()
+        .border_color(cx.theme().ring.opacity(0.6))
+}
+
 /// Whether the next frames show things on their way.
-pub fn set(list: &mut ListState<Rows>, window: &Window) {
+pub fn set(list: &mut ListState<Rows>, window: &Window, cx: &App) {
+    let several = list.selected_indices(cx).len() > 1;
+    let focused = list.focus_handle(cx).is_focused(window);
     let now = Instant::now();
     let offset = list.scroll_handle().offset().y;
     let rows = list.delegate_mut();
+    (rows.several, rows.focused) = (several, focused);
     rows.staged = !rows.is_blank() && rows.is_gliding(now);
     rows.follow(offset, now);
     if rows.note_offset(offset) || rows.staged {
@@ -72,31 +86,42 @@ pub fn stage(list: &ListState<Rows>, window: &Window, cx: &App) -> Option<impl I
         .collect();
 
     let selected = list.selected_indices(cx);
-    let chosen = rows.selected.filter(|lead| selected.contains(lead));
+    let selected = if rows.several { selected } else { Vec::new() };
+    let open = rows.open.as_ref().and_then(|open| rows.place(open));
+    let open = open.filter(|open| !rows.several || selected.contains(open));
     let slot = |top| slot(top, rows, cx);
     let tint = |top: Pixels| {
         let edge = crate::look::gap(cx);
         let behind = cx.theme().list_active;
         slot(top).border_y_1().border_color(edge).bg(behind)
     };
-    let light = rows.light_now(now).map(|top| top + offset);
-    let light = light.and_then(seen).map(|top| {
-        let light = if chosen.is_some() {
-            tint(top)
-        } else {
-            slot(top)
-        };
-        light.child(glint(cx))
+    let light = rows.light_now(now).filter(|_| open.is_some());
+    let light = light.and_then(|top| seen(top + offset));
+    // Among several chosen rows it goes over their colour.
+    let light = light.map(|top| {
+        let place = if rows.several { slot(top) } else { tint(top) };
+        place.child(glint(cx))
     });
     // Seen from the side of the list, the pointer has not moved.
     let mouse = window.mouse_position();
-    let pointed = shown.iter().find(|(index, _)| {
+    let keyed = |index: &IndexPath| rows.focused && rows.selected == Some(*index);
+    let pointed = shown.iter().filter(|(index, _)| {
+        if keyed(index) {
+            return true;
+        }
         let top = rows.top(*index) + offset + bounds.top();
-        bounds.contains(&mouse) && mouse.y >= top && mouse.y < top + tall
+        !window.last_input_was_keyboard()
+            && bounds.contains(&mouse)
+            && mouse.y >= top
+            && mouse.y < top + tall
     });
     let pointed = pointed
-        .filter(|(index, _)| !selected.contains(index))
-        .map(|(_, top)| slot(*top).bg(cx.theme().list_hover));
+        .filter(|(index, _)| Some(*index) != open && !selected.contains(index))
+        .map(|(index, top)| {
+            let apart = keyed(index) && rows.open.is_some();
+            let place = slot(*top).bg(cx.theme().list_hover);
+            place.when(apart, |place| place.child(ring(cx)))
+        });
 
     // Those that close up take its room, and what leaves is seen in what is left of that.
     let closing = |top: Pixels| {
@@ -122,7 +147,7 @@ pub fn stage(list: &ListState<Rows>, window: &Window, cx: &App) -> Option<impl I
     let leaving: Vec<_> = leaving.collect();
     let others = shown
         .iter()
-        .filter(|(index, _)| Some(*index) != chosen && selected.contains(index))
+        .filter(|(index, _)| selected.contains(index))
         .map(|(_, top)| tint(*top));
     let written = written(rows, &shown, now, cx);
     Some(

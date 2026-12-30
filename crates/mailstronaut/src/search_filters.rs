@@ -73,6 +73,7 @@ impl Filters {
                     received_from,
                     received_before,
                     sender: self.applied_sender.clone(),
+                    unread: false,
                 })),
                 Err(error) => self.error = Some(error),
             }
@@ -103,6 +104,7 @@ impl Filters {
                         received_from,
                         received_before,
                         sender,
+                        unread: false,
                     }));
                 }
             }

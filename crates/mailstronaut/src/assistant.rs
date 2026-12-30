@@ -272,6 +272,7 @@ impl Work<'_> {
             received_from: self.day(search.since.as_deref(), 0)?,
             received_before: self.day(search.until.as_deref(), 1)?,
             sender: search.sender.unwrap_or_default(),
+            unread: false,
         };
         let limit = usize::try_from(search.limit.unwrap_or(20).clamp(1, 100)).unwrap_or(20);
         let query = search.query.trim().replace(char::is_control, " ");

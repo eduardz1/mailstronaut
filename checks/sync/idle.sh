@@ -113,12 +113,12 @@ for key in ("one", "two"):
 client.logout()
 PY
 
-# One message comes between the first cycle, whose connection has just been closed, and the watcher.
+# One message comes between the first cycle, which fetches three from the inbox and two from Études, whose connection has just been closed, and the watcher.
 {
   python3 - "$dovecot_root/dovecot.log" <<'PY'
 import pathlib, re, sys, time
 end = time.monotonic() + 60
-while not re.search("Disconnected: Connection closed .*body_count=3", pathlib.Path(sys.argv[1]).read_text()):
+while not re.search("Disconnected: Connection closed .*body_count=5", pathlib.Path(sys.argv[1]).read_text()):
     if time.monotonic() > end:
         sys.exit("the first cycle did not fetch the inbox")
     time.sleep(0.003)
@@ -126,13 +126,13 @@ PY
   message between
 } &
 start initial
-await 'mail from before the first IDLE was found' 15 4 'SELECT count(*) FROM messages'
+await 'mail from before the first IDLE was found' 15 4 "$inbox_count"
 await 'fetching left the mail unread' 5 0 'SELECT count(*) FROM memberships WHERE seen=1'
 # The watcher connects after the first good cycle; give it time to reach IDLE.
 sleep 2
 
 message delta
-await 'IDLE brought a new delivery' 15 5 'SELECT count(*) FROM messages'
+await 'IDLE brought a new delivery' 15 5 "$inbox_count"
 [[ $(server_flags INBOX marker-delta) != *S* ]]
 printf '%s\n' 'OK: the IDLE-triggered fetch left the server copy unread'
 # The row is drawn when the cycle finishes, just after the database has it.

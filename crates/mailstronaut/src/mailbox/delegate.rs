@@ -3,17 +3,19 @@
 use std::time::Instant;
 
 use gpui::assets::IconName as AssetIcon;
-use gpui::base::{SelectionKey, StyledExt};
+use gpui::base::{Selectable, SelectionKey, StyledExt};
 use gpui::component::{
     ActiveTheme as _, Icon, IndexPath, Sizable as _,
     button::{Button, ButtonVariants as _},
     empty::{Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle},
     label::Label,
     list::{ListDelegate, ListItem, ListState},
+    skeleton::Skeleton,
 };
 use gpui::{
-    AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    Animation, AnimationExt as _, AnyElement, App, Context, InteractiveElement as _, IntoElement,
+    ParentElement as _, RenderOnce, Role, StatefulInteractiveElement as _, Styled, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 
 use super::{
@@ -21,11 +23,11 @@ use super::{
     cells::{Due, HOVERED},
     dates::{due_brief, due_label, mailbox_today, short_date},
     shape::{Beside, margin},
-    stage::{EDGE, SIDE, glint, line},
+    stage::{EDGE, SIDE, glint, line, ring},
 };
 use crate::{
     countdown::{self, Nearness},
-    scene::Scene,
+    scene::{Scene, Waiting},
 };
 
 fn show_all_button(show_all: super::ShowAll) -> Button {
@@ -107,8 +109,64 @@ impl Rows {
     }
 }
 
+/// A row in Kit's list, which knows the rows that are chosen but not the one that is open.
+///
+/// The arrow keys only go past mail, so where they are looks like what the pointer is on. While
+/// another message is open it also has a ring, as Delete is for this row and not for that one.
+#[derive(IntoElement)]
+pub struct Line {
+    item: ListItem,
+    content: AnyElement,
+    open: bool,
+    several: bool,
+    keys: Keys,
+}
+
+/// Where the arrow keys are, seen from a row.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Keys {
+    Elsewhere,
+    Here,
+    /// Here, while another message is open.
+    Apart,
+}
+
+impl Selectable for Line {
+    fn selected(mut self, selected: bool) -> Self {
+        self.item = self.item.selected(selected);
+        self
+    }
+
+    fn is_selected(&self) -> bool {
+        self.item.is_selected()
+    }
+
+    fn secondary_selected(mut self, selected: bool) -> Self {
+        self.item = self.item.secondary_selected(selected);
+        self
+    }
+}
+
+impl RenderOnce for Line {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let chosen = if self.several {
+            self.item.is_selected()
+        } else {
+            self.open
+        };
+        self.item
+            .selected(chosen)
+            .when(chosen && self.open, |item| item.child(glint(cx)))
+            .when(!chosen && self.keys != Keys::Elsewhere, |item| {
+                item.bg(cx.theme().list_hover)
+                    .when(self.keys == Keys::Apart, |item| item.child(ring(cx)))
+            })
+            .child(self.content)
+    }
+}
+
 impl ListDelegate for Rows {
-    type Item = ListItem;
+    type Item = Line;
 
     fn sections_count(&self, _: &App) -> usize {
         self.sections()
@@ -187,7 +245,7 @@ impl ListDelegate for Rows {
             .relative()
             .children(beside)
             .children(content);
-        Some(
+        let item =
             // A list item is exposed as a named row only with an explicit role. Kit's item
             // supplies the id and the label; without the role, assistive technology sees an
             // unnamed element and keyboard focus has no name.
@@ -204,10 +262,18 @@ impl ListDelegate for Rows {
                 // Keeps chosen rows apart.
                 .border_y_1()
                 .border_color(crate::look::gap(cx))
-                .accessibility_label(label)
-                .when(chosen, |item| item.child(glint(cx)))
-                .child(content),
-        )
+                .accessibility_label(label);
+        Some(Line {
+            item,
+            content: content.into_any_element(),
+            open: self.is_open(row),
+            several: self.several,
+            keys: match (chosen && self.focused, &self.open) {
+                (false, _) => Keys::Elsewhere,
+                (true, None) => Keys::Here,
+                (true, Some(_)) => Keys::Apart,
+            },
+        })
     }
 
     fn set_selected_index(
@@ -217,7 +283,7 @@ impl ListDelegate for Rows {
         cx: &mut Context<ListState<Self>>,
     ) {
         // ListState owns the index and focus. Only ListEvent::Confirm opens mail.
-        self.choose(selected, cx.reduce_motion());
+        self.selected = selected;
         cx.notify();
     }
 
@@ -236,7 +302,21 @@ impl ListDelegate for Rows {
     }
 
     fn loading(&self, _: &App) -> bool {
-        self.loading && self.items.is_empty()
+        // What an empty place says stays until something else is known.
+        self.loading && !self.seen && self.items.is_empty()
+    }
+
+    /// Most places are read within a frame or two, and grey lines for so short a time only flicker.
+    fn render_loading(
+        &mut self,
+        _: &mut Window,
+        _: &mut Context<ListState<Self>>,
+    ) -> impl IntoElement {
+        let line = |width: f32| Skeleton::new().h_4().w(gpui::relative(width)).max_w_full();
+        let lines = (0..3).map(|_| div().v_flex().gap_2().child(line(0.4)).child(line(0.7)));
+        let late = Animation::new(crate::motion::LONG).with_easing(|time| time.powi(4));
+        let lines = div().v_flex().p_4().gap_6().children(lines);
+        lines.with_animation("reading", late, Styled::opacity)
     }
 
     fn render_empty(
@@ -244,42 +324,43 @@ impl ListDelegate for Rows {
         _: &mut Window,
         _: &mut Context<ListState<Self>>,
     ) -> impl IntoElement {
-        let relating = self.searching && self.relating;
-        let incomplete = self.searching && self.indexing_words;
-        let scene = if self.searching {
-            Scene::Search
-        } else if self.has_accounts && !self.fetching {
-            Scene::Clear
+        let none = format!("No matches in {}", self.place);
+        let still = Waiting(Scene::Search).into_any_element();
+        let (scene, title, words) = if self.searching && self.relating {
+            let words = "No mail with these words. Looking for related mail…";
+            (still, "Still searching", words)
+        } else if self.searching && self.indexing_words {
+            let words = "More results may appear while your mail is being indexed.";
+            (still, "Still searching", words)
+        } else if self.searching {
+            let words = "Try other words. Mail that has not been downloaded yet is not searched.";
+            (Scene::Search.into_any_element(), none.as_str(), words)
+        } else if self.fetching {
+            let words = "The newest messages arrive first.";
+            let scene = Waiting(Scene::Launch).into_any_element();
+            (scene, "Getting your mail…", words)
+        } else if self.only_unread {
+            let words = "All mail here has been read.";
+            (Scene::Clear.into_any_element(), "No unread mail", words)
+        } else if self.missing {
+            let words = "Check for mail to fetch it.";
+            (
+                Scene::Launch.into_any_element(),
+                "Not downloaded yet",
+                words,
+            )
+        } else if self.has_accounts {
+            let words = "New messages will appear here.";
+            (Scene::Clear.into_any_element(), "No mail here", words)
         } else {
-            Scene::Launch
+            let words = "Open Settings to add an account.";
+            (Scene::Launch.into_any_element(), "No mail here", words)
         };
         Empty::new().header(
             EmptyHeader::new()
                 .media(EmptyMedia::new().child(scene))
-                .title(EmptyTitle::new().child(if relating || incomplete {
-                    "Still searching".to_owned()
-                } else if self.searching {
-                    format!("No matches in {}", self.place)
-                } else if self.fetching && self.has_accounts {
-                    "Getting your mail…".to_owned()
-                } else {
-                    "No mail here".to_owned()
-                }))
-                .description(EmptyDescription::new().child(if relating {
-                    "No mail with these words. Looking for related mail…"
-                } else if incomplete {
-                    "More results may appear while your mail is being indexed."
-                } else if self.searching {
-                    "Try other words. Mail that has not been downloaded yet is not searched."
-                } else if self.has_accounts {
-                    if self.fetching {
-                        "The newest messages arrive first."
-                    } else {
-                        "New messages will appear here."
-                    }
-                } else {
-                    "Open Settings to add an account."
-                })),
+                .title(EmptyTitle::new().child(Label::new(title.to_owned())))
+                .description(EmptyDescription::new().child(Label::new(words))),
         )
     }
 }

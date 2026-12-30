@@ -1,4 +1,4 @@
-//! Rows that go to their new places together, and the light that goes with the chosen one.
+//! Rows that go to their new places together, and the light behind the open one.
 //!
 //! The list knows only where a row is in the end. How far each still is from there is kept here,
 //! with its speed, so that the next change goes on from what is on the screen. While anything is
@@ -64,7 +64,7 @@ struct Gone {
 pub struct Glide {
     rows: Way<SelectionKey>,
     headings: Way<String>,
-    /// From the chosen row, and not from the top.
+    /// From the open row, and not from the top.
     light: Way<()>,
     /// All rows together, when the headings go to their margin or leave it.
     across: Way<()>,
@@ -214,7 +214,7 @@ impl Rows {
     }
 
     fn light(&self, now: Instant) -> Option<SpringState> {
-        let index = self.selected.filter(|index| self.row(*index).is_some())?;
+        let index = self.place(self.open.as_ref()?)?;
         let row = added(self.top(index), self.off(index, now));
         Some(both(row, self.glide.light.off(&(), now)))
     }
@@ -326,7 +326,7 @@ impl Rows {
         self.light_from(light, offset, far, now);
     }
 
-    /// Let the light go to the chosen row from where it was.
+    /// Let the light go to the open row from where it was.
     fn light_from(
         &mut self,
         before: Option<SpringState>,
@@ -342,11 +342,16 @@ impl Rows {
         self.glide.light = Way::new(now, way);
     }
 
-    pub(super) fn choose(&mut self, index: Option<IndexPath>, still: bool) {
+    /// This is the message that is being read now.
+    pub fn light_up(&mut self, open: Option<&Row>, still: bool) {
+        let is = |row: &Row| (row.id, row.conversation);
+        if open.map(is) == self.open.as_ref().map(is) {
+            return;
+        }
         let now = Instant::now();
         let before = self.light(now).filter(|_| !still);
         self.glide.light = Way::default();
-        self.selected = index;
+        self.open = open.cloned();
         self.light_from(before, px(0.), FAR, now);
         self.glide.follow.get_or_insert(Follow::Light);
     }
@@ -516,11 +521,10 @@ mod tests {
     #[test]
     fn the_light_stays_when_the_next_row_comes_to_it() {
         let (mut rows, start) = (listed(&[1, 2, 3, 4]), Instant::now());
-        rows.selected = Some(IndexPath::new(1));
+        rows.light_up(Some(&row("a", 2, None)), false);
         let before = rows.before(px(0.), HEIGHT, start);
-        rows.choose(Some(IndexPath::new(2)), false);
+        rows.light_up(Some(&row("a", 3, None)), false);
         rows.items = listed(&[1, 3, 4]).items;
-        rows.selected = Some(IndexPath::new(1));
         rows.go_from(before, px(0.), HEIGHT, start);
         for frame in 0..20 {
             let light = rows.light_now(start + FRAME * frame).expect("a light");

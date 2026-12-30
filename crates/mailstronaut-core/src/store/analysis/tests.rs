@@ -348,10 +348,7 @@ fn new_mail_is_what_arrived_after_a_baseline_and_is_still_unread_in_the_inbox() 
     let ids =
         |(_, mail): (i64, Vec<NewMail>)| mail.into_iter().map(|item| item.id).collect::<Vec<_>>();
     // The first look only records where things stand.
-    let (baseline, mail) = fixture
-        .store
-        .new_inbox_mail("a", None, 0, 100)
-        .expect("baseline");
+    let (baseline, mail) = fixture.store.new_mail("a", None, 0, 100).expect("baseline");
     assert_eq!(baseline, existing);
     assert_eq!(mail, []);
     let new = cache(&mut fixture, inbox, 2, false, 2_000);
@@ -361,7 +358,7 @@ fn new_mail_is_what_arrived_after_a_baseline_and_is_still_unread_in_the_inbox() 
     let found = |fixture: &Fixture, since| {
         ids(fixture
             .store
-            .new_inbox_mail("a", Some(baseline), since, 100)
+            .new_mail("a", Some(baseline), since, 100)
             .expect("new mail"))
     };
     assert_eq!(found(&fixture, 0), [newer, new], "newest first");
@@ -375,11 +372,36 @@ fn new_mail_is_what_arrived_after_a_baseline_and_is_still_unread_in_the_inbox() 
     assert_eq!(
         ids(fixture
             .store
-            .new_inbox_mail("b", Some(0), 0, 100)
+            .new_mail("b", Some(0), 0, 100)
             .expect("other account")),
         Vec::<i64>::new()
     );
-    assert!(fixture.store.new_inbox_mail("a", None, 0, 0).is_err());
+    assert!(fixture.store.new_mail("a", None, 0, 0).is_err());
+}
+
+#[test]
+fn mail_in_a_folder_of_ones_own_is_news_only_once_the_folder_is_known() {
+    use crate::store::folders::FolderRole;
+    let mut fixture = fixture();
+    let (inbox, own) = (fixture.inbox, fixture.archive);
+    let first = cache(&mut fixture, inbox, 1, false, 1_000);
+    let news = |fixture: &Fixture, after| {
+        let found = fixture.store.new_mail("a", Some(after), 0, 100);
+        let (_, mail) = found.expect("new mail");
+        mail.into_iter().map(|item| item.id).collect::<Vec<_>>()
+    };
+    let known = cache(&mut fixture, own, 2, false, 2_000);
+    assert_eq!(news(&fixture, first), [0; 0], "the first look at a folder");
+    let new = cache(&mut fixture, own, 3, false, 3_000);
+    assert_eq!(news(&fixture, known), [new]);
+    let name = fixture.store.folders(&["a".into()]).expect("folders");
+    let name = name.into_iter().find(|folder| folder.id == own);
+    let name = name.expect("the folder").name;
+    fixture
+        .store
+        .assign_folder_roles("a", &[(name, FolderRole::Junk)])
+        .expect("role");
+    assert_eq!(news(&fixture, known), [0; 0], "spam is no news");
 }
 
 fn correction(message: i64) -> CorrectDeadline {

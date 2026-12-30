@@ -250,7 +250,9 @@ impl Workspace {
                     .id("recipients")
                     .min_w_0(),
             )
-            .children((!details.is_empty()).then(|| self.details_button(cx)));
+            .children((!details.is_empty()).then(|| self.details_button(cx)))
+            .children(self.unsubscribe_button(cx))
+            .when(narrow, gpui::Styled::flex_wrap);
         div()
             .flex_none()
             .child(

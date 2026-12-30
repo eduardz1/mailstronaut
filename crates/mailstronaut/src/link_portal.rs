@@ -1,23 +1,22 @@
-//! Opens a link in the browser.
+//! Opens an address of the web in the browser.
 
 use std::time::Duration;
 
-use mailstronaut_render::Link;
 use tokio_util::sync::CancellationToken;
 
-pub async fn open(link: Link, cancel: &CancellationToken) -> Result<(), &'static str> {
-    open_with_timeout(link, cancel, Duration::from_secs(60)).await
+pub async fn open(address: &str, cancel: &CancellationToken) -> Result<(), &'static str> {
+    open_with_timeout(address, cancel, Duration::from_secs(60)).await
 }
 
 async fn open_with_timeout(
-    link: Link,
+    address: &str,
     cancel: &CancellationToken,
     timeout: Duration,
 ) -> Result<(), &'static str> {
-    if link.is_mail() {
-        return Err("This link starts a message.");
+    if !address.starts_with("https://") && !address.starts_with("http://") {
+        return Err("This is not a web page.");
     }
-    let uri = ashpd::Uri::parse(link.as_str()).map_err(|_| "Invalid web link.")?;
+    let uri = ashpd::Uri::parse(address).map_err(|_| "Invalid web link.")?;
     cancel
         .run_until_cancelled(tokio::time::timeout(timeout, async {
             let request = ashpd::desktop::open_uri::OpenFileRequest::default()

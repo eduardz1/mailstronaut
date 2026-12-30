@@ -153,18 +153,25 @@ impl Store {
     /// Observe flags for an already cached UID without fetching its original
     /// again. Read-cleared analysis history is monotonic across later Unseen.
     ///
+    /// On Gmail a message is in one folder for each of its labels. One that is known from another
+    /// folder is recorded here as well, and counts as cached.
+    ///
     /// # Errors
     /// Rejects stale/wrong-account generations and storage failures.
     pub fn observe_membership(
         &mut self,
         account: &str,
         membership: Membership,
+        gmail: Option<GmailId>,
     ) -> Result<bool, Error> {
         let tx = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         check_generation(&tx, account, membership)?;
-        let changed = tx.execute("UPDATE memberships SET seen=?5,starred=?6 WHERE account_id=?1 AND folder_id=?2 AND uidvalidity=?3 AND uid=?4",params![account,membership.folder,membership.uid_validity.get(),membership.uid.get(),membership.flags.seen,membership.flags.starred])?;
+        let mut changed = tx.execute("UPDATE memberships SET seen=?5,starred=?6 WHERE account_id=?1 AND folder_id=?2 AND uidvalidity=?3 AND uid=?4",params![account,membership.folder,membership.uid_validity.get(),membership.uid.get(),membership.flags.seen,membership.flags.starred])?;
+        if let Some(gmail) = gmail.filter(|_| changed == 0) {
+            changed = tx.execute("INSERT INTO memberships(account_id,folder_id,uidvalidity,uid,message_id,seen,starred) SELECT ?1,?2,?3,?4,message_id,?5,?6 FROM provider_ids WHERE account_id=?1 AND provider_id=?7",params![account,membership.folder,membership.uid_validity.get(),membership.uid.get(),membership.flags.seen,membership.flags.starred,gmail.0.get().to_string()])?;
+        }
         if changed != 0 && membership.flags.seen {
             tx.execute("UPDATE messages SET read_cleared=1 WHERE account_id=?1 AND id IN (SELECT message_id FROM memberships WHERE account_id=?1 AND folder_id=?2 AND uidvalidity=?3 AND uid=?4)",params![account,membership.folder,membership.uid_validity.get(),membership.uid.get()])?;
         }

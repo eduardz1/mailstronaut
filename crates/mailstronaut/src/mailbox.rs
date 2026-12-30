@@ -184,6 +184,8 @@ pub struct Browse {
     pub pending: bool,
     /// The open message, while the list is read as far as to its row.
     pub reach: Option<Row>,
+    /// All is to be chosen as soon as it is read.
+    pub all: bool,
 }
 
 pub type Dismiss = Rc<dyn Fn(i64, &mut Window, &mut App)>;
@@ -195,6 +197,8 @@ pub enum RowAction {
     Open,
     Flag(FlagChange, bool),
     Move(FolderRole),
+    /// It is spam, or in Junk that it is not.
+    Judge,
 }
 
 pub type Open = Rc<dyn Fn(&Row, &mut Window, &mut App)>;
@@ -239,9 +243,17 @@ pub struct Rows {
     pub searching: bool,
     /// The name of the mailbox whose mail this is.
     pub place: String,
+    /// Conversations without unread mail are left out.
+    pub only_unread: bool,
+    /// All that is listed lies in Junk.
+    pub junk: bool,
     pub indexing_words: bool,
-    /// Mail is being fetched, so an empty list is probably only empty for now.
+    /// Mail of this place has never been fetched and is on its way.
     pub fetching: bool,
+    /// It has never been fetched, and nothing is on its way.
+    pub missing: bool,
+    /// What is in this place has been read, even if that is nothing.
+    pub seen: bool,
     pub has_accounts: bool,
     /// Account labels by ID, while mail of several accounts is listed together.
     pub account_names: HashMap<String, String>,
@@ -261,6 +273,12 @@ pub struct Rows {
     /// The row that keyboard selection is on. Kit keeps focus on the list, so assistive
     /// technology is told about this row through the active-descendant relationship.
     pub selected: Option<IndexPath>,
+    /// The message that is being read. Its row has the light.
+    pub open: Option<Row>,
+    /// Whether several rows are chosen.
+    pub several: bool,
+    /// Whether keys go to the list, and so to the row that is selected.
+    pub focused: bool,
     pub glide: glide::Glide,
     /// Rows are on their way, and drawn by [`stage`] instead of the list.
     pub staged: bool,
@@ -311,6 +329,14 @@ impl Rows {
             here.checked_sub(1)
         }?;
         rows().nth(there)
+    }
+
+    /// Every row but those which only have to do with a search.
+    pub fn all(&self) -> Vec<IndexPath> {
+        let related = self.related_section();
+        self.places()
+            .filter(|place| place.section < related)
+            .collect()
     }
 
     /// The row as it is now. Its conversation may have got another message.
@@ -514,6 +540,10 @@ impl Rows {
             .map_or(&self.items[..], |(_, rows)| &self.items[rows.clone()])
     }
 
+    pub fn is_open(&self, row: &Row) -> bool {
+        self.open.as_ref().is_some_and(|open| open.same_group(row))
+    }
+
     /// Where a conversation is listed.
     pub fn place(&self, row: &Row) -> Option<IndexPath> {
         self.position(row.clone(), &HashMap::new())
@@ -562,7 +592,9 @@ pub fn replace(
     window: &mut Window,
     cx: &mut Context<ListState<Rows>>,
 ) {
+    let seen = !rows.is_empty();
     replace_with_priority(list, rows, Priority::default(), &HashMap::new(), window, cx);
+    list.delegate_mut().seen = seen;
 }
 
 /// Like [`replace`], with a priority group. A conversation in the group is not repeated
@@ -601,6 +633,7 @@ pub fn replace_with_priority(
     list.delegate_mut().relate(related);
     list.delegate_mut().priority = priority;
     list.delegate_mut().loading = false;
+    list.delegate_mut().seen = true;
     list.delegate_mut().more = false;
     let selected: Vec<_> = old
         .into_iter()

@@ -17,7 +17,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use super::{Failure, Fetch, Help, Update};
-use crate::account_actions::{Access, Report, SyncFailure};
+use crate::account_actions::{Access, Report, Rounds, SyncFailure};
 
 const FIRST_RETRY: Duration = Duration::from_secs(15);
 const MAX_RETRY: Duration = Duration::from_secs(300);
@@ -150,6 +150,7 @@ async fn run(work: Loop, cancel: CancellationToken) {
     let mut wait = automatic.then_some(Duration::ZERO);
     let mut retry = FIRST_RETRY;
     let mut locked = false;
+    let mut rounds = Rounds::default();
     let mut watcher: Option<JoinHandle<()>> = None;
     loop {
         tokio::select! {
@@ -164,11 +165,9 @@ async fn run(work: Loop, cancel: CancellationToken) {
         {
             return;
         }
-        let open = work
+        rounds
             .open
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
+            .clone_from(&work.open.lock().unwrap_or_else(PoisonError::into_inner));
         let cycle = cancel.child_token();
         let emit = reporter(&work, &cycle);
         let result = work
@@ -177,7 +176,7 @@ async fn run(work: Loop, cancel: CancellationToken) {
                 &work.store,
                 &work.config,
                 &work.account,
-                open.as_deref(),
+                &mut rounds,
                 &emit,
                 &cycle,
             )

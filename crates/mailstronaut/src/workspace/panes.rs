@@ -140,7 +140,7 @@ impl Layout {
 
     /// Whether the top of a message has room for the ways to answer, which are below it as well.
     pub fn answers_above(self) -> bool {
-        self.reader >= px(480.)
+        self.reader >= px(516.)
     }
 
     /// The space around a message. In a narrow window mail needs the width more.
@@ -201,6 +201,7 @@ impl Workspace {
         match &self.scope {
             Scope::Inbox | Scope::Kept => "Inbox".into(),
             Scope::Account(id) => self.account_name(id),
+            Scope::Junk => "Junk".into(),
             Scope::Folder { account, folder } => {
                 let folders = self.folders.iter();
                 let folder = folders.clone().find(|other| other.id == *folder);
@@ -302,14 +303,20 @@ impl Workspace {
             .on_click(cx.listener(|this, _, window, cx| this.back_to_list(window, cx)))
     }
 
-    /// Read the conversation listed before or after the open one.
+    /// Read the conversation listed before or after the open one. With none open, begin where the
+    /// arrow keys are.
     pub(super) fn step(&mut self, after: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.view != View::Mail || self.answering(cx) {
             return;
         }
         let rows = self.list.read(cx).delegate();
+        let first = || {
+            let place = rows.selected.or_else(|| rows.all().first().copied());
+            place.and_then(|place| rows.row(place))
+        };
         let open = self.open.row.as_ref();
-        let Some(row) = open.and_then(|open| rows.beside(open, after)).cloned() else {
+        let row = open.map_or_else(first, |open| rows.beside(open, after));
+        let Some(row) = row.cloned() else {
             return;
         };
         self.open(row, window, cx);

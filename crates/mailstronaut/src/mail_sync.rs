@@ -183,7 +183,7 @@ impl Session {
         .detach();
     }
 
-    fn automatic(&self) -> bool {
+    pub fn automatic(&self) -> bool {
         self.config
             .as_ref()
             .is_some_and(|config| config.sync.automatic)
@@ -250,7 +250,7 @@ impl Session {
         let generation = self.generation;
         let job = self
             .runtime
-            .spawn(async move { store.new_inbox_mail(asked, after, since, 100).await });
+            .spawn(async move { store.new_mail(asked, after, since, 100).await });
         cx.spawn(async move |this, cx| {
             let Ok(Ok((newest, mail))) = job.await else {
                 return;

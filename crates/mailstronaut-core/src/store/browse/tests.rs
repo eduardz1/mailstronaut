@@ -100,7 +100,9 @@ fn metadata_filters_select_matching_originals_without_clearing_unread_siblings()
                 received_from: Some(1),
                 received_before: Some(2),
                 sender: "SENDER@EXAMPLE.TEST".into(),
+                unread: false,
             },
+            reading: None,
             after: None,
             limit: 100,
         };
@@ -150,6 +152,7 @@ fn sender_only_filters_page_and_scope_without_hiding_thread_members() {
             sender: "SENDER@EXAMPLE.TEST".into(),
             ..SearchFilter::default()
         },
+        reading: None,
         after: None,
         limit: 1,
     };
@@ -374,24 +377,47 @@ fn summary(row: &crate::store::conversations::Summary) -> impl PartialEq + core:
 }
 
 fn agree(store: &Store, accounts: &[String], scope: &Scope) {
+    let everything = store.conversation_page(&page(accounts, scope, "", None, 100));
+    let everything = everything.expect("page");
+    let read = everything.iter().find(|row| row.unread == 0);
+    // All mail, unread mail, and unread mail while something else is being read.
+    let reading = read.map(|row| row.latest.id);
+    for (unread, reading) in [(false, None), (true, None), (true, reading)] {
+        agree_on(store, unread, reading, |after, limit| {
+            page(accounts, scope, "", after, limit)
+        });
+    }
+}
+
+fn agree_on(
+    store: &Store,
+    unread: bool,
+    reading: Option<i64>,
+    page: impl Fn(Option<Cursor>, u32) -> PageRequest,
+) {
+    let page = |after, limit| {
+        let mut page = page(after, limit);
+        page.filter.unread = unread;
+        page.reading = reading;
+        page
+    };
+    let mut seen = 0;
     for limit in [100, 7] {
         let mut after = None;
         loop {
-            let fast = store
-                .conversation_page(&page(accounts, scope, "", after, limit))
-                .expect("page");
+            let fast = store.conversation_page(&page(after, limit)).expect("page");
             let complete = store
-                .page(
-                    &page(accounts, scope, "", after, limit),
-                    &LITERAL_PAGE.sql(),
-                    None,
-                )
+                .page(&page(after, limit), &LITERAL_PAGE.sql(), None)
                 .expect("complete");
             assert_eq!(
                 fast.iter().map(summary).collect::<Vec<_>>(),
                 complete.iter().map(summary).collect::<Vec<_>>(),
-                "{scope:?} after {after:?}"
+                "unread {unread} after {after:?}"
             );
+            if unread {
+                let read = fast.iter().filter(|row| row.unread == 0);
+                seen += read.count();
+            }
             let Some(last) = fast.last() else { break };
             after = Some(Cursor {
                 received_at: last.latest.received_at,
@@ -399,6 +425,8 @@ fn agree(store: &Store, accounts: &[String], scope: &Scope) {
             });
         }
     }
+    let expected = usize::from(reading.is_some()) * 2;
+    assert_eq!(seen, expected, "only what is being read, for either limit");
 }
 
 /// Intentions that are not on the server yet change what the list shows.

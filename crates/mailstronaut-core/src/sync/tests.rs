@@ -1,6 +1,6 @@
 use super::{
     FETCH_BYTES, FETCH_MESSAGES, Metadata,
-    folders::{archive_name, folder_roles},
+    folders::{archive_name, folder_roles, kept},
     groups, imap,
 };
 use crate::store::folders::FolderRole;
@@ -115,4 +115,39 @@ fn names_are_a_fallback_and_unselectable_or_unknown_folders_gain_no_role() {
             ("Corbeille".to_owned(), FolderRole::Trash),
         ]
     );
+}
+
+#[test]
+fn every_folder_is_kept_up_to_date_unless_it_only_repeats_what_others_have() {
+    let gmail = [
+        folder("INBOX", &[]),
+        folder("Lists/Rust", &[]),
+        folder("[Gmail]/All Mail", &["\\All"]),
+        folder("[Gmail]/Important", &["\\Important"]),
+        folder("[Gmail]/Sent Mail", &["\\Sent"]),
+        folder("[Gmail]/Spam", &["\\Junk"]),
+        folder("[Gmail]/Starred", &["\\Flagged"]),
+        folder("[Gmail]/Trash", &["\\Trash"]),
+    ];
+    let names = |folders: &[imap::Folder], inbox| -> Vec<(String, bool)> {
+        let roles = folder_roles(folders, &Folders::default());
+        let kept = kept(folders, &roles, inbox);
+        kept.into_iter()
+            .map(|folder| (folder.name, folder.own))
+            .collect()
+    };
+    let expected = [
+        ("[Gmail]/All Mail", false),
+        ("[Gmail]/Sent Mail", false),
+        ("Lists/Rust", true),
+        ("[Gmail]/Spam", true),
+    ];
+    assert_eq!(
+        names(&gmail, "INBOX"),
+        expected.map(|(name, own)| (name.to_owned(), own))
+    );
+    // Somebody may have another inbox, and then this one is a folder like others.
+    let two = [folder("Inbox", &[]), folder("Team", &[])];
+    assert_eq!(names(&two, "Team"), [("Inbox".to_owned(), true)]);
+    assert_eq!(names(&two, "INBOX"), [("Team".to_owned(), true)]);
 }

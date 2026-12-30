@@ -1,15 +1,57 @@
 //! Moving conversations, and taking that back.
 
 use crate::mailbox::Row;
+use gpui::assets::IconName as AssetIcon;
 use gpui::component::{WindowExt as _, button::Button, notification::NotificationType};
 use gpui::{Context, Window};
-use mailstronaut_core::store::{self, browse::Scope, folders::FolderRole, moves::Source};
+use mailstronaut_core::{
+    store::{self, browse::Scope, folders::FolderRole, moves::Source},
+    worker::Error,
+};
 
 use super::super::{UNDO_GRACE, View, Workspace};
 use super::conversations;
 use crate::notices::{notice, say};
 
 impl Workspace {
+    /// Whether all mail that is shown lies in Junk.
+    pub(in crate::workspace) fn shows_junk(&self) -> bool {
+        self.scope == Scope::Junk
+            || self
+                .shown_folder()
+                .is_some_and(|folder| folder.role == Some(FolderRole::Junk))
+    }
+
+    /// What can be said of the mail that is shown: that it is junk, or in Junk that it is not.
+    pub(in crate::workspace) fn verdict(&self) -> (AssetIcon, &'static str) {
+        if self.shows_junk() {
+            (AssetIcon::Inbox, "Not junk")
+        } else {
+            (AssetIcon::Ban, "Move to Junk")
+        }
+    }
+
+    /// Say that this is junk, or in Junk that it is not. The server learns from where it is put.
+    pub(in crate::workspace) fn judge(
+        &self,
+        rows: Vec<Row>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.shows_junk() {
+            return self.move_to_role(rows, FolderRole::Junk, window, cx);
+        }
+        let inbox = |row: Row| {
+            let folder = self
+                .account_folders(&row.account)
+                .find(|folder| folder.inbox)?;
+            let name = folder.name.clone();
+            Some((row, name))
+        };
+        let moves = rows.into_iter().filter_map(inbox).collect();
+        self.move_rows(moves, "Inbox".to_owned(), window, cx);
+    }
+
     pub(in crate::workspace) fn move_to_role(
         &self,
         rows: Vec<Row>,
@@ -48,7 +90,8 @@ impl Workspace {
         }
         if let Some(account) = missing {
             let message = format!(
-                "{account} has no {} folder. Set one in your Nix configuration.",
+                "{} has no {} folder. Set one in your Nix configuration.",
+                self.account_name(&account),
                 role.label()
             );
             say(message, window, cx);
@@ -68,21 +111,26 @@ impl Workspace {
         let Some(handle) = self.handle() else {
             return;
         };
+        let source = |row: &Row| match &self.scope {
+            Scope::Folder { folder, .. } => Source::Folder(*folder),
+            Scope::Junk => self
+                .junk()
+                .find(|folder| folder.account == row.account)
+                .map_or(Source::Anywhere, |folder| Source::Folder(folder.id)),
+            Scope::Inbox => Source::Inbox,
+            Scope::Account(_) | Scope::Kept => Source::Anywhere,
+        };
         let requests: Vec<_> = requests
             .into_iter()
             .filter_map(|(row, folder)| {
                 let context = self.mail_context(&row.account)?;
-                Some((row, folder, context))
+                let source = source(&row);
+                Some((row, source, folder, context))
             })
             .collect();
         if requests.is_empty() {
             return;
         }
-        let source = match &self.scope {
-            Scope::Folder { folder, .. } => Source::Folder(*folder),
-            Scope::Inbox => Source::Inbox,
-            Scope::Account(_) | Scope::Kept => Source::Anywhere,
-        };
         let revision = self.declaration.revision();
         let generation = self.open.generation;
         // The list can be read again, and then without them, before all are on their way.
@@ -91,13 +139,16 @@ impl Workspace {
         let next = rows.neighbour(&leaving);
         let next = next.and_then(|place| rows.row(place)).cloned();
         // The hold is stored with the move: IDLE can start a sync pass at any moment, and
-        // opening a message is usually what makes it happen.
+        // opening a message is usually what makes it happen. Undo is offered once all are
+        // stored, which takes some seconds for a thousand.
+        let hold = UNDO_GRACE.as_secs() + requests.len() as u64 / 200;
         let not_before = chrono::Utc::now()
             .timestamp()
-            .saturating_add(i64::try_from(UNDO_GRACE.as_secs()).unwrap_or(i64::MAX));
+            .saturating_add(i64::try_from(hold).unwrap_or(i64::MAX));
         let job = self.runtime.spawn(async move {
             let mut moved = Vec::new();
-            for (row, folder, context) in requests {
+            let mut gone = None;
+            for (row, source, folder, context) in requests {
                 let queued = handle
                     .queue_move(
                         row.account.clone(),
@@ -110,11 +161,14 @@ impl Workspace {
                     .await;
                 match queued {
                     Ok(_) => moved.push(row),
+                    // It is there already, or another program was faster.
+                    Err(error @ Error::MessageGone) => gone = Some(error),
                     // What was already hidden stays so, and Undo is offered for it.
                     Err(error) => return (moved, Some(error)),
                 }
             }
-            (moved, None)
+            let gone = gone.filter(|_| moved.is_empty());
+            (moved, gone)
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = job.await;

@@ -87,6 +87,7 @@ fn scope_and_sender_dates_are_canonical_and_do_not_change_seen() {
         received_from: Some(150),
         received_before: Some(250),
         sender: "ALPHA@EXAMPLE.TEST".into(),
+        unread: false,
     };
     let scope = Scope::Account("a".into());
     assert_eq!(
@@ -151,6 +152,7 @@ fn a_source_changed_after_retrieval_is_fenced_without_losing_its_cursor_rank() {
         hits: Some(vec![second, first]),
         sources: Some(sources),
         filter: SearchFilter::default(),
+        reading: None,
         after: None,
         limit: 1,
     };

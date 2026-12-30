@@ -14,18 +14,19 @@ use gpui::component::{
     status_bar::StatusBar,
 };
 use gpui::{
-    Context, ParentElement as _, Styled as _, Task, Window, div, prelude::FluentBuilder as _, px,
+    App, Context, ParentElement as _, Styled as _, Task, Window, div, prelude::FluentBuilder as _,
+    px,
 };
+
+use mailstronaut_core::store::{browse::Scope, folders::Folder};
 
 use super::{View, Workspace};
 use crate::mail_sync::{Failure, Fetch, Update};
 
-const FIRST_MAIL_INTERVAL: Duration = Duration::from_secs(1);
 const ARRIVAL_INTERVAL: Duration = Duration::from_millis(700);
-/// Conversations which fill a list; the end of the cycle brings the rest.
-const FIRST_MAIL_ENOUGH: usize = 30;
 
 /// What this window knows about its accounts' syncing.
+#[derive(Default)]
 pub(super) struct Status {
     pub(super) running: BTreeSet<String>,
     /// Accounts downloading older mail, kept between the cycles which do so in turns.
@@ -36,25 +37,10 @@ pub(super) struct Status {
     pub(super) errors: BTreeMap<String, Failure>,
     /// The user asked for the sync in progress, so it deserves an indicator.
     pub(super) requested: bool,
+    /// Folders which had never been fetched to their beginning when the list was last read.
+    pub(super) unfetched: Vec<i64>,
     updated: String,
-    first_mail: Task<()>,
     arrivals: Option<Task<()>>,
-}
-
-impl Default for Status {
-    fn default() -> Self {
-        Self {
-            running: BTreeSet::new(),
-            history: BTreeMap::new(),
-            paused: BTreeSet::new(),
-            partial: BTreeSet::new(),
-            errors: BTreeMap::new(),
-            requested: false,
-            updated: String::new(),
-            first_mail: Task::ready(()),
-            arrivals: None,
-        }
-    }
 }
 
 impl Workspace {
@@ -62,8 +48,8 @@ impl Workspace {
         match update {
             Update::Started(account) => {
                 self.sync.running.insert(account);
-                if self.browse.loaded == 0 {
-                    self.show_first_mail(window, cx);
+                if self.sync.requested && self.list.read(cx).delegate().missing {
+                    self.refresh_rows(window, cx);
                 }
             }
             Update::Arrived => {
@@ -104,6 +90,7 @@ impl Workspace {
                             || cycle.refreshed > 0
                             || cycle.actions > 0
                             || cycle.move_failure.is_some()
+                            || self.list.read(cx).delegate().fetching
                         {
                             self.refresh_rows(window, cx);
                         }
@@ -118,13 +105,6 @@ impl Workspace {
                 self.finish_sync(&account);
             }
         }
-        // An empty list says that mail is on the way only while it is.
-        let over = self.sync.running.is_empty();
-        self.list.update(cx, |list, cx| {
-            if over && std::mem::take(&mut list.delegate_mut().fetching) {
-                cx.notify();
-            }
-        });
         cx.notify();
     }
 
@@ -134,24 +114,38 @@ impl Workspace {
         self.wake_cache_indexes();
     }
 
-    /// A new account's mail takes a while to arrive, so an empty list fills up meanwhile.
-    fn show_first_mail(&mut self, window: &Window, cx: &Context<Self>) {
-        self.sync.first_mail = cx.spawn_in(window, async move |this, cx| {
-            loop {
-                cx.background_executor().timer(FIRST_MAIL_INTERVAL).await;
-                let waiting = this.update_in(cx, |this, window, cx| {
-                    let waiting =
-                        !this.sync.running.is_empty() && this.browse.loaded < FIRST_MAIL_ENOUGH;
-                    if waiting && !this.list.read(cx).delegate().loading {
-                        this.refresh_rows(window, cx);
-                    }
-                    waiting
-                });
-                if !matches!(waiting, Ok(true)) {
-                    return;
-                }
+    /// Whether mail of the place that is shown has never been fetched, and whether it is on its
+    /// way.
+    pub(super) fn awaited(&self, cx: &App) -> (bool, bool) {
+        let automatic = self.sync_session.read(cx).automatic();
+        let coming = |account: &String| {
+            let running = self.sync.running.contains(account);
+            // What stopped it before may be over when the reader asks for another try.
+            let hopeful = !self.sync.errors.contains_key(account) || self.sync.requested && running;
+            hopeful && !self.sync.paused.contains(account) && (automatic || running)
+        };
+        (self.is_unfetched(|_| true), self.is_unfetched(coming))
+    }
+
+    /// Whether nothing was fetched yet for the place that is shown, and this holds for each of
+    /// its accounts.
+    fn is_unfetched(&self, holds: impl Fn(&String) -> bool) -> bool {
+        let unfetched =
+            |folder: &Folder| holds(&folder.account) && self.sync.unfetched.contains(&folder.id);
+        // An account whose folders are not known yet has an inbox all the same.
+        let inbox = |account: &String| {
+            let mut folders = self.account_folders(account);
+            let inbox = folders.find(|folder| folder.inbox);
+            inbox.map_or_else(|| holds(account), unfetched)
+        };
+        match &self.scope {
+            Scope::Inbox | Scope::Kept => {
+                !self.accounts.is_empty() && self.accounts.iter().all(inbox)
             }
-        });
+            Scope::Account(account) => inbox(account),
+            Scope::Folder { .. } => self.shown_folder().is_some_and(unfetched),
+            Scope::Junk => self.junk().next().is_some() && self.junk().all(unfetched),
+        }
     }
 
     /// New mail appears as soon as it is saved, at most once per interval: one arrival is

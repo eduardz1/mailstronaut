@@ -32,6 +32,9 @@ pub use idle::{Position, Wake};
 mod names;
 pub use names::display_name;
 
+mod status;
+pub use status::Glance;
+
 mod outline;
 pub use outline::{MAX_PART_OCTETS, Outline, RemotePart};
 

@@ -402,12 +402,15 @@ impl Store {
         Ok(())
     }
 
-    /// The account's newest message, and any unread inbox mail after a given one that
-    /// arrived since a moment, newest first. The moment keeps older mail fetched on request
-    /// from being announced as new. With nothing to compare against, it lists nothing.
+    /// The account's newest message, and any unread mail after a given one that arrived since a
+    /// moment, newest first. The moment keeps older mail fetched on request from being announced
+    /// as new. With nothing to compare against, it lists nothing.
+    ///
+    /// Mail counts if it is in the inbox or in a folder of the reader's own. Such a folder must
+    /// have had mail before: all that the first look at one finds is not news.
     /// # Errors
     /// Rejects an empty limit and reports storage failures.
-    pub fn new_inbox_mail(
+    pub fn new_mail(
         &self,
         account: &str,
         after: Option<i64>,
@@ -425,11 +428,15 @@ impl Store {
         let Some(after) = after else {
             return Ok((newest, Vec::new()));
         };
-        let mut query = self.connection.prepare_cached(&format!(
+        let mut query = self.connection.prepare_cached(
             "SELECT m.id,m.sender,m.subject,m.received_at FROM messages m
              WHERE m.account_id=?1 AND m.id>?2 AND m.id<=?3 AND m.received_at>=?4 AND m.read_cleared=0
-             AND {IN_INBOX} ORDER BY m.received_at DESC,m.id DESC LIMIT ?5"
-        ))?;
+             AND EXISTS(SELECT 1 FROM effective_memberships s
+              JOIN folders f ON f.id=s.folder_id AND f.account_id=s.account_id AND f.uidvalidity=s.uidvalidity
+              WHERE s.message_id=m.id AND s.account_id=m.account_id AND s.seen=0 AND (f.is_inbox=1 OR f.role IS NULL
+               AND EXISTS(SELECT 1 FROM memberships old WHERE old.account_id=f.account_id AND old.folder_id=f.id AND old.message_id<=?2)))
+             ORDER BY m.received_at DESC,m.id DESC LIMIT ?5",
+        )?;
         let mail = query
             .query_map(params![account, after, newest, since, limit], |row| {
                 Ok(NewMail {

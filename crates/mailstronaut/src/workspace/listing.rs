@@ -10,11 +10,15 @@ use mailstronaut_core::store::{
 use mailstronaut_search::excerpt::BodyExcerpt;
 use std::{collections::HashMap, rc::Rc, sync::Arc, time::Duration};
 
-use page::{ListPage, Request};
+use page::{ListPage, Request, Until};
 
-use super::{View, Workspace};
+use super::{View, Workspace, selection::all::grouped};
+use crate::notices::say;
 
 pub(super) mod page;
+
+/// Conversations which fill the list of a high window.
+const FULL: usize = 30;
 
 impl Workspace {
     /// The conversations that were asked for, from the first.
@@ -22,8 +26,29 @@ impl Workspace {
         PageRequest {
             query: self.query.clone(),
             filter: self.filter.clone(),
+            // It would leave the list just because it was opened.
+            reading: self
+                .open
+                .row
+                .as_ref()
+                .filter(|_| self.filter.unread)
+                .map(|row| row.id),
             ..PageRequest::newest(self.accounts.clone(), self.scope.clone())
         }
+    }
+
+    /// Whether the list is what was looked for rather than what is in a place.
+    pub(super) fn is_searching(&self) -> bool {
+        !self.query.trim().is_empty() || self.is_filtered()
+    }
+
+    /// Whether the search has more to go by than words. Unread mail has a sign of its own.
+    pub(super) fn is_filtered(&self) -> bool {
+        let filter = SearchFilter {
+            unread: false,
+            ..self.filter.clone()
+        };
+        !filter.is_empty()
     }
 
     pub(super) fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -115,7 +140,7 @@ impl Workspace {
         let more = if self.browse.more { "+" } else { "" };
         let rows = self.list.read(cx).delegate();
         let related = rows.related.len();
-        if self.query.trim().is_empty() && self.filter.is_empty() {
+        if !self.is_searching() {
             String::new()
         } else if count == 0 && related > 0 {
             format!("0 matches, {related} related")
@@ -131,8 +156,9 @@ impl Workspace {
         let ListPage {
             folders,
             unread,
+            unfetched,
             warnings,
-            rows,
+            mut rows,
             priority: mut group,
             aliases,
         } = page;
@@ -157,6 +183,13 @@ impl Workspace {
             }
         }
         self.name_search(window, cx);
+        self.sync.unfetched = unfetched;
+        let (unfetched, fetching) = self.awaited(cx);
+        // The first mail of a place comes a few messages at a time, and the list once it is full.
+        let empty = self.browse.loaded == 0 && self.open.row.is_none();
+        if fetching && empty && rows.len() < FULL {
+            rows.clear();
+        }
         self.unread = unread
             .into_iter()
             .map(|(folder, count)| (folder, count as usize))
@@ -194,9 +227,22 @@ impl Workspace {
             }));
             crate::mailbox::replace_with_priority(list, rows, group, &aliases, window, cx);
             list.delegate_mut().body_excerpt = excerpt;
+            list.delegate_mut().fetching = fetching;
+            list.delegate_mut().missing = unfetched && !fetching;
             list.delegate_mut().more = self.browse.more;
         });
         self.show_reached(window, cx);
+        if std::mem::take(&mut self.browse.all) {
+            self.list.update(cx, |list, cx| {
+                let all = list.delegate().all();
+                list.set_selected_indices(all, window, cx);
+            });
+            if self.browse.more {
+                let first = grouped(count);
+                let text = format!("Only the first {first} conversations are selected.");
+                say(text, window, cx);
+            }
+        }
         // A refused configuration is told until it is right, also when mail arrives meanwhile.
         self.status = self.configuration_problem().unwrap_or_default();
         self.found = self.count_found(count, cx);
@@ -222,7 +268,7 @@ impl Workspace {
             .filter_map(|row| row.conversation)
             .collect();
         // Which account a message belongs to is only a question where several are mixed.
-        let names = if self.scope == Scope::Inbox && self.accounts.len() > 1 {
+        let names = if matches!(self.scope, Scope::Inbox | Scope::Junk) && self.accounts.len() > 1 {
             self.declaration
                 .active()
                 .into_iter()
@@ -232,13 +278,17 @@ impl Workspace {
         } else {
             HashMap::new()
         };
+        let (unfetched, fetching) = self.awaited(cx);
         self.list.update(cx, |list, cx| {
             let rows = list.delegate_mut();
             rows.loading = true;
-            rows.searching = !self.query.is_empty() || !self.filter.is_empty();
+            rows.searching = self.is_searching();
+            rows.only_unread = self.filter.unread;
+            rows.junk = self.shows_junk();
             rows.indexing_words = self.words.as_ref().is_some_and(|index| index.queued() > 0);
             rows.has_accounts = !self.accounts.is_empty();
-            rows.fetching = !self.sync.running.is_empty();
+            rows.fetching = fetching;
+            rows.missing = unfetched && !fetching;
             rows.account_names = names;
             cx.notify();
         });
@@ -250,7 +300,10 @@ impl Workspace {
                 handle,
                 words: self.words.clone(),
                 page: self.page_request(),
-                boundary: self.browse.after,
+                until: Until {
+                    boundary: self.browse.after,
+                    all: self.browse.all,
+                },
                 priority: self.priority.as_ref().map(|_| self.shows_priority()),
                 show_all,
                 previous,

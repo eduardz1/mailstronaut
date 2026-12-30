@@ -1,4 +1,4 @@
-use super::{Coverage, FolderCoverage, Pass, Store};
+use super::{Pass, Store};
 
 fn pass(next_before: Option<u32>) -> Pass {
     Pass {
@@ -48,74 +48,39 @@ fn a_pass_survives_reopening_and_each_save_replaces_the_last() {
 }
 
 #[test]
-fn coverage_reports_each_folder_of_the_asked_accounts_without_inventing_progress() {
+fn a_folder_is_unfetched_until_a_pass_reached_its_beginning_once() {
     let root = tempfile::tempdir().expect("profile");
     let mut store = Store::open(root.path()).expect("store");
     store.ensure_account("a").expect("account a");
     store.ensure_account("b").expect("account b");
     let inbox = store.ensure_folder("a", "INBOX", true).expect("inbox").id;
-    let archive = store
-        .ensure_folder("a", "Archive", false)
-        .expect("archive")
-        .id;
-    let trash = store.ensure_folder("a", "Trash", false).expect("trash").id;
-    let other = store.ensure_folder("b", "INBOX", true).expect("other").id;
-    store
-        .save_backfill(
-            "a",
-            inbox,
-            &Pass {
-                reviewed: 128,
-                total: Some(300),
-                ..pass(Some(173))
-            },
-        )
-        .expect("partial pass");
-    store
-        .save_backfill(
-            "a",
-            archive,
-            &Pass {
-                cap_days: Some(30),
-                reviewed: 12,
-                total: Some(12),
-                finished_at: Some(1_000),
-                ..pass(None)
-            },
-        )
-        .expect("finished pass");
-    store
-        .save_backfill("b", other, &pass(None))
-        .expect("another account's pass");
-    assert_eq!(
-        store.coverage(&["a".into()]).expect("coverage"),
-        [
-            FolderCoverage {
-                id: archive,
-                account: "a".into(),
-                folder: "Archive".into(),
-                inbox: false,
-                coverage: Coverage::Complete { cap_days: Some(30) },
-            },
-            FolderCoverage {
-                id: inbox,
-                account: "a".into(),
-                folder: "INBOX".into(),
-                inbox: true,
-                coverage: Coverage::Partial {
-                    reviewed: 128,
-                    total: Some(300),
-                },
-            },
-            FolderCoverage {
-                id: trash,
-                account: "a".into(),
-                folder: "Trash".into(),
-                inbox: false,
-                coverage: Coverage::NotStarted,
-            },
-        ]
-    );
+    let empty = store.ensure_folder("a", "Empty", false).expect("empty").id;
+    store.ensure_folder("b", "INBOX", true).expect("other");
+    let unfetched = |store: &Store| store.unfetched(&["a".into()]).expect("folders");
+    assert_eq!(unfetched(&store), [inbox, empty]);
+
+    let nothing = Pass {
+        total: Some(0),
+        ..pass(Some(1))
+    };
+    store.save_backfill("a", empty, &nothing).expect("empty");
+    let save = |pass| store.save_backfill("a", inbox, &pass).expect("saved");
+    save(pass(Some(129)));
+    assert_eq!(unfetched(&store), [inbox]);
+    save(Pass {
+        finished_at: Some(1_000),
+        ..pass(None)
+    });
+    assert_eq!(unfetched(&store), [0; 0]);
+    // It is walked again after a while.
+    save(pass(Some(301)));
+    assert_eq!(unfetched(&store), [0; 0]);
+    // The server numbered its mail anew, so none of it is known.
+    save(Pass {
+        uid_validity: 43,
+        ..pass(Some(301))
+    });
+    assert_eq!(unfetched(&store), [inbox]);
 }
 
 #[test]

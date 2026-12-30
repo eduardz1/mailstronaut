@@ -118,8 +118,12 @@ async fn a_refusal_is_no_empty_answer_and_leaves_the_connection_open() {
     connection.select("INBOX", &cancel).await.expect("selected");
     let one = connection.metadata(&[uid(1)], &cancel).await;
     assert_eq!(one, Err(Error::Refused));
-    let marked = connection.set_flag(uid(1), FlagChange::Seen, true, &cancel);
+    let one = [uid(1)];
+    let marked = connection.set_flags(&one, FlagChange::Seen, true, &cancel);
     assert_eq!(marked.await, Err(Error::Refused), "not taken for deleted");
+    // This server has no answer to it, which is not the same as an empty folder.
+    let glance = connection.glance("Lists", &cancel).await;
+    assert_eq!(glance, Err(Error::Refused));
     assert!(connection.is_open());
 }
 

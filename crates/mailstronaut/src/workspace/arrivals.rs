@@ -80,18 +80,17 @@ impl Workspace {
         let job = self.runtime.spawn(async move {
             let (account, id) = message.await?;
             for scope in [Scope::Inbox, Scope::Account(account.clone())] {
-                let listed = scope == Scope::Inbox;
                 let page = PageRequest {
                     hits: Some(vec![id]),
-                    ..PageRequest::newest(vec![account.clone()], scope)
+                    ..PageRequest::newest(vec![account.clone()], scope.clone())
                 };
                 if let Some(found) = handle.conversation_page(page).await.ok()?.pop() {
-                    return Some((Row::from(found), listed));
+                    return Some((Row::from(found), Some(scope)));
                 }
             }
             // On its way to another folder, or in one that is not kept in step. It is still here.
             let message = handle.message(account.clone(), id).await.ok()?;
-            Some((Row::alone(account, id, &message.headers), false))
+            Some((Row::alone(account, id, &message.headers), None))
         });
         cx.spawn_in(window, async move |this, cx| {
             let found = job.await.ok().flatten();
@@ -99,8 +98,10 @@ impl Workspace {
                 if revision != this.declaration.revision() {
                     return;
                 }
-                this.go_to(Scope::Inbox, window, cx);
-                if let Some((row, listed)) = found {
+                let place = found.as_ref().and_then(|(_, place)| place.clone());
+                let listed = place.is_some();
+                this.go_to(place.unwrap_or_default(), window, cx);
+                if let Some((row, _)) = found {
                     this.open(row.clone(), window, cx);
                     if listed && this.list.read(cx).delegate().place(&row).is_none() {
                         this.reach(row, window, cx);
