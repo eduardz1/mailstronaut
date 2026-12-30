@@ -4,9 +4,9 @@ use crate::mailbox::Row;
 use gpui::assets::IconName as AssetIcon;
 use gpui::component::{
     Sizable as _, WindowExt as _,
-    button::{Button, ButtonVariants as _},
+    button::Button,
     h_flex,
-    notification::NotificationType,
+    notification::{Notification, NotificationType},
 };
 use gpui::{
     AnyElement, Context, IntoElement as _, ParentElement as _, Styled as _, WeakEntity, Window,
@@ -32,8 +32,22 @@ pub(in crate::workspace) struct Always {
     folder: String,
 }
 
+/// What can be taken back for a moment.
+#[derive(Clone)]
+pub(in crate::workspace) enum Undo {
+    /// The moves of these conversations.
+    Moves(Vec<(String, i64)>),
+    /// What rules moved in an account.
+    Sorting(String, Vec<i64>),
+}
+
 /// What became of the mail, and a rule for the next.
-fn offer(message: &str, always: &Always, workspace: &WeakEntity<Workspace>) -> AnyElement {
+fn offer(
+    message: &str,
+    always: &Always,
+    workspace: &WeakEntity<Workspace>,
+    cx: &Context<Notification>,
+) -> AnyElement {
     let (always, workspace) = (always.clone(), workspace.clone());
     h_flex()
         .gap_3()
@@ -41,14 +55,15 @@ fn offer(message: &str, always: &Always, workspace: &WeakEntity<Workspace>) -> A
         .child(
             Button::new("always-move")
                 .small()
-                .ghost()
+                .outline()
                 .label("Always do this…")
-                .on_click(move |_, window, cx| {
+                .on_click(cx.listener(move |notice, _, window, cx| {
+                    notice.dismiss(window, cx);
                     let start = Start::Message(always.message, Some(always.folder.clone()));
                     _ = workspace.update(cx, |this, cx| {
                         this.edit_rule(&always.account, start, window, cx);
                     });
-                }),
+                })),
         )
         .into_any_element()
 }
@@ -236,10 +251,12 @@ impl Workspace {
         .detach();
     }
 
-    /// The message and the folder for a rule that does this by itself, after a move from the inbox to
-    /// a folder of the user's own.
+    /// The message and the folder for a rule that does this by itself, after one conversation went from
+    /// the inbox to a folder of the user's own.
     fn sortable(&self, requests: &[(Row, Source, String, String)]) -> Option<Always> {
-        let (row, _, name, _) = requests.first()?;
+        let [(row, _, name, _)] = requests else {
+            return None;
+        };
         let from_inbox = match &self.scope {
             Scope::Inbox | Scope::Account(_) => true,
             Scope::Folder { .. } => self.shown_folder().is_some_and(|folder| folder.inbox),
@@ -303,6 +320,24 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.refresh_rows(window, cx);
+        let message = if moved.len() == 1 {
+            format!("Moved to {label}")
+        } else {
+            format!("{} moved to {label}", conversations(moved.len()))
+        };
+        let moved = moved.iter().map(|row| (row.account.clone(), row.id));
+        let undo = Undo::Moves(moved.collect());
+        Self::offer_undo(message, always, undo, window, cx);
+    }
+
+    /// Tell of a move and let it be taken back. The server is told once that is over.
+    pub(in crate::workspace) fn offer_undo(
+        message: String,
+        always: Option<Always>,
+        undo: Undo,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // Waking the account at once would claim the move before Undo could be pressed.
         let grace = cx.background_executor().timer(UNDO_GRACE);
         cx.spawn(async move |this, cx| {
@@ -312,29 +347,20 @@ impl Workspace {
             });
         })
         .detach();
-        let message = if moved.len() == 1 {
-            format!("Moved to {label}")
-        } else {
-            format!("{} moved to {label}", conversations(moved.len()))
-        };
-        let undo: Vec<_> = moved
-            .iter()
-            .map(|row| (row.account.clone(), row.id))
-            .collect();
         let workspace = cx.entity().downgrade();
         let undoing = workspace.clone();
         window.push_notification(
             notice(NotificationType::Info, message.clone())
                 .when_some(always, |notice, always| {
                     let workspace = workspace.clone();
-                    notice.content(move |_, _, _| offer(&message, &always, &workspace))
+                    notice.content(move |_, _, cx| offer(&message, &always, &workspace, cx))
                 })
                 .action(move |_, _, cx| {
                     let (workspace, undo) = (undoing.clone(), undo.clone());
                     Button::new("undo-move").label("Undo").on_click(cx.listener(
                         move |notification, _, window, cx| {
                             _ = workspace.update(cx, |this, cx| {
-                                this.undo_moves(undo.clone(), window, cx);
+                                this.take_back(undo.clone(), window, cx);
                             });
                             notification.dismiss(window, cx);
                         },
@@ -346,16 +372,23 @@ impl Workspace {
         );
     }
 
-    fn undo_moves(&self, moved: Vec<(String, i64)>, window: &Window, cx: &Context<Self>) {
+    fn take_back(&self, undo: Undo, window: &Window, cx: &Context<Self>) {
         let Some(handle) = self.handle() else {
             return;
         };
         let job = self.runtime.spawn(async move {
-            let mut late = false;
-            for (account, id) in moved {
-                late |= handle.undo_move(account, id).await.is_err();
+            match undo {
+                Undo::Moves(moved) => {
+                    let mut late = false;
+                    for (account, id) in moved {
+                        late |= handle.undo_move(account, id).await.is_err();
+                    }
+                    late
+                }
+                Undo::Sorting(account, moved) => {
+                    !handle.undo_sorting(account, moved).await.unwrap_or(false)
+                }
             }
-            late
         });
         cx.spawn_in(window, async move |this, cx| {
             let late = job.await.unwrap_or(true);

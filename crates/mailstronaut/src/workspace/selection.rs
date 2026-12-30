@@ -1,7 +1,7 @@
 //! Acting on conversations of the list: one, or several chosen together.
 
 mod all;
-mod moving;
+pub(super) mod moving;
 
 use gpui::assets::IconName as AssetIcon;
 use gpui::base::StyledExt as _;

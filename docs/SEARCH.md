@@ -11,8 +11,8 @@ nothing else.
   overlapping windows of 128 tokens for each message, without links, style sheets and invisible padding.
 - **It asks before it is busy for long.** A message takes 30 to 180 ms, so 100,000 of them take some hours. Mail
   of the last 30 days is always read. If more than 1,000 older messages wait once a mailbox was fetched, the
-  inbox asks, with the time that the first ones suggest. While they are read, a line at the bottom says how far
-  it is and can pause it, and Settings can start it at any time. The answer is in the mail database, as it is about
+  inbox asks, with the time that the first ones suggest. Whenever more than two minutes of reading are
+  left, a line at the bottom says how far it is until all is read, and can pause it, and Settings can start it at any time. The answer is in the mail database, as it is about
   the work on this computer. Search by words covers all mail in any case.
 - It is loaded when there is something to read and released after a minute without work. Its word table,
   four fifths of the model, is read from the file where needed instead of being kept in memory.

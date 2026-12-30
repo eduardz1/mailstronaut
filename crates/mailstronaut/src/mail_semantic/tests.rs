@@ -47,17 +47,24 @@ async fn wait(
 }
 #[test]
 fn it_says_how_long_reading_takes_and_how_far_it_is() {
-    let progress = Progress {
-        queued: 143_000,
+    let progress = |queued| Progress {
+        queued,
         indexed: 1_000,
         pace: Duration::from_millis(120),
         ..Progress::default()
     };
+    // It is shown to the end once it was, and never for the few messages of a day.
+    assert!(progress(1_000).lasts(false) && !progress(999).lasts(false));
+    assert!(progress(1).lasts(true) && !progress(0).lasts(true));
+    let progress = Progress {
+        long: true,
+        ..progress(143_000)
+    };
     assert_eq!(progress.takes(143_000), "about 5 hours");
     assert_eq!(progress.takes(12_000), "about 25 minutes");
     assert_eq!(progress.takes(1), "a minute");
-    assert_eq!(progress.long(), Some(0));
-    assert_eq!(Progress::default().long(), None);
+    assert_eq!(progress.percent(), Some(0));
+    assert_eq!(Progress::default().percent(), None);
 }
 
 #[test]

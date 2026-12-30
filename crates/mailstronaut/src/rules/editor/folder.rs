@@ -9,6 +9,9 @@ use mailstronaut_core::store::folders::{Folder, FolderRole, meant};
 
 use super::Editor;
 
+/// What a rule calls the archive.
+const ARCHIVE: &str = "archive";
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum Place {
     /// By its name on the server.
@@ -57,14 +60,27 @@ impl Places {
             place,
             label: SharedString::from(label.to_owned()),
         };
-        let mut choices: Vec<_> = folders
+        let mut choices = vec![choice(Place::Inbox, "Keep in the inbox")];
+        choices.extend(folders.iter().map(|folder| {
+            let label = folder.label();
+            let twice = folders.iter().filter(|other| other.label() == label);
+            let place = Place::Folder(folder.name.clone());
+            if twice.count() > 1 {
+                choice(place, &format!("{label} ({})", folder.name))
+            } else {
+                choice(place, &label)
+            }
+        }));
+        // The archive is created when something is archived.
+        if !folders
             .iter()
-            .map(|folder| choice(Place::Folder(folder.name.clone()), &folder.label()))
-            .collect();
+            .any(|folder| folder.role == Some(FolderRole::Archive))
+        {
+            choices.push(choice(Place::Folder(ARCHIVE.into()), "Archive"));
+        }
         if can_create {
             choices.push(choice(Place::New, "New folder…"));
         }
-        choices.push(choice(Place::Inbox, "Stay in the inbox"));
         let state = cx.new(|cx| {
             SelectState::new(SearchableVec::new(choices), None, window, cx).searchable(true)
         });
@@ -88,8 +104,9 @@ impl Places {
         cx: &mut Context<Editor>,
     ) {
         let place = wanted.map_or(Some(Place::Inbox), |wanted| {
-            let folder = meant(self.folders.iter(), wanted)?;
-            Some(Place::Folder(folder.name.clone()))
+            let folder = meant(self.folders.iter(), wanted).map(|folder| folder.name.clone());
+            let archive = || (wanted.eq_ignore_ascii_case(ARCHIVE)).then(|| ARCHIVE.to_owned());
+            folder.or_else(archive).map(Place::Folder)
         });
         if let Some(place) = place {
             self.choose(&place, window, cx);

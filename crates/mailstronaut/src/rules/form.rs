@@ -103,7 +103,7 @@ impl Row {
         let input = cx.new(|cx| {
             InputState::new(window, cx)
                 .default_value(written.clone())
-                .placeholder("one, or another")
+                .placeholder("words, separated by commas")
         });
         let mut events: Vec<_> = [&header, &input]
             .map(|input| {
@@ -168,6 +168,7 @@ impl Row {
         };
         h_flex()
             .w_full()
+            .flex_wrap()
             .gap_2()
             .child(
                 div()
@@ -190,22 +191,27 @@ impl Row {
                     .child(select(&self.test, "test", "Comparison")),
             )
             .child(
-                div()
+                h_flex()
                     .flex_1()
-                    .min_w_0()
-                    .child(Input::new(&self.values).aria_label("Words, separated by commas")),
+                    .min_w(px(180.))
+                    .gap_2()
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            Input::new(&self.values).aria_label("Words, separated by commas"),
+                        ),
+                    )
+                    .when(!alone, |row| {
+                        row.child(
+                            Button::new(("remove-condition", place))
+                                .ghost()
+                                .icon(IconName::Close)
+                                .accessibility_label("Remove this condition")
+                                .tooltip("Remove this condition")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.remove_condition(place, cx);
+                                })),
+                        )
+                    }),
             )
-            .when(!alone, |row| {
-                row.child(
-                    Button::new(("remove-condition", place))
-                        .ghost()
-                        .icon(IconName::Close)
-                        .accessibility_label("Remove this condition")
-                        .tooltip("Remove this condition")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.remove_condition(place, cx);
-                        })),
-                )
-            })
     }
 }

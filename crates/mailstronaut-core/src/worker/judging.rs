@@ -162,7 +162,8 @@ impl Handle {
     }
 
     /// Sort all that is in the inbox of an account, however old it is. Others can use the database
-    /// in between.
+    /// in between. The server is told `grace` seconds after all is sorted, so that it can be taken
+    /// back until then.
     /// # Errors
     /// Reports storage failures. What was sorted before one stays so.
     pub async fn sort_inbox(
@@ -170,17 +171,34 @@ impl Handle {
         account: String,
         sorter: Arc<store::sorting::Sorter>,
         context: String,
-    ) -> Result<u32, Error> {
-        let (mut below, mut moved) = (Some(i64::MAX), 0);
+        grace: i64,
+    ) -> Result<store::sorting::Sorted, Error> {
+        // Nobody can take back a part of it while the rest is still sorted.
+        const MEANWHILE: i64 = 600;
+        let now = || chrono::Utc::now().timestamp();
+        let (mut below, mut done) = (Some(i64::MAX), store::sorting::Sorted::default());
+        let until = now() + MEANWHILE;
         while let Some(from) = below {
             let (account, sorter, context) = (account.clone(), sorter.clone(), context.clone());
-            let step =
-                move |store: &mut store::Store| store.sort_below(&account, &sorter, &context, from);
+            let step = move |store: &mut store::Store| {
+                store.sort_below(&account, &sorter, &context, from, until)
+            };
             let some;
             (below, some) = self.commit(step).await?;
-            moved += some;
+            done.add(some);
         }
-        Ok(moved)
+        let (moved, until) = (done.moved.clone(), now() + grace);
+        self.commit(move |store| store.hold_moves(&account, &moved, until))
+            .await?;
+        Ok(done)
+    }
+
+    /// Take back what sorting moved. Returns whether it was early enough for all.
+    /// # Errors
+    /// Reports storage failures.
+    pub async fn undo_sorting(&self, account: String, moved: Vec<i64>) -> Result<bool, Error> {
+        self.commit(move |store| store.undo_sorting(&account, &moved))
+            .await
     }
 
     /// What these rules fit in the inbox: the subjects for each, newest first.

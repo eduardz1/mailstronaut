@@ -28,7 +28,10 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-use crate::{local_model::LocalModel, numbers::grouped};
+use crate::{
+    local_model::LocalModel,
+    numbers::{grouped, messages},
+};
 
 const BATCH: u32 = 8;
 /// More than the model's windows hold together, in any language.
@@ -48,8 +51,8 @@ const AFTER_FAILURE: Duration = Duration::from_mins(5);
 const RECENT: i64 = 30 * 24 * 3600;
 /// How long the model takes for a message, before it has read any.
 const PACE: Duration = Duration::from_millis(150);
-/// Reading more than this goes on for long enough to show how far it is.
-const LONG: u64 = 1000;
+/// Reading for longer than this shows how far it is, until it is done.
+const LONG: Duration = Duration::from_mins(2);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum State {
@@ -69,6 +72,8 @@ pub struct Progress {
     pub older: Older,
     /// How long it takes for one.
     pub pace: Duration,
+    /// So much was to be read that it is shown until nothing is left.
+    pub long: bool,
 }
 
 impl Progress {
@@ -85,12 +90,15 @@ impl Progress {
     }
 
     /// The percentage that was read, while so much is read that somebody may wonder.
-    pub const fn long(&self) -> Option<u64> {
+    pub fn percent(&self) -> Option<u64> {
         let all = self.queued + self.indexed;
-        if self.queued < LONG || all == 0 {
-            return None;
-        }
-        Some(100 * self.indexed / all)
+        self.long.then(|| 100 * self.indexed / all.max(1))
+    }
+
+    /// Whether to show how far it is, if it was shown before.
+    fn lasts(&self, before: bool) -> bool {
+        let left = self.pace.as_millis() * u128::from(self.queued);
+        self.queued > 0 && (before || left >= LONG.as_millis())
     }
 }
 
@@ -108,13 +116,16 @@ impl State {
                     waiting,
                     ..
                 } = progress;
-                let covers = format!("Related search covers {} messages", grouped(indexed));
+                let covers = format!("Related search covers {}", messages(indexed));
                 if queued > 0 {
                     let left = progress.takes(queued);
                     let queued = grouped(queued);
                     format!("{covers} and is reading {queued} more in the background, for {left}.")
                 } else if waiting > 0 {
-                    format!("{covers}, but not {} older ones.", grouped(waiting))
+                    format!(
+                        "{covers}. Older mail is left out so far: {}.",
+                        grouped(waiting)
+                    )
                 } else {
                     format!("{covers}.")
                 }
@@ -194,6 +205,7 @@ impl Meaning {
                 } else {
                     (Older::Wait, 0, all)
                 };
+                progress.long = progress.lasts(false);
             }
         });
         let shared = self.0.clone();
@@ -441,13 +453,19 @@ async fn batch(shared: &Arc<Shared>, directory: &Arc<Path>, store: &Handle) -> R
     let indexed = tokio::task::spawn_blocking(move || settling.settle(idle))
         .await
         .map_err(|_| ())??;
-    shared.status.send_replace(State::Ready(Progress {
+    let mut progress = Progress {
         queued: left,
         indexed,
         waiting,
         older,
         pace: shared.pace(),
-    }));
+        long: false,
+    };
+    shared.status.send_modify(|state| {
+        let before = matches!(state, State::Ready(before) if before.long);
+        progress.long = progress.lasts(before);
+        *state = State::Ready(progress);
+    });
     Ok(!idle)
 }
 

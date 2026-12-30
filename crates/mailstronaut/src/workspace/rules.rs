@@ -14,9 +14,10 @@ use mailstronaut_core::store::{
     sorting::Sorter,
 };
 
-use super::{View, Workspace};
+use super::{UNDO_GRACE, View, Workspace, selection::moving::Undo};
 use crate::{
-    notices::{complain, say},
+    notices::{complain, confirm},
+    numbers::messages,
     rules::{
         editor::{Editor, Saved, Start, Tools},
         words,
@@ -35,6 +36,18 @@ fn without_folder<'a>(
         .filter(move |(_, name)| {
             !name.eq_ignore_ascii_case("archive") && meant(folders.clone(), name).is_none()
         })
+}
+
+/// What sorting did, in words.
+fn outcome(saved: bool, moved: u64, marked: u64) -> String {
+    let saved = saved.then(|| "Rule saved.".to_owned());
+    let moved = (moved > 0).then(|| format!("Moved {}.", messages(moved)));
+    let marked = (marked > 0).then(|| format!("Marked {}.", messages(marked)));
+    let all: Vec<_> = [saved, moved, marked].into_iter().flatten().collect();
+    if all.is_empty() {
+        return "The rules change nothing in the inbox.".into();
+    }
+    all.join(" ")
 }
 
 impl Workspace {
@@ -57,6 +70,7 @@ impl Workspace {
             access: self.account_access.clone(),
             preferences: self.preferences.clone(),
             cancel: self.lifetime.child_token(),
+            label: (self.accounts.len() > 1).then(|| self.account_label(&account)),
         };
         let editor = cx.new(|cx| Editor::new(tools, account, folders, start, window, cx));
         self.rule_saved =
@@ -64,9 +78,9 @@ impl Workspace {
                 cx.subscribe_in(&editor, window, |this, _, saved: &Saved, window, cx| {
                     if saved.older {
                         let rules = vec![saved.rule.clone()];
-                        this.sort_inbox(&saved.account, rules, window, cx);
+                        this.sort_inbox(&saved.account, rules, true, window, cx);
                     } else {
-                        say("Rule saved.", window, cx);
+                        confirm(outcome(true, 0, 0), window, cx);
                     }
                 }),
             );
@@ -82,11 +96,12 @@ impl Workspace {
         }
     }
 
-    /// Use rules on all mail in the inbox, however old it is.
+    /// Use rules on all mail in the inbox, however old it is. They may have been `saved` for that.
     fn sort_inbox(
         &self,
         account: &Account,
         rules: Vec<Rule>,
+        saved: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -97,27 +112,38 @@ impl Workspace {
         crate::notices::progress("Sorting the inbox…", window, cx);
         let reader = Reader::of(account);
         let sorter = Arc::new(Sorter { reader, rules });
-        let id = account.id.clone();
+        let (id, whose) = (account.id.clone(), account.id.clone());
+        let grace = i64::try_from(UNDO_GRACE.as_secs()).unwrap_or_default();
         let job = self
             .runtime
-            .spawn(async move { handle.sort_inbox(id, sorter, context).await });
+            .spawn(async move { handle.sort_inbox(id, sorter, context, grace).await });
         cx.spawn_in(window, async move |this, cx| {
-            let moved = job.await;
+            let result = job.await;
             _ = this.update_in(cx, |this, window, cx| {
-                match moved {
-                    Ok(Ok(0)) => say("The inbox was sorted already.", window, cx),
-                    Ok(Ok(1)) => say("Moved 1 message.", window, cx),
-                    Ok(Ok(many)) => {
-                        let text = format!("Moved {many} messages.");
-                        say(text, window, cx);
+                crate::notices::quiet(window, cx);
+                match result {
+                    Ok(Ok(done)) => {
+                        let text = outcome(saved, done.moved.len() as u64, done.marked.into());
+                        if done.moved.is_empty() {
+                            confirm(text, window, cx);
+                            this.sync_session.read(cx).wake_all();
+                        } else {
+                            Self::offer_undo(
+                                text,
+                                None,
+                                Undo::Sorting(whose, done.moved),
+                                window,
+                                cx,
+                            );
+                        }
                     }
-                    _ => {
-                        crate::notices::quiet(window, cx);
-                        complain("Unable to sort the inbox.", window, cx);
+                    _ if saved => {
+                        let text = "The rule is saved, but the inbox could not be sorted.";
+                        complain(text, window, cx);
                     }
+                    _ => complain("Unable to sort the inbox.", window, cx),
                 }
                 this.refresh_rows(window, cx);
-                this.sync_session.read(cx).wake_all();
             });
         })
         .detach();
@@ -139,7 +165,7 @@ impl Workspace {
             Event::SortInbox => {
                 let config = self.declaration.active().cloned();
                 if let Some(account) = config.as_ref().and_then(|config| config.account(account)) {
-                    self.sort_inbox(account, account.rules.clone(), window, cx);
+                    self.sort_inbox(account, account.rules.clone(), false, window, cx);
                 }
             }
         }
@@ -189,7 +215,7 @@ impl Workspace {
                 .child(
                     Alert::warning(
                         "rule-folder-gone",
-                        format!("The folder {folder} is gone. Mail that a rule sends there stays in the inbox."),
+                        format!("The folder “{folder}” is gone. Mail that a rule sends there stays in the inbox."),
                     )
                     .title(self.account_label(account))
                     .text_color(cx.theme().foreground)
@@ -217,6 +243,20 @@ impl Workspace {
 mod tests {
     use super::*;
     use mailstronaut_core::store::folders::FolderRole;
+
+    #[test]
+    fn sorting_says_what_it_did() {
+        assert_eq!(outcome(true, 0, 0), "Rule saved.");
+        assert_eq!(
+            outcome(true, 1200, 1),
+            "Rule saved. Moved 1,200 messages. Marked 1 message."
+        );
+        assert_eq!(outcome(false, 1, 0), "Moved 1 message.");
+        assert_eq!(
+            outcome(false, 0, 0),
+            "The rules change nothing in the inbox."
+        );
+    }
 
     #[test]
     fn a_rule_without_its_folder_is_found() {

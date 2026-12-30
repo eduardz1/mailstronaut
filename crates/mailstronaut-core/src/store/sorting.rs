@@ -41,6 +41,23 @@ pub struct Used {
     pub last: i64,
 }
 
+/// What sorting changed.
+#[derive(Debug, Default, Eq, PartialEq)]
+pub struct Sorted {
+    /// The messages that go to another folder.
+    pub moved: Vec<i64>,
+    /// How many others got a mark.
+    pub marked: u32,
+}
+
+impl Sorted {
+    /// Add what another step changed.
+    pub fn add(&mut self, other: Self) {
+        self.moved.extend(other.moved);
+        self.marked += other.marked;
+    }
+}
+
 /// What the rules want for a message.
 #[derive(Debug, Default, Eq, PartialEq)]
 struct Wish<'a> {
@@ -107,6 +124,7 @@ struct Waiting {
     uid: u32,
     hash: String,
     seen: bool,
+    starred: bool,
 }
 
 /// What rules look at.
@@ -161,13 +179,14 @@ impl Store {
             if waiting.is_empty() {
                 return Ok(moved);
             }
-            moved += self.sort_these(account, sorter, context, &waiting)?;
+            let done = self.sort_these(account, sorter, context, &waiting, 0)?;
+            moved += u32::try_from(done.moved.len()).unwrap_or(u32::MAX);
         }
     }
 
     /// Sort some of the mail in the inbox because the user asked for it, however old it is: the
     /// newest below a message, and then below the last of those. Returns where to go on, if there
-    /// is more, and how many go to another folder.
+    /// is more, and what was changed. The server is not told before `not_before`.
     ///
     /// # Errors
     /// Reports storage failures.
@@ -177,10 +196,47 @@ impl Store {
         sorter: &Sorter,
         context: &str,
         below: i64,
-    ) -> Result<(Option<i64>, u32), Error> {
+        not_before: i64,
+    ) -> Result<(Option<i64>, Sorted), Error> {
         let some = self.waiting(account, "m.id<?2", below)?;
-        let moved = self.sort_these(account, sorter, context, &some)?;
-        Ok((some.last().map(|last| last.message), moved))
+        let done = self.sort_these(account, sorter, context, &some, not_before)?;
+        Ok((some.last().map(|last| last.message), done))
+    }
+
+    /// Let the server know of these moves from this moment on.
+    ///
+    /// # Errors
+    /// Reports storage failures.
+    pub fn hold_moves(&mut self, account: &str, moved: &[i64], until: i64) -> Result<(), Error> {
+        let tx = self.connection.transaction()?;
+        for message in moved {
+            tx.prepare_cached(
+                "UPDATE pending_moves SET not_before=?3
+                 WHERE account_id=?1 AND message_id=?2 AND state='pending' AND attempted=0",
+            )?
+            .execute(params![account, message, until])?;
+        }
+        Ok(tx.commit()?)
+    }
+
+    /// Take back what sorting moved, but no marks. Returns whether it was early enough for all.
+    ///
+    /// # Errors
+    /// Reports storage failures.
+    pub fn undo_sorting(&mut self, account: &str, moved: &[i64]) -> Result<bool, Error> {
+        let tx = self.connection.transaction()?;
+        let mut all = true;
+        for message in moved {
+            let undone = tx
+                .prepare_cached(
+                    "DELETE FROM pending_moves
+                     WHERE account_id=?1 AND message_id=?2 AND state='pending' AND attempted=0",
+                )?
+                .execute(params![account, message])?;
+            all &= undone > 0;
+        }
+        tx.commit()?;
+        Ok(all)
     }
 
     /// The dates and subjects that each of these rules fits among some of the mail in the inbox. It
@@ -283,7 +339,7 @@ impl Store {
     /// The next few messages in the inbox of which this is so, newest first.
     fn waiting(&self, account: &str, which: &str, than: i64) -> Result<Vec<Waiting>, Error> {
         let mut query = self.connection.prepare_cached(&format!(
-            "SELECT m.id,s.folder_id,s.uidvalidity,s.uid,m.blob_hash,s.seen FROM messages m
+            "SELECT m.id,s.folder_id,s.uidvalidity,s.uid,m.blob_hash,s.seen,s.starred FROM messages m
              JOIN effective_memberships s ON s.message_id=m.id AND s.account_id=m.account_id
              JOIN folders f ON f.id=s.folder_id AND f.uidvalidity=s.uidvalidity AND f.is_inbox=1
              WHERE m.account_id=?1 AND {which} ORDER BY m.id DESC LIMIT {STEP}"
@@ -296,6 +352,7 @@ impl Store {
                 uid: row.get(3)?,
                 hash: row.get(4)?,
                 seen: row.get(5)?,
+                starred: row.get(6)?,
             })
         })?;
         Ok(waiting.collect::<Result<_, _>>()?)
@@ -339,7 +396,17 @@ impl Store {
                 .filter_map(|one| one.address.as_deref())
                 .collect(),
         };
-        self.personal(account, &sorter.reader, &asked)
+        let personal = self.personal(account, &sorter.reader, &asked)?;
+        if personal.is_some() || asked.notice.robot {
+            return Ok(personal);
+        }
+        // An answer from one person to another as well.
+        let parent = self.parent(letter.message)?;
+        let own = parent.map(|parent| self.is_own(account, &parent));
+        Ok(own
+            .transpose()?
+            .unwrap_or_default()
+            .then_some(Personal::Answered))
     }
 
     fn sort_these(
@@ -348,7 +415,8 @@ impl Store {
         sorter: &Sorter,
         context: &str,
         these: &[Waiting],
-    ) -> Result<u32, Error> {
+        not_before: i64,
+    ) -> Result<Sorted, Error> {
         let wishes = self.wishes(account, sorter, these)?;
         let tx = self
             .connection
@@ -361,21 +429,26 @@ impl Store {
         if !bound {
             return Err(Error::StaleMailbox);
         }
-        let mut moved = 0;
+        let mut done = Sorted::default();
         for (waiting, wish) in &wishes {
             tx.execute(
                 "UPDATE messages SET unsorted=0 WHERE id=?1",
                 [waiting.message],
             )?;
-            moved += u32::from(grant(&tx, account, context, waiting, wish)?);
+            let marked = mark(&tx, account, context, waiting, wish)?;
+            if relocate(&tx, account, context, waiting, wish, not_before)? {
+                done.moved.push(waiting.message);
+            } else {
+                done.marked += u32::from(marked);
+            }
         }
         tx.commit()?;
-        Ok(moved)
+        Ok(done)
     }
 }
 
-/// Returns whether the message goes to another folder.
-fn grant(
+/// Returns whether the message is now another than before.
+fn mark(
     tx: &Transaction<'_>,
     account: &str,
     context: &str,
@@ -389,6 +462,7 @@ fn grant(
         uid,
         ..
     } = *waiting;
+    let mut changed = 0;
     for rule in &wish.fitted {
         tx.execute(
             "INSERT INTO rules_used(account_id,rule,messages,last) VALUES(?1,?2,1,?3)
@@ -397,14 +471,17 @@ fn grant(
         )?;
     }
     if let Some(attention) = wish.attention {
-        tx.execute(
-            "UPDATE messages SET attention=?2 WHERE id=?1",
+        changed += tx.execute(
+            "UPDATE messages SET attention=?2 WHERE id=?1 AND attention IS NOT ?2",
             params![message, attention],
         )?;
     }
-    for (kind, wanted) in [("seen", wish.read && !waiting.seen), ("starred", wish.star)] {
+    for (kind, wanted) in [
+        ("seen", wish.read && !waiting.seen),
+        ("starred", wish.star && !waiting.starred),
+    ] {
         if wanted {
-            tx.execute(
+            changed += tx.execute(
                 "INSERT INTO pending_operations(id,account_id,folder_id,uidvalidity,uid,state,message_id,kind,desired,context)
                  VALUES(?1,?2,?3,?4,?5,'pending',?6,?7,1,?8)
                  ON CONFLICT(account_id,folder_id,uidvalidity,uid,kind) DO NOTHING",
@@ -415,6 +492,25 @@ fn grant(
     if wish.read {
         tx.execute("UPDATE messages SET read_cleared=1 WHERE id=?1", [message])?;
     }
+    Ok(changed > 0)
+}
+
+/// Returns whether the message goes to another folder.
+fn relocate(
+    tx: &Transaction<'_>,
+    account: &str,
+    context: &str,
+    waiting: &Waiting,
+    wish: &Wish<'_>,
+    not_before: i64,
+) -> Result<bool, Error> {
+    let Waiting {
+        message,
+        folder,
+        validity,
+        uid,
+        ..
+    } = *waiting;
     let Some(wanted) = wish.folder else {
         return Ok(false);
     };
@@ -423,9 +519,9 @@ fn grant(
     };
     tx.execute(
         "INSERT INTO pending_moves(id,account_id,message_id,folder_id,uidvalidity,uid,destination,context,state,not_before)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,'pending',0)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,'pending',?9)
          ON CONFLICT(account_id,folder_id,uidvalidity,uid) DO NOTHING",
-        params![uuid::Uuid::new_v4().to_string(), account, message, folder, validity, uid, destination, context],
+        params![uuid::Uuid::new_v4().to_string(), account, message, folder, validity, uid, destination, context, not_before],
     )?;
     Ok(tx
         .query_row(

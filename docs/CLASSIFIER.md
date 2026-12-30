@@ -47,11 +47,11 @@ is meant for the reader (`mime/notice.rs`, `store/personal.rs`):
 
 - it was assigned to them, or their review is asked for,
 - it names them, by the name they have on the website or by their full name,
-- it answers what they wrote or opened, or something that was given to them,
+- it replies to what they wrote or opened, or something that was given to them,
 - it went to them by themselves and not only to the list.
 
 GitHub, GitLab, Gitea and Forgejo say in the headers why they send something. If the server found that the sender
-is not who they say, these headers count for nothing. In the group, the reason stands beside the message.
+is not who they say, these headers count for nothing. The reason stands above the text of the opened message.
 
 ## In folders of one's own
 

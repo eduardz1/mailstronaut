@@ -84,8 +84,9 @@ goes where there is room to spare, and nothing stands on top of a letter where h
   its text, made by `notice` in `workspace/reader.rs`, with its commands at the right. In the column
   beside a letter they are below the words.
 - **Rules are made from mail** (`rules/editor.rs`). The dialog names what a message has in common with others and
-  how many there are, and the conditions are only shown to whoever wants them exactly. It says what it will do
-  with real subjects before anything is saved. After a move by hand, the notice offers to do this always.
+  how many there are, and the conditions are only shown to whoever wants others. It says what it will do
+  with real subjects before anything is saved. What it moves can be taken back for a moment. After one conversation was moved by hand, the notice
+  offers to do this always.
 - **Message details** only open to what is not there already: addresses behind names, copies, another
   address for answers, a late arrival. A letter without any of it has no arrow for them.
 - **A picture beside an attachment** may only come from its own checked bytes, never from an address in

@@ -18,7 +18,7 @@ QUESTION = "Search can also find mail by what it is about"
 
 with App() as app:
     app.arrived()
-    app.find("Read them", BUTTON, 180)
+    app.find("Read older mail", BUTTON, 180)
     assert app.has(QUESTION)
     assert left() >= MANY, left()
     app.picture("question")
@@ -40,7 +40,7 @@ with App() as app:
     key("ctrl", "comma")
     app.click("Toggle General submenu", BUTTON)
     app.click("On this device", PLACE)
-    app.click("Read them", BUTTON)
+    app.click("Read older mail", BUTTON)
     wait("older mail to be read", lambda: left() < before, 30)
     app.click("Back to mail", BUTTON)
     app.find("Reading older mail for search", seconds=20)

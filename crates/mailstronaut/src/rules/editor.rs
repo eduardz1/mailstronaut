@@ -14,6 +14,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     account_actions::Access,
+    notices::sentence,
     preferences::{self, Preferences},
 };
 use folder::{Place, Places};
@@ -56,6 +57,8 @@ pub struct Tools {
     pub access: Access,
     pub preferences: Entity<Preferences>,
     pub cancel: CancellationToken,
+    /// The name of the account, where there are several.
+    pub label: Option<String>,
 }
 
 /// What is read just now.
@@ -86,8 +89,10 @@ pub struct Editor {
     attention: Menu,
     /// Whether marks and attention are shown.
     more: bool,
-    /// The subjects of what fits in the inbox, for each of `alike` or for the conditions.
+    /// The subjects of what matches in the inbox, for each of `alike`.
     fitting: Vec<Vec<String>>,
+    /// The same for the conditions.
+    exact: Vec<String>,
     looking: Looking,
     pause: Task<()>,
     older: bool,
@@ -121,7 +126,7 @@ impl Editor {
             rows.push(Row::new(None, window, cx));
         }
         let any = form::menu(
-            ["All of these", "One of these"],
+            ["Match all of these", "Match any of these"],
             usize::from(rule.any),
             window,
             cx,
@@ -164,6 +169,7 @@ impl Editor {
             more: rule.mark_read || rule.star || rule.attention.is_some(),
             draft: rule,
             fitting: Vec::new(),
+            exact: Vec::new(),
             looking: Looking::Done,
             pause: Task::ready(()),
             older: changed.is_none(),
@@ -206,7 +212,7 @@ impl Editor {
             _ = this.update_in(cx, |this, window, cx| {
                 match found {
                     Ok(Ok((alike, before))) => (this.alike, this.before) = (alike, before),
-                    _ => this.error = Some("Unable to read this message again.".into()),
+                    _ => this.error = Some("Unable to read this message.".into()),
                 }
                 if let Some(folder) = folder {
                     this.places.choose(&Place::Folder(folder), window, cx);
@@ -279,29 +285,25 @@ impl Editor {
             .collect()
     }
 
-    /// Look again at what fits in the inbox.
+    /// Look again at what matches in the inbox.
     pub(super) fn recount(&mut self, cx: &mut Context<Self>) {
-        let rules = self.asked(cx);
+        let (rules, exact) = (self.asked(cx), self.is_exact());
         self.error = None;
         // One count is enough for all choices.
-        if !self.is_exact() && self.fitting.len() == rules.len() {
+        if !exact && self.fitting.len() == rules.len() {
             self.looking = Looking::Done;
             cx.notify();
             return;
         }
         self.looking = Looking::Inbox;
-        self.fitting.clear();
+        self.exact.clear();
         cx.notify();
         if rules.is_empty() {
             self.looking = Looking::Done;
             self.pause = Task::ready(());
             return;
         }
-        let pause = if self.is_exact() {
-            PAUSE
-        } else {
-            Duration::ZERO
-        };
+        let pause = if exact { PAUSE } else { Duration::ZERO };
         let timer = cx.background_executor().timer(pause);
         let (store, runtime) = (self.tools.store.clone(), self.tools.runtime.clone());
         let account = self.account.id.clone();
@@ -311,18 +313,39 @@ impl Editor {
             let found = job.await;
             _ = this.update(cx, |this, cx| {
                 this.looking = Looking::Done;
-                if let Ok(Ok(found)) = found {
-                    this.fitting = found;
+                match found {
+                    Ok(Ok(found)) if exact => {
+                        this.exact = found.into_iter().next().unwrap_or_default();
+                    }
+                    Ok(Ok(found)) => this.fitting = found,
+                    _ => {}
                 }
                 cx.notify();
             });
         });
     }
 
-    /// What fits in the inbox, for what is chosen now.
+    /// What matches in the inbox, for what is chosen now.
     fn found(&self) -> &[String] {
-        let place = if self.is_exact() { 0 } else { self.chosen };
-        self.fitting.get(place).map_or(&[], Vec::as_slice)
+        if self.is_exact() {
+            return &self.exact;
+        }
+        self.fitting.get(self.chosen).map_or(&[], Vec::as_slice)
+    }
+
+    /// The folder of the rule that is changed, if it is gone and no other was chosen.
+    fn gone(&self, cx: &App) -> Option<&str> {
+        let wanted = self.draft.move_to.as_deref();
+        wanted.filter(|_| self.places.chosen(cx).is_none())
+    }
+
+    /// Mail that always needs attention is not read by itself.
+    fn is_wanted(&self, cx: &App) -> bool {
+        self.attention(cx) == Some(Attention::Always)
+    }
+
+    fn attention(&self, cx: &App) -> Option<Attention> {
+        ATTENTION[form::chosen(&self.attention, cx).min(ATTENTION.len() - 1)].1
     }
 
     fn new_folder_name(&self, cx: &App) -> Option<String> {
@@ -334,15 +357,16 @@ impl Editor {
     fn rule(&self, cx: &App) -> Option<Rule> {
         let place = if self.is_exact() { 0 } else { self.chosen };
         let mut rule = self.asked(cx).into_iter().nth(place)?;
-        rule.move_to = match self.places.chosen(cx)? {
-            Place::Inbox => None,
-            Place::New => Some(self.new_folder_name(cx)?),
-            Place::Folder(name) => Some(self.places.wanted(&name)),
+        rule.move_to = match self.places.chosen(cx) {
+            None if self.gone(cx).is_some() => return None,
+            None | Some(Place::Inbox) => None,
+            Some(Place::New) => Some(self.new_folder_name(cx)?),
+            Some(Place::Folder(name)) => Some(self.places.wanted(&name)),
         };
         rule.name.clone_from(&self.draft.name);
-        rule.mark_read = self.draft.mark_read;
+        rule.mark_read = self.draft.mark_read && !self.is_wanted(cx);
         rule.star = self.draft.star;
-        rule.attention = ATTENTION[form::chosen(&self.attention, cx).min(ATTENTION.len() - 1)].1;
+        rule.attention = self.attention(cx);
         let acts =
             rule.move_to.is_some() || rule.mark_read || rule.star || rule.attention.is_some();
         acts.then_some(rule)
@@ -373,7 +397,10 @@ impl Editor {
             let made = job.await;
             _ = this.update_in(cx, |this, window, cx| match made {
                 Ok(Ok(())) => this.write(window, cx),
-                Ok(Err(error)) => this.fail(format!("Unable to create the folder. {error}"), cx),
+                Ok(Err(error)) => {
+                    let why = sentence(&error);
+                    this.fail(format!("Unable to create the folder. {why}"), cx);
+                }
                 Err(_) => this.fail("Creating the folder was interrupted.".into(), cx),
             });
         })
@@ -424,8 +451,9 @@ impl Editor {
                 }
             }
             preferences::Event::Changed => {
-                if let Some(error) = preferences.read(cx).error() {
-                    self.fail(error.to_owned(), cx);
+                let error = preferences.update(cx, |preferences, _| preferences.take_error());
+                if let Some(error) = error {
+                    self.fail(sentence(&error), cx);
                 }
             }
         }

@@ -40,7 +40,7 @@ impl Workspace {
     /// What of it is on the screen besides Settings. It is drawn again only when this changes.
     pub(super) fn reading_shown(&self) -> (bool, Option<u64>) {
         let reading = self.reading().unwrap_or_default();
-        (reading.older == Older::Ask, reading.long())
+        (reading.older == Older::Ask, reading.percent())
     }
 
     pub(super) fn older_mail_question(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -50,26 +50,28 @@ impl Workspace {
             let takes = reading.takes(waiting);
             view.p_2()
                 .flex()
+                .flex_wrap()
                 .items_center()
+                .justify_end()
                 .gap_2()
                 .child(
                     Alert::info(
                         "read-older-mail",
                         format!(
-                            "Mailstronaut would have to read your {} older messages once. That takes {takes} in the background, on up to two cores of the processor, and nothing leaves this computer.",
+                            "Mailstronaut would have to read your {} older messages once. That takes {takes} in the background, on up to two cores of the processor, and nothing leaves this computer. Search by words works either way. You can start this later in Settings.",
                             grouped(waiting)
                         ),
                     )
                     .title("Search can also find mail by what it is about")
                     .text_color(cx.theme().foreground)
                     .w_0()
-                    .min_w_0()
+                    .min_w(px(260.))
                     .flex_1(),
                 )
                 .child(
                     Button::new("read-older")
                         .outline()
-                        .label("Read them")
+                        .label("Read older mail")
                         .on_click(cx.listener(|this, _, _, cx| this.want_older(true, cx))),
                 )
                 .child(
@@ -84,7 +86,7 @@ impl Workspace {
     /// How far it is, below everything.
     pub(super) fn reading_line(&self, cx: &Context<Self>) -> Option<gpui::Div> {
         let reading = self.reading()?;
-        let percent = reading.long()?;
+        let percent = reading.percent()?;
         let left = reading.takes(reading.queued);
         let label = format!("Reading older mail for search · {percent}% · {left} left");
         #[expect(
@@ -97,7 +99,8 @@ impl Workspace {
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(Label::new(label.clone()))
+                .min_w_0()
+                .child(Label::new(label.clone()).min_w_0().truncate())
                 .child(
                     Bar::new("reading-progress")
                         .w(px(120.))
@@ -110,7 +113,7 @@ impl Workspace {
                         .xsmall()
                         .icon(gpui::component::IconName::Pause)
                         .accessibility_label("Pause reading older mail")
-                        .tooltip("Pause reading older mail. Settings can go on with it.")
+                        .tooltip("Pause reading older mail. You can go on in Settings.")
                         .on_click(cx.listener(|this, _, _, cx| this.want_older(false, cx))),
                 ),
         )
@@ -120,8 +123,11 @@ impl Workspace {
     pub(super) fn older_mail_setting(&self, cx: &Context<Self>) -> Option<SettingItem> {
         let reading = self.reading()?;
         let (label, yes) = match reading.waiting {
-            0 => reading.long().map(|_| ("Pause".to_owned(), false))?,
-            waiting => (format!("Read them ({})", reading.takes(waiting)), true),
+            0 => (reading.percent()).map(|_| ("Pause reading older mail".to_owned(), false))?,
+            waiting => (
+                format!("Read older mail ({})", reading.takes(waiting)),
+                true,
+            ),
         };
         let workspace = cx.entity().downgrade();
         let item = SettingItem::render(move |_, _, _| {

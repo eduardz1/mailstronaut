@@ -70,9 +70,11 @@ pub fn note(
                 Reason::Assigned => "Assigned to you",
                 Reason::ReviewAsked => "Asks for your review",
                 Reason::Mentioned => "Mentions you",
-                Reason::Answered => "Answers you",
-                Reason::Addressed => "Sent to you, and not only to the list",
-                Reason::Unusual | Reason::Problem => "Something may need fixing",
+                Reason::Answered => "Replies to you",
+                Reason::Addressed => "Sent to you directly, and to a list",
+                Reason::Problem => "Something may need fixing",
+                Reason::Unusual => "Unusual for this sender",
+                Reason::Rule => "Marked by one of your rules",
                 Reason::ActionRequested => "Asks you for something",
                 Reason::Urgent => "Says it is urgent",
                 _ => return None,
@@ -129,9 +131,9 @@ fn why(analysis: &Analysis) -> Option<String> {
             Reason::Assigned => Some("assigned to you"),
             Reason::ReviewAsked => Some("asks for your review"),
             Reason::Mentioned => Some("mentions you"),
-            Reason::Answered => Some("answers what you wrote or what is yours"),
-            Reason::Addressed => Some("sent to you and to a list"),
-            Reason::Unusual => Some("nothing like it came from this sender for a while"),
+            Reason::Answered => Some("replies to you or about what is yours"),
+            Reason::Addressed => Some("sent to you directly and to a list"),
+            Reason::Unusual => Some("this sender has sent nothing like it for a while"),
             Reason::NoActionNeeded | Reason::BulkMail | Reason::AlreadyExpired | Reason::Usual => {
                 None
             }

@@ -66,6 +66,26 @@ impl Fixture {
             .expect("message")
     }
 
+    /// The reader wrote a message with this Message-ID.
+    fn has_sent(&mut self, id: &str) {
+        let sent = (self.store.ensure_folder("a", "Sent", false)).expect("folder");
+        self.store
+            .select_folder("a", sent.id, number(1))
+            .expect("UIDs");
+        let roles = [("Sent".into(), FolderRole::Sent)];
+        self.store.assign_folder_roles("a", &roles).expect("role");
+        let place = Membership {
+            folder: sent.id,
+            uid_validity: number(1),
+            uid: number(1),
+            flags: Flags::default(),
+        };
+        let raw = format!("From: me@example.test\r\nMessage-ID: {id}\r\n\r\nHungry?\r\n");
+        (self.store)
+            .cache_message("a", place, 900, None, raw.as_bytes())
+            .expect("message");
+    }
+
     fn sort(&mut self, rules: &[Rule]) -> u32 {
         (self.store)
             .sort("a", &sorter(rules), CONTEXT)
@@ -157,8 +177,25 @@ fn a_rule_works_on_older_mail_when_it_is_asked_to() {
     assert_eq!(fitting[0][0].1, "Failed pipeline");
     let (last, none) = (store.fitting_below("a", &rules, rest.expect("more"))).expect("none left");
     assert_eq!((last, none), (None, vec![Vec::new()]));
-    let sorted = store.sort_below("a", &sorter(&rules), CONTEXT, i64::MAX);
-    assert_eq!(sorted.expect("sorted"), (rest, 1));
+    let sorted = |marked| Sorted {
+        moved: vec![old],
+        marked,
+    };
+    let star = Rule {
+        star: true,
+        ..rule("subject", "hello", None)
+    };
+    let both = sorter(&[rules[0].clone(), star]);
+    let mut sort = || (store.sort_below("a", &both, CONTEXT, i64::MAX, i64::MAX)).expect("sorted");
+    assert_eq!(sort(), (rest, sorted(1)));
+    assert!(store.undo_sorting("a", &[old]).expect("taken back"));
+    // What has its star already is not counted again.
+    let mut sort = || (store.sort_below("a", &both, CONTEXT, i64::MAX, i64::MAX)).expect("sorted");
+    assert_eq!(sort(), (rest, sorted(0)));
+    store.hold_moves("a", &[old], 0).expect("released");
+    let attempt = store.begin_move("a", CONTEXT).expect("the server");
+    assert!(attempt.is_some());
+    assert!(!store.undo_sorting("a", &[old]).expect("too late"));
     assert_eq!(fixture.state(old), to("Forge"));
 }
 
@@ -203,6 +240,17 @@ fn without_its_folder_a_message_stays_and_what_is_for_the_reader_stays_unread() 
     let mine = fixture.arrive(&format!("{FORGE}\r\nX-GitLab-NotificationReason: assigned"));
     fixture.sort(&[read]);
     assert_eq!(fixture.state(mine), to("Forge"));
+    // One person answers another, without a list or a website between them.
+    let read = Rule {
+        mark_read: true,
+        ..rule("subject", "lunch", None)
+    };
+    fixture.has_sent("<question@example.test>");
+    let answer = fixture.arrive("Subject: Re: Lunch\r\nIn-Reply-To: <question@example.test>");
+    let other = fixture.arrive("Subject: Lunch");
+    fixture.sort(&[read]);
+    assert_eq!(fixture.state(answer), STAYS);
+    assert_eq!(fixture.state(other), (None, true, false));
 }
 
 #[test]

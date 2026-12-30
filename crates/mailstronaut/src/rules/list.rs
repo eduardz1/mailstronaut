@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use gpui::assets::IconName as AssetIcon;
 use gpui::component::{
-    Disableable as _, IconName, Sizable as _,
+    Disableable as _, IconName, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     label::Label,
@@ -18,7 +18,7 @@ use mailstronaut_core::{store::sorting::Used, worker::Handle};
 use tokio::runtime::Runtime;
 
 use super::words;
-use crate::{mailbox::dates, preferences::Preferences};
+use crate::{mailbox::dates, numbers::grouped, preferences::Preferences};
 
 /// What is asked of the window.
 #[derive(Clone, Copy)]
@@ -47,7 +47,6 @@ impl EventEmitter<Event> for List {}
 enum Step {
     Up,
     Down,
-    Away,
 }
 
 const KEYWORDS: [&str; 6] = ["rules", "filters", "sort", "folder", "move", "automatic"];
@@ -119,12 +118,41 @@ impl List {
         match step {
             Step::Up if place > 0 => rules.swap(place, place - 1),
             Step::Down if place + 1 < rules.len() => rules.swap(place, place + 1),
-            Step::Away => _ = rules.remove(place),
             _ => return,
         }
+        self.save(&rules, window, cx);
+    }
+
+    fn save(&self, rules: &[Rule], window: &Window, cx: &mut Context<Self>) {
         let id = self.account.id.clone();
         self.preferences.update(cx, |preferences, cx| {
-            preferences.save_rules(id, &rules, window, cx);
+            preferences.save_rules(id, rules, window, cx);
+        });
+    }
+
+    fn ask_to_remove(&self, place: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(rule) = self.account.rules.get(place).cloned() else {
+            return;
+        };
+        let this = cx.entity().downgrade();
+        window.open_alert_dialog(cx, move |dialog, _, _| {
+            let (this, rule) = (this.clone(), rule.clone());
+            dialog
+                .confirm()
+                .title("Remove this rule?")
+                .description("Mail that it sorted stays where it is.")
+                .ok_text("Remove")
+                .on_ok(move |_, window, cx| {
+                    _ = this.update(cx, |this, cx| {
+                        let mut rules = this.account.rules.clone();
+                        // It can have another place by now.
+                        if let Some(place) = rules.iter().position(|one| *one == rule) {
+                            rules.remove(place);
+                            this.save(&rules, window, cx);
+                        }
+                    });
+                    true
+                })
         });
     }
 
@@ -134,18 +162,17 @@ impl List {
         if let Some(gone) = gone.filter(|gone| self.missing.contains(gone)) {
             let folder = words::folder(gone);
             return format!(
-                "The folder {folder} is gone. Mail that fits stays in the inbox until you choose another one."
+                "The folder “{folder}” is gone. Mail that matches stays in the inbox until you choose another folder."
             );
         }
         let used = self.used.get(place).copied().unwrap_or_default();
         let effects = words::effects(rule);
         match used.messages {
-            0 => format!("{effects}. Nothing fitted yet."),
+            0 => format!("{effects}. Nothing matched yet."),
             many => {
-                let messages = if many == 1 { "message" } else { "messages" };
                 let today = dates::mailbox_today(&self.zone);
                 let last = dates::short_date(used.last, &self.zone, today);
-                format!("{effects}. {many} {messages}, last: {last}.")
+                format!("{effects}. {} matched, last {last}.", grouped(many.into()))
             }
         }
     }
@@ -168,16 +195,16 @@ impl List {
                     view.update(cx, |this, cx| this.step(place, step, window, cx));
                 }
             };
-            let edit = view.clone();
+            let (edit, away) = (view.clone(), view.clone());
             h_flex()
                 .gap_1()
                 .child(
-                    button("rule-up", AssetIcon::ArrowUp, "Look at it earlier")
+                    button("rule-up", AssetIcon::ArrowUp, "Move up")
                         .disabled(fixed || place == 0)
                         .on_click(step(Step::Up)),
                 )
                 .child(
-                    button("rule-down", AssetIcon::ArrowDown, "Look at it later")
+                    button("rule-down", AssetIcon::ArrowDown, "Move down")
                         .disabled(fixed || place + 1 == count)
                         .on_click(step(Step::Down)),
                 )
@@ -191,7 +218,9 @@ impl List {
                 .child(
                     button("rule-remove", AssetIcon::Trash, "Remove")
                         .disabled(fixed)
-                        .on_click(step(Step::Away)),
+                        .on_click(move |_, window, cx| {
+                            away.update(cx, |this, cx| this.ask_to_remove(place, window, cx));
+                        }),
                 )
         })
     }
@@ -206,10 +235,10 @@ impl List {
         let rules = &this.account.rules;
         let group = crate::preferences::group()
             .title("Sorting")
-            .description("New mail in the inbox is sorted by these rules, from the top, until one moves it. The menu of a message has \"Sort mail like this…\" for a new one.");
+            .description("New mail in the inbox is sorted by these rules, from the top, until one moves it. To make one from mail, choose “Sort mail like this…” in the menu of a message.");
         let group = if rules.is_empty() {
             group.item(
-                SettingItem::render(|_, _, _| Label::new("There is no rule yet.").text_sm())
+                SettingItem::render(|_, _, _| Label::new("No rules yet.").text_sm())
                     .keywords(KEYWORDS),
             )
         } else {
@@ -237,7 +266,7 @@ impl List {
                     .child(button("add-rule", "Add a rule", Event::Edit(None)).icon(IconName::Plus))
                     .children(some.then(|| {
                         button("sort-inbox", "Sort the inbox now", Event::SortInbox)
-                            .tooltip("Also mail that was there before the rules")
+                            .tooltip("Also sorts mail that is there already")
                     }))
             })
             .keywords(KEYWORDS),

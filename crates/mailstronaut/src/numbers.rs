@@ -14,6 +14,15 @@ pub fn grouped(number: u64) -> String {
     text
 }
 
+/// So many messages, in words.
+pub fn messages(many: u64) -> String {
+    if many == 1 {
+        "1 message".into()
+    } else {
+        format!("{} messages", grouped(many))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::grouped;

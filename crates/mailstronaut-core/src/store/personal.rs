@@ -81,24 +81,33 @@ impl Store {
         if direct && listed {
             return Ok(Some(Personal::Addressed));
         }
-        let parent: Option<String> = self
-            .connection
-            .prepare_cached("SELECT thread_parent FROM messages WHERE id=?1")?
-            .query_row([letter.id], |row| row.get(0))
-            .optional()?
-            .flatten();
-        let Some(parent) = parent else {
+        let Some(parent) = self.parent(letter.id)? else {
             return Ok(None);
         };
-        let own: bool = self
+        let answered =
+            self.is_own(account, &parent)? || self.was_given(account, letter.id, &parent)?;
+        Ok(answered.then_some(Personal::Answered))
+    }
+
+    /// The Message-ID of what a message answers.
+    pub(super) fn parent(&self, message: i64) -> Result<Option<String>, Error> {
+        let parent = self
+            .connection
+            .prepare_cached("SELECT thread_parent FROM messages WHERE id=?1")?
+            .query_row([message], |row| row.get(0))
+            .optional()?;
+        Ok(parent.flatten())
+    }
+
+    /// Whether the reader sent the message with this Message-ID.
+    pub(super) fn is_own(&self, account: &str, message: &str) -> Result<bool, Error> {
+        Ok(self
             .connection
             .prepare_cached(
                 "SELECT EXISTS(SELECT 1 FROM messages m JOIN memberships s ON s.message_id=m.id AND s.account_id=m.account_id
                   JOIN folders f ON f.id=s.folder_id AND f.role='sent' WHERE m.account_id=?1 AND m.message_id=?2)",
             )?
-            .query_row(params![account, parent], |row| row.get(0))?;
-        let answered = own || self.was_given(account, letter.id, &parent)?;
-        Ok(answered.then_some(Personal::Answered))
+            .query_row(params![account, message], |row| row.get(0))?)
     }
 
     /// Whether an earlier message in the same place gave the reader something to do.

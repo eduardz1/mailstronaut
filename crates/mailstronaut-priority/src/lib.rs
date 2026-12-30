@@ -29,6 +29,8 @@ const BULK_ATTENTION: f32 = 0.82;
 /// How sure it has to be when a mailing that is unusual uses words for something bad. Offers with
 /// such words came to 0.38 at most, and what was refused, cancelled or stops working to 0.49 and more.
 const BAD_NEWS: f32 = 0.45;
+/// How sure it has to be before a reason is told that nothing else speaks for.
+const TOLD: f32 = BAD_NEWS;
 /// How much it counts that the reader has written to the sender before, and that the message
 /// states a day which is still ahead.
 const KNOWN_SENDER: f32 = 0.15;
@@ -216,6 +218,16 @@ pub fn states_deadline(input: &Input<'_>, now: i64) -> bool {
     })
 }
 
+/// Whether to say that it asks for something, or that something may need fixing.
+fn told(input: &Input<'_>, action: bool, worded: bool) -> (bool, bool) {
+    if matches!(input.standing, Standing::Unusual { bad: true, .. }) {
+        return (false, true);
+    }
+    // Of two small numbers one is larger as well, and that is no reason.
+    let sure = (input.judged).is_some_and(|judged| judged.task + judged.alert >= TOLD);
+    (action && (worded || sure), !action && sure)
+}
+
 /// Analyze one message. The same input always gives the same result.
 #[must_use]
 pub fn analyze(input: &Input<'_>) -> Analysis {
@@ -253,7 +265,7 @@ pub fn analyze(input: &Input<'_>) -> Analysis {
     let action = input
         .judged
         .map_or(worded, |judged| judged.task >= judged.alert);
-    let problem = !action && input.judged.is_some();
+    let (asks, problem) = told(input, action, worded);
     let urgent = URGENT.is_match(&text);
     // Dates mean authorship, but already-expired requests cannot get a fresh TTL.
     let accepted = deadlines
@@ -268,7 +280,7 @@ pub fn analyze(input: &Input<'_>) -> Analysis {
                 .is_some_and(|ends| ends <= input.received_at)
         });
     for (found, reason) in [
-        (action, Reason::ActionRequested),
+        (asks, Reason::ActionRequested),
         (problem, Reason::Problem),
         (urgent, Reason::Urgent),
         (accepted.is_some(), Reason::Deadline),

@@ -12,14 +12,7 @@ use gpui::{
 use std::fmt::Write as _;
 
 use super::{View, Workspace};
-use crate::mail_sync::Help;
-
-/// An error as a person would write it: these come from several libraries' worth of habits.
-fn sentence(error: &str) -> String {
-    let mut letters = error.trim().trim_end_matches('.').chars();
-    let first = letters.next().into_iter().flat_map(char::to_uppercase);
-    first.chain(letters).chain(['.']).collect()
-}
+use crate::{mail_sync::Help, notices::sentence};
 
 impl Workspace {
     /// A change that will be tried again keeps its warning until it works. A move this server
@@ -33,7 +26,10 @@ impl Workspace {
         use mailstronaut_mail::imap::Error;
         let message = match move_failure {
             Some(error) if error != Error::MoveUnavailable => {
-                format!("A message could not be moved. {error}.")
+                format!(
+                    "A message could not be moved. {}",
+                    sentence(&error.to_string())
+                )
             }
             _ if mark_failure.is_some() => {
                 "The server does not take a message as read, unread or starred.".into()
