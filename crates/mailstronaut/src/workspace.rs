@@ -55,6 +55,8 @@ mod places;
 mod priority;
 mod rail;
 mod reader;
+mod related;
+mod rules;
 mod selection;
 mod shift;
 mod sync_view;
@@ -244,8 +246,8 @@ pub struct Workspace {
     /// Shows pictures as they arrive.
     _faces: Task<()>,
     search_pause: Task<()>,
-    /// Only while `priority.enabled` is set in the configuration.
-    priority: Option<crate::mail_priority::PriorityEngine>,
+    /// Mail is looked at for what needs attention, as `priority.enabled` says.
+    judges: bool,
     /// Refreshes the list when the first thing in the priority group expires.
     clock: Task<()>,
     /// How far back older mail has been fetched, by account and folder wire name. Absent
@@ -256,6 +258,10 @@ pub struct Workspace {
     announcer: Option<Arc<crate::mail_notify::Announcer>>,
     sync: sync_view::Status,
     move_warnings: BTreeMap<String, String>,
+    /// Waits for the rule that is being written.
+    rule_saved: Option<Subscription>,
+    /// The accounts and folders of rules of which the reader knows that the folder is gone.
+    known_missing: BTreeSet<(String, String)>,
     last_wake: Instant,
     subscriptions: Vec<Subscription>,
 }
@@ -399,13 +405,15 @@ impl Workspace {
             words: None,
             meaning: None,
             search_pause: Task::ready(()),
-            priority: None,
+            judges: false,
             clock: Task::ready(()),
             older_reached: HashMap::new(),
             older_fetch: None,
             announcer: None,
             sync: sync_view::Status::default(),
             move_warnings: BTreeMap::new(),
+            rule_saved: None,
+            known_missing: BTreeSet::new(),
             last_wake: Instant::now(),
             subscriptions: Vec::new(),
         };
@@ -491,6 +499,7 @@ impl Workspace {
                     crate::mail_sync::Event::Sync(update) => {
                         this.sync_update(update.clone(), window, cx);
                     }
+                    crate::mail_sync::Event::Attention => this.refresh_rows(window, cx),
                     crate::mail_sync::Event::Open(click) => {
                         this.open_pending(PendingOpen::Mail(click.clone()), window, cx);
                     }

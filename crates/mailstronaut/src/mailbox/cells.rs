@@ -57,6 +57,7 @@ pub fn menu(mut menu: PopupMenu, list: &ListState<Rows>) -> PopupMenu {
             if rows.junk { "Not junk" } else { "Junk" },
             RowAction::Judge,
         ),
+        ("Sort mail like this…", RowAction::Sort),
     ] {
         let row = row.clone();
         let action = action.clone();

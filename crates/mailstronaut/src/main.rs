@@ -38,12 +38,14 @@ mod mail_sync;
 mod mailbox;
 mod motion;
 mod notices;
+mod numbers;
 mod onboarding;
 #[cfg(test)]
 mod portal_fixture;
 mod preferences;
 mod read_gate;
 mod reminders;
+mod rules;
 mod scene;
 mod search_filters;
 mod translation;

@@ -254,7 +254,9 @@ impl Workspace {
             // Somebody may be typing a password there, or signing in with the browser.
             let same = before.iter().find(|view| view.read(cx).shows(account));
             if let Some(view) = same {
-                view.update(cx, |view, cx| view.configure(config.clone(), cx));
+                view.update(cx, |view, cx| {
+                    view.configure(config.clone(), account.clone(), cx);
+                });
             }
             let view = same.cloned().unwrap_or_else(|| {
                 cx.new(|cx| {
@@ -280,6 +282,9 @@ impl Workspace {
                             crate::accounts::Event::CheckMail => {
                                 this.sync_session.read(cx).retry(&account_id);
                             }
+                            crate::accounts::Event::Rules(event) => {
+                                this.rules_event(&account_id, *event, window, cx);
+                            }
                             crate::accounts::Event::CacheEvicted => {
                                 if this
                                     .open
@@ -289,7 +294,7 @@ impl Workspace {
                                 {
                                     this.retire_open(window, cx);
                                 }
-                                this.wake_cache_indexes();
+                                this.wake_cache_indexes(cx);
                                 this.refresh_rows(window, cx);
                             }
                         }
@@ -368,7 +373,7 @@ impl Workspace {
     /// Restart per-account workers for the active configuration.
     fn restart_sync(&mut self, config: &Arc<Config>, window: &Window, cx: &mut Context<Self>) {
         self.start_meaning(window, cx);
-        self.start_priority(config, window, cx);
+        self.judges = config.priority.enabled && self.handle().is_some();
         self.sync = sync_view::Status::default();
         let handle = self.handle();
         self.desk.configure(config, handle.clone());
@@ -414,7 +419,10 @@ impl Workspace {
             page.group(Preferences::appearance(preferences, cx))
                 .group(Preferences::sync(preferences, cx))
                 .group(Preferences::notifications(preferences, cx))
-                .group(Preferences::priority(preferences, cx, meaning))
+                .group(
+                    Preferences::priority(preferences, cx, meaning)
+                        .items(self.older_mail_setting(cx)),
+                )
                 .group(Preferences::spelling(preferences, cx))
                 .group(Preferences::translation(preferences, cx))
                 .group(Preferences::pictures(preferences, cx))

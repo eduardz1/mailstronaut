@@ -493,6 +493,23 @@ async fn a_live_tls_handshake_can_be_cancelled_without_sending_credentials() {
     assert!(matches!(result, Err(Error::Cancelled)));
 }
 
+/// Everything in the inbox, by an account without rules.
+fn whole_inbox() -> mailstronaut_core::sync::Request<'static> {
+    mailstronaut_core::sync::Request {
+        account: "synthetic",
+        context: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        folder: "INBOX",
+        inbox: true,
+        before: None,
+        earliest: 0,
+        max_original: 2 * 1024 * 1024,
+        unreadable: Vec::new(),
+        suspect: None,
+        sorter: std::sync::Arc::default(),
+        arrived: &|| {},
+    }
+}
+
 #[tokio::test]
 async fn sync_pages_commit_once_and_remain_readable_after_network_and_worker_restart() {
     use mailstronaut_core::{sync, worker::Worker};
@@ -513,18 +530,7 @@ async fn sync_pages_commit_once_and_remain_readable_after_network_and_worker_res
     )
     .await
     .expect("TLS login");
-    let request = sync::Request {
-        account: "synthetic",
-        context: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        folder: "INBOX",
-        inbox: true,
-        before: None,
-        earliest: 0,
-        max_original: 2 * 1024 * 1024,
-        unreadable: Vec::new(),
-        suspect: None,
-        arrived: &|| {},
-    };
+    let request = whole_inbox();
     sync::discover(
         &store,
         &mut connection,
@@ -618,18 +624,7 @@ async fn paging_cursors_from_old_uid_or_account_context_restart_at_the_newest_ma
     )
     .await
     .expect("TLS login");
-    let request = sync::Request {
-        account: "synthetic",
-        context: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        folder: "INBOX",
-        inbox: true,
-        before: None,
-        earliest: 0,
-        max_original: 2 * 1024 * 1024,
-        unreadable: Vec::new(),
-        suspect: None,
-        arrived: &|| {},
-    };
+    let request = whole_inbox();
     let first = sync::page(&worker.handle(), &mut connection, &request, &cancel)
         .await
         .expect("first page");

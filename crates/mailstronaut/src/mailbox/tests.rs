@@ -27,6 +27,7 @@ pub(super) fn row(account: &str, id: i64, conversation: Option<i64>) -> Row {
         starred: false,
         files: false,
         expires_at: None,
+        source: None,
     }
 }
 

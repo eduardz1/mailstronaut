@@ -1,7 +1,10 @@
 //! What is in a message, within limits. Its HTML is not safe to show before it is sanitized.
 
+pub mod alike;
 mod extract;
+pub mod notice;
 mod prose;
+pub mod said;
 pub mod unsubscribe;
 
 pub use prose::prose;
@@ -427,28 +430,6 @@ pub enum Error {
     InputTooLarge,
     /// No message could be parsed.
     Unparseable,
-}
-
-/// Whether the headers at the start of an original say that a list or a program sent it.
-#[must_use]
-pub fn automated(raw: &[u8]) -> bool {
-    let Some(message) = MessageParser::new().parse_headers(raw) else {
-        return false;
-    };
-    let headers = message.headers();
-    let value = |name| {
-        headers.get(name).map(|header| {
-            String::from_utf8_lossy(header.raw_value())
-                .trim()
-                .to_ascii_lowercase()
-        })
-    };
-    ["List-Unsubscribe", "List-Id", "Feedback-ID"]
-        .into_iter()
-        .any(|name| headers.contains(name))
-        || value("Precedence")
-            .is_some_and(|value| ["bulk", "list", "junk"].contains(&value.as_str()))
-        || value("Auto-Submitted").is_some_and(|value| value != "no")
 }
 
 /// The first words the sender wrote.

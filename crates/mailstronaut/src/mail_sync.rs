@@ -10,7 +10,11 @@
 
 mod engine;
 
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 
 use gpui::{Context, EventEmitter};
 use mailstronaut_config::Config;
@@ -18,7 +22,11 @@ use mailstronaut_core::worker::Handle;
 use tokio::runtime::Runtime;
 use tokio_util::sync::CancellationToken;
 
-use crate::account_actions::{Access, Cycle};
+use crate::{
+    account_actions::{Access, Cycle},
+    local_model::LocalModel,
+    mail_priority::PriorityEngine,
+};
 use engine::Engine;
 
 const NEW_MAIL_WITHIN_SECONDS: i64 = 3 * 24 * 3600;
@@ -67,10 +75,16 @@ pub struct Session {
     access: Access,
     lifetime: CancellationToken,
     engine: Option<Engine>,
+    /// Finds what needs attention, also while there is no window.
+    priority: Option<PriorityEngine>,
     generation: u64,
     announcer: Option<Arc<crate::mail_notify::Announcer>>,
     announced_through: HashMap<String, i64>,
     announced_count: HashMap<String, u32>,
+    /// What was announced because it needs attention. It can be found again.
+    announced: HashSet<i64>,
+    /// Older mail is no news, in UTC seconds.
+    started: i64,
     config: Option<Arc<Config>>,
     store: Option<Handle>,
     window_active: bool,
@@ -84,6 +98,8 @@ pub struct Session {
 pub enum Event {
     /// A change in sync progress or outcome.
     Sync(Update),
+    /// Something was found to need attention.
+    Attention,
     /// The user explicitly activated a new-mail notification.
     Open(crate::mail_notify::Opened),
 }
@@ -97,10 +113,13 @@ impl Session {
             access: Access::default(),
             lifetime: CancellationToken::new(),
             engine: None,
+            priority: None,
             generation: 0,
             announcer: None,
             announced_through: HashMap::new(),
             announced_count: HashMap::new(),
+            announced: HashSet::new(),
+            started: chrono::Utc::now().timestamp(),
             config: None,
             store: None,
             window_active: false,
@@ -125,6 +144,7 @@ impl Session {
     /// Replace the active account loops when the declaration changes.
     pub fn configure(&mut self, config: &Arc<Config>, store: Option<Handle>, cx: &Context<Self>) {
         self.engine = None;
+        self.priority = None;
         self.generation = self.generation.wrapping_add(1);
         let generation = self.generation;
         self.config = Some(config.clone());
@@ -149,6 +169,7 @@ impl Session {
         let Some(store) = store else {
             return;
         };
+        self.start_priority(config, &store, cx);
         let (engine, mut updates) = Engine::start(
             &self.runtime,
             &self.access,
@@ -170,6 +191,9 @@ impl Session {
                             }
                             if let Update::Finished(account, Ok(_)) = &update {
                                 this.look_for_new_mail(account.clone(), cx);
+                            }
+                            if matches!(&update, Update::Finished(..) | Update::Arrived) {
+                                this.judge();
                             }
                             cx.emit(Event::Sync(update));
                         }
@@ -238,6 +262,76 @@ impl Session {
     /// The view can mark itself inactive when it is destroyed.
     pub fn announcer(&self) -> Option<Arc<crate::mail_notify::Announcer>> {
         self.announcer.clone()
+    }
+
+    /// Look for what needs attention in mail that came.
+    pub fn judge(&self) {
+        if let Some(priority) = &self.priority {
+            priority.wake();
+        }
+    }
+
+    fn start_priority(&mut self, config: &Config, store: &Handle, cx: &Context<Self>) {
+        if !config.priority.enabled {
+            return;
+        }
+        let (engine, mut found) = PriorityEngine::start(
+            &self.runtime,
+            store.clone(),
+            config,
+            LocalModel::installed(self.runtime.handle()),
+            self.lifetime.child_token(),
+        );
+        self.priority = Some(engine);
+        let generation = self.generation;
+        cx.spawn(async move |this, cx| {
+            while let Some(messages) = found.recv().await {
+                let applied = this.update(cx, |this, cx| {
+                    if generation == this.generation {
+                        cx.emit(Event::Attention);
+                        this.announce_found(messages, cx);
+                    }
+                });
+                if applied.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Announce what needs attention in the reader's own folders. The rest of the mail there is
+    /// for when they look, unlike that of the inbox.
+    fn announce_found(&self, messages: Vec<i64>, cx: &Context<Self>) {
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        let (generation, since) = (self.generation, self.started);
+        let now = chrono::Utc::now().timestamp();
+        let job = self
+            .runtime
+            .spawn(async move { store.worth_announcing(messages, since, now).await });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(found)) = job.await else {
+                return;
+            };
+            _ = this.update(cx, |this, _| {
+                if generation != this.generation {
+                    return;
+                }
+                let hidden = (this.announcer.as_ref()).is_some_and(|item| !item.window_active());
+                let mut news: HashMap<String, Vec<_>> = HashMap::new();
+                for (account, mail) in found {
+                    if this.announced.insert(mail.id) && hidden {
+                        news.entry(account).or_default().push(mail);
+                    }
+                }
+                for (account, mail) in news {
+                    this.announce(&account, &mail);
+                }
+            });
+        })
+        .detach();
     }
 
     fn look_for_new_mail(&self, account: String, cx: &Context<Self>) {

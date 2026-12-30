@@ -9,6 +9,13 @@ use gpui::{
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 
+/// An error as a person would write it: these come from several libraries' worth of habits.
+pub fn sentence(error: &str) -> String {
+    let mut letters = error.trim().trim_end_matches('.').chars();
+    let first = letters.next().into_iter().flat_map(char::to_uppercase);
+    first.chain(letters).chain(['.']).collect()
+}
+
 /// What the reader is doing is told one notice at a time.
 struct Latest;
 

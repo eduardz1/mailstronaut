@@ -10,7 +10,12 @@ use chrono_tz::Tz;
 use rusqlite::{OptionalExtension as _, params};
 use serde::{Deserialize, Serialize};
 
-use super::{Error, Store};
+use super::{Error, Store, history::History};
+use crate::mime::notice::Personal;
+
+mod pending;
+
+pub use pending::{AnalysisInput, Older, Since};
 
 /// A deadline explicitly entered by the reader.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -92,27 +97,20 @@ pub struct NewMail {
     pub received_at: i64,
 }
 
-/// A message waiting for analysis.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AnalysisInput {
-    /// Message ID.
-    pub id: i64,
-    /// Owning account.
-    pub account: String,
-    /// Decoded subject.
-    pub subject: String,
-    /// Readable text, or `None` if there is none, as with encrypted mail.
-    pub body: Option<String>,
-    /// The sender's address.
-    pub from: Option<String>,
-    /// Primary recipients' addresses.
-    pub to: Vec<String>,
-    /// Whether the headers say that a list or a program sent it.
-    pub automated: bool,
-    /// The Date header.
-    pub authored: Option<i64>,
-    /// When the server received it.
-    pub received_at: i64,
+/// What is known about a message without looking at what it asks for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Standing {
+    /// The reader wrote it.
+    Own,
+    /// A rule of the reader decides whether it needs attention.
+    Rule(bool),
+    /// Other people talk in it, with the reader in a way that is not just a subscription, or
+    /// without.
+    Conversation(Option<Personal>),
+    /// A program tells of something that happened.
+    Event(History),
+    /// None of these.
+    Ordinary,
 }
 
 /// One message's result.
@@ -143,8 +141,9 @@ pub struct PriorityItem {
     pub due: Option<String>,
 }
 
-const IN_INBOX: &str = "EXISTS(SELECT 1 FROM effective_memberships s JOIN folders f ON f.id=s.folder_id AND f.account_id=s.account_id AND f.uidvalidity=s.uidvalidity WHERE s.message_id=m.id AND s.account_id=m.account_id AND f.is_inbox=1 AND s.seen=0)";
-const IN_INBOX_READ_OR_NOT: &str = "EXISTS(SELECT 1 FROM effective_memberships s JOIN folders f ON f.id=s.folder_id AND f.account_id=s.account_id AND f.uidvalidity=s.uidvalidity WHERE s.message_id=m.id AND s.account_id=m.account_id AND f.is_inbox=1)";
+/// In the inbox or in a folder of the reader's own, where rules put mail.
+const HERE: &str = "EXISTS(SELECT 1 FROM effective_memberships s JOIN folders f ON f.id=s.folder_id AND f.account_id=s.account_id AND f.uidvalidity=s.uidvalidity WHERE s.message_id=m.id AND s.account_id=m.account_id AND (f.is_inbox=1 OR f.role IS NULL))";
+const HERE_UNREAD: &str = "EXISTS(SELECT 1 FROM effective_memberships s JOIN folders f ON f.id=s.folder_id AND f.account_id=s.account_id AND f.uidvalidity=s.uidvalidity WHERE s.message_id=m.id AND s.account_id=m.account_id AND (f.is_inbox=1 OR f.role IS NULL) AND s.seen=0)";
 /// A later message of the conversation in Sent: the reader has dealt with this one.
 /// `CROSS JOIN` makes `SQLite` take the tables in this order. Left to itself it begins with every
 /// message of the account.
@@ -171,7 +170,7 @@ pub(super) fn priority_query() -> String {
          SELECT m.id,active.ends_at,active.due,g.conversation_id FROM active CROSS JOIN messages m ON m.id=active.message_id
          LEFT JOIN conversation_members g ON g.account_id=m.account_id AND g.message_id=m.id
          WHERE m.account_id IN (SELECT value FROM json_each(?1))
-         AND (active.due IS NOT NULL AND {IN_INBOX_READ_OR_NOT} OR m.read_cleared=0 AND {IN_INBOX})
+         AND (active.due IS NOT NULL AND {HERE} OR m.read_cleared=0 AND {HERE_UNREAD})
          AND NOT {ANSWERED}
          ORDER BY active.ends_at,m.id DESC LIMIT ?3"
     )
@@ -195,7 +194,7 @@ impl Store {
         let count = self.connection.execute(
             &format!(
                 "INSERT INTO deadline_corrections(message_id,data,due,priority_until)
-                 SELECT m.id,?3,?4,CASE WHEN COALESCE(a.dismissed,0)=0 AND {IN_INBOX_READ_OR_NOT}
+                 SELECT m.id,?3,?4,CASE WHEN COALESCE(a.dismissed,0)=0 AND {HERE}
                    THEN ?5 END
                  FROM messages m LEFT JOIN analysis a ON a.message_id=m.id
                  WHERE m.account_id=?1 AND m.id=?2
@@ -236,76 +235,6 @@ impl Store {
             .optional()?;
         data.map(|data| serde_json::from_str(&data).map_err(Error::from))
             .transpose()
-    }
-
-    /// Unread inbox mail received since a moment and not yet analyzed by this policy.
-    /// # Errors
-    /// Rejects invalid limits and reports storage failures.
-    pub fn analysis_pending(
-        &self,
-        accounts: &[String],
-        policy: u32,
-        since: i64,
-        limit: u32,
-    ) -> Result<Vec<AnalysisInput>, Error> {
-        if accounts.len() > 256 || limit == 0 {
-            return Err(Error::InvalidInput);
-        }
-        let mut query = self.connection.prepare_cached(&format!(
-            "SELECT m.id,m.account_id,m.subject,t.body,m.metadata,m.received_at,m.blob_hash FROM messages m
-             LEFT JOIN analysis a ON a.message_id=m.id
-             LEFT JOIN message_search t ON t.rowid=m.id
-             WHERE m.account_id IN (SELECT value FROM json_each(?1)) AND m.read_cleared=0 AND m.received_at>=?2
-             AND (a.message_id IS NULL OR a.policy<?3) AND {IN_INBOX}
-             ORDER BY m.received_at DESC,m.id DESC LIMIT ?4"
-        ))?;
-        let rows = query.query_map(
-            params![serde_json::to_string(accounts)?, since, policy, limit],
-            |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, Option<String>>(3)?,
-                    row.get::<_, Option<String>>(4)?,
-                    row.get::<_, i64>(5)?,
-                    row.get::<_, String>(6)?,
-                ))
-            },
-        )?;
-        rows.map(|row| {
-            let (id, account, subject, body, metadata, received_at, hash) = row?;
-            let metadata = metadata
-                .as_deref()
-                .map(serde_json::from_str::<super::mailbox::Metadata>)
-                .transpose()?;
-            let unreadable = metadata
-                .as_ref()
-                .is_some_and(|metadata| metadata.status.encrypted_unsupported);
-            let headers = metadata.map(|metadata| metadata.headers);
-            Ok(AnalysisInput {
-                id,
-                account,
-                subject,
-                body: body.filter(|text| !unreadable && !text.trim().is_empty()),
-                automated: super::blob_start(&self.blobs, &hash)
-                    .is_ok_and(|start| crate::mime::automated(&start)),
-                from: headers
-                    .as_ref()
-                    .and_then(|headers| headers.from.first())
-                    .and_then(|mailbox| mailbox.address.clone()),
-                to: headers.as_ref().map_or_else(Vec::new, |headers| {
-                    headers
-                        .to
-                        .iter()
-                        .filter_map(|mailbox| mailbox.address.clone())
-                        .collect()
-                }),
-                authored: headers.and_then(|headers| headers.date),
-                received_at,
-            })
-        })
-        .collect()
     }
 
     /// Everyone the reader has written to, in lower case: the recipients of the newest sent
@@ -360,6 +289,19 @@ impl Store {
         Ok(())
     }
 
+    /// Note that these messages want nothing, with the same result for each.
+    /// # Errors
+    /// Reports storage failures.
+    pub fn pass_over(&mut self, messages: &[i64], policy: u32, data: &str) -> Result<(), Error> {
+        self.connection.execute(
+            "INSERT INTO analysis(message_id,data,policy)
+             SELECT id,?2,?3 FROM messages WHERE id IN (SELECT value FROM json_each(?1))
+             ON CONFLICT(message_id) DO UPDATE SET data=excluded.data,policy=excluded.policy,expires_at=NULL,due=NULL",
+            params![serde_json::to_string(messages)?, data, policy],
+        )?;
+        Ok(())
+    }
+
     /// The priority group right now, soonest to expire first. A message with a deadline stays
     /// until that passes, it is answered or it is dismissed. For any other, reading is final:
     /// marked read once, it stays out of the group even if it is later marked unread.
@@ -406,8 +348,8 @@ impl Store {
     /// moment, newest first. The moment keeps older mail fetched on request from being announced
     /// as new. With nothing to compare against, it lists nothing.
     ///
-    /// Mail counts if it is in the inbox or in a folder of the reader's own. Such a folder must
-    /// have had mail before: all that the first look at one finds is not news.
+    /// Only the inbox counts. What is in a folder of the reader's own is news if it needs
+    /// attention, which [`Self::worth_announcing`] tells.
     /// # Errors
     /// Rejects an empty limit and reports storage failures.
     pub fn new_mail(
@@ -433,8 +375,7 @@ impl Store {
              WHERE m.account_id=?1 AND m.id>?2 AND m.id<=?3 AND m.received_at>=?4 AND m.read_cleared=0
              AND EXISTS(SELECT 1 FROM effective_memberships s
               JOIN folders f ON f.id=s.folder_id AND f.account_id=s.account_id AND f.uidvalidity=s.uidvalidity
-              WHERE s.message_id=m.id AND s.account_id=m.account_id AND s.seen=0 AND (f.is_inbox=1 OR f.role IS NULL
-               AND EXISTS(SELECT 1 FROM memberships old WHERE old.account_id=f.account_id AND old.folder_id=f.id AND old.message_id<=?2)))
+              WHERE s.message_id=m.id AND s.account_id=m.account_id AND s.seen=0 AND f.is_inbox=1)
              ORDER BY m.received_at DESC,m.id DESC LIMIT ?5",
         )?;
         let mail = query
@@ -448,6 +389,39 @@ impl Store {
             })?
             .collect::<Result<Vec<_>, _>>()?;
         Ok((newest, mail))
+    }
+
+    /// Those of these messages that need attention, are unread, arrived since a moment and are
+    /// not in the inbox, whose mail is announced anyway.
+    /// # Errors
+    /// Reports storage failures.
+    pub fn worth_announcing(
+        &self,
+        messages: &[i64],
+        since: i64,
+        now: i64,
+    ) -> Result<Vec<(String, NewMail)>, Error> {
+        let mut query = self.connection.prepare_cached(&format!(
+            "SELECT m.account_id,m.id,m.sender,m.subject,m.received_at FROM messages m
+             JOIN analysis a ON a.message_id=m.id AND a.dismissed=0 AND a.expires_at>?3
+             WHERE m.id IN (SELECT value FROM json_each(?1)) AND m.received_at>=?2 AND m.read_cleared=0 AND {HERE_UNREAD}
+             AND NOT EXISTS(SELECT 1 FROM effective_memberships s JOIN folders f ON f.id=s.folder_id AND f.is_inbox=1
+              WHERE s.message_id=m.id AND s.account_id=m.account_id)
+             ORDER BY m.received_at DESC,m.id DESC"
+        ))?;
+        let mail = query.query_map(
+            params![serde_json::to_string(messages)?, since, now],
+            |row| {
+                let mail = NewMail {
+                    id: row.get(1)?,
+                    sender: row.get(2)?,
+                    subject: row.get(3)?,
+                    received_at: row.get(4)?,
+                };
+                Ok((row.get(0)?, mail))
+            },
+        )?;
+        Ok(mail.collect::<Result<_, _>>()?)
     }
 
     /// The complete stored result for a message, if it has one.

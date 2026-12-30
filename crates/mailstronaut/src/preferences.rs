@@ -233,6 +233,14 @@ impl Preferences {
         self.operation != Operation::Idle
     }
 
+    /// Why the file could not be read or changed, for whoever asked for the change and tells it
+    /// there.
+    pub fn take_error(&mut self) -> Option<String> {
+        let error = self.error.take();
+        self.error.clone_from(&self.snapshot.error);
+        error
+    }
+
     pub fn editable(&self) -> bool {
         self.snapshot.error.is_none()
             && self.snapshot.ownership == Ownership::AppOwned

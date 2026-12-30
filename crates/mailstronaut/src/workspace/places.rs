@@ -57,6 +57,7 @@ impl Workspace {
     /// Show a page other than the mail and the composer.
     pub(super) fn show_view(&mut self, page: View, window: &mut Window, cx: &mut Context<Self>) {
         self.leave_mail(page, cx);
+        self.check_rules(cx);
         self.composer.update(cx, |composer, cx| composer.flush(cx));
         window.focus(&self.focus, cx);
     }

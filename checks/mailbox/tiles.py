@@ -27,9 +27,9 @@ def folder_of(words):
 with App() as app:
     app.arrived()
     # A message found to be urgent goes to the top, away from where a click is meant for it.
-    wait("all unread mail to be judged", lambda: not query(
+    wait("all mail to be judged", lambda: not query(
         "SELECT 1 FROM effective_memberships s JOIN folders f ON f.id=s.folder_id LEFT JOIN analysis a ON a.message_id=s.message_id "
-        "WHERE f.name='INBOX' AND s.seen=0 AND a.message_id IS NULL"), 30)
+        "WHERE f.name='INBOX' AND a.message_id IS NULL"), 30)
     size("948x572")
     app.rows()
     first, second, third = [row for row in app.all(role=ROW) if row.name][1:4]
@@ -96,7 +96,8 @@ with App() as app:
     size("1904x1152")
     app.rows()
     alone = seen()
-    app.click(alone[11][0].split(" · ")[1], ROW)
+    # One that was read already, so that the list is the same afterwards.
+    app.click(next(name for name, _ in alone[10:] if " · read · " in name).split(" · ")[1], ROW)
     app.find("Back to the list")
     time.sleep(0.5)
     beside = seen()

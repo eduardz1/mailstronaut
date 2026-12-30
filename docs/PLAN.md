@@ -15,6 +15,8 @@ What Mailstronaut has to be, and what is still open. What is done is described i
 - **One inbox** for all accounts, and conversations. A message is read only when somebody opened it.
 - **Search** that forgives typing mistakes and also finds mail by its meaning, across languages.
 - **What needs attention first**, with its deadline visible, until the deadline has passed.
+- **Rules that sort mail into folders**, made from a message without knowing about headers, and for the mail that is
+  there already as well. What is out of the ordinary or meant for the reader still asks for attention there.
 - **Remind me**, which also works after the window was closed, if the user wants that.
 - **Writing** with simple formatting, attachments, address suggestions, and a spelling check in several
   languages at once.
@@ -72,6 +74,7 @@ Good to improve, but no reason to wait:
   all needs a review by Google.
 - A screen reader gets a message as one text, without its headings, tables and links.
 - Search by meaning also finds something for subjects that no mail is about ([SEARCH.md](SEARCH.md)).
+- Rules sort mail only while Mailstronaut runs, and not on the server.
 - A request that somebody else has to answer can be taken for one to the reader
   ([CLASSIFIER.md](CLASSIFIER.md)).
 - Memory and speed were measured for each part at 100,000 messages, but not for all of them together.

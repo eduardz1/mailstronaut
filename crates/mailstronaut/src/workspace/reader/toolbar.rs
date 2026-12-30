@@ -286,7 +286,6 @@ impl Workspace {
             .icon(AssetIcon::Ellipsis)
             .accessibility_label("More")
             .tooltip("More")
-            .disabled(!formatted)
             .dropdown_menu(move |menu, _, _| {
                 let menu = languages.iter().fold(menu, |menu, to| {
                     let (workspace, to) = (workspace.clone(), to.clone());
@@ -295,6 +294,15 @@ impl Workspace {
                         _ = workspace.update(cx, |this, cx| this.translate_to(&to, window, cx));
                     }))
                 });
+                let sorted = workspace.clone();
+                let menu = menu.item(PopupMenuItem::new("Sort mail like this…").on_click(
+                    move |_, window, cx| {
+                        _ = sorted.update(cx, |this, cx| this.sort_like_open(window, cx));
+                    },
+                ));
+                if !formatted {
+                    return menu;
+                }
                 let workspace = workspace.clone();
                 menu.item(
                     PopupMenuItem::new("View as plain text")

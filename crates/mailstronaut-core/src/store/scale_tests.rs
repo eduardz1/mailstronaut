@@ -8,10 +8,17 @@ use rusqlite::params;
 
 use super::{
     Store,
+    analysis::Since,
     browse::{PageRequest, Scope},
     mailbox::Cursor,
 };
 use crate::threads;
+
+/// Everything is current.
+const ALL: Since = Since {
+    current: 0,
+    first: 0,
+};
 
 /// Messages per conversation, so that grouping has real work to do.
 const THREAD: i64 = 3;
@@ -233,6 +240,9 @@ fn scale_measurement() {
         account: "a".into(),
         folder: inbox,
     };
+    let readers = (accounts.iter())
+        .map(|account| (account.clone(), super::personal::Reader::default()))
+        .collect();
     let report: [(&str, f64); 9] = [
         (
             "first page, unified inbox",
@@ -299,7 +309,7 @@ fn scale_measurement() {
             "analysis queue",
             median_ms(|| {
                 store
-                    .analysis_pending(&accounts, 1, 0, 64)
+                    .analysis_pending(&readers, 1, ALL, 64)
                     .expect("pending");
             }),
         ),

@@ -36,6 +36,7 @@ fn labelled_messages_meet_the_release_targets_in_every_language() {
                 direct: message.direct,
                 automated: false,
                 known_sender: false,
+                standing: mailstronaut_priority::Standing::Open,
                 judged: None,
                 authored: Some(written),
                 received_at: written,

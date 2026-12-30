@@ -1,4 +1,4 @@
-//! Readable folder names. The wire name stays the identity; this is for display only.
+//! Readable folder names. The wire name stays the identity of a folder that is there.
 
 use std::borrow::Cow;
 
@@ -9,6 +9,31 @@ use base64::{Engine as _, engine::general_purpose::STANDARD_NO_PAD};
 #[must_use]
 pub fn display_name(wire: &str) -> Cow<'_, str> {
     decode(wire).map_or(Cow::Borrowed(wire), Cow::Owned)
+}
+
+/// The name on the server of a new folder that is to be shown like this.
+#[must_use]
+pub fn wire_name(shown: &str) -> String {
+    let mut wire = String::with_capacity(shown.len());
+    let mut rest = shown;
+    while let Some(first) = rest.chars().next() {
+        let plain = |character: char| matches!(character, ' '..='~');
+        let end = rest
+            .find(|character| plain(character) != plain(first))
+            .unwrap_or(rest.len());
+        let (part, after) = rest.split_at(end);
+        if plain(first) {
+            wire.push_str(&part.replace('&', "&-"));
+        } else {
+            let units: Vec<u8> = part.encode_utf16().flat_map(u16::to_be_bytes).collect();
+            let shifted = STANDARD_NO_PAD.encode(units).replace('/', ",");
+            wire.push('&');
+            wire.push_str(&shifted);
+            wire.push('-');
+        }
+        rest = after;
+    }
+    wire
 }
 
 fn decode(wire: &str) -> Option<String> {
@@ -55,7 +80,7 @@ const fn misleading(character: char) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::display_name;
+    use super::{display_name, wire_name};
 
     #[test]
     fn valid_names_decode_for_display() {
@@ -70,6 +95,7 @@ mod tests {
             ("&2D3eAA-", "😀"),
         ] {
             assert_eq!(display_name(wire), shown, "{wire}");
+            assert_eq!(wire_name(shown), wire, "{shown}");
         }
     }
 

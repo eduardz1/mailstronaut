@@ -239,6 +239,7 @@ fn listen_without_window(services: &Services, bell: &Bell, cx: &mut App) {
         match event {
             mail_sync::Event::Open(click) => mail.open(PendingOpen::Mail(click.clone())),
             mail_sync::Event::Sync(_) => indexes.wake(),
+            mail_sync::Event::Attention => {}
         }
     })
     .detach();

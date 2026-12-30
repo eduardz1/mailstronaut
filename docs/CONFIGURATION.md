@@ -233,6 +233,56 @@ auth = {
 
 Removing an account disconnects it and leaves its mail on this computer.
 
+### Rules that sort mail
+
+A rule moves mail of an account to a folder as it arrives, or marks it. You need not write one: choose **Sort mail
+like this…** in the menu of a message, and Mailstronaut proposes what it has in common with others. In the
+configuration, each account has rules of its own:
+
+```nix
+accounts = [
+  {
+    id = "work";
+    # …
+    rules = [
+      {
+        conditions = [ { field = "list"; test = "endsWith"; values = [ ".gitlab.example.org" ]; } ];
+        moveTo = "GitLab";
+      }
+      {
+        name = "Invoices";
+        any = true;
+        conditions = [
+          { field = "from"; values = [ "billing@" "invoices@" ]; }
+          { field = "subject"; test = "startsWith"; values = [ "Invoice" "Facture" ]; }
+        ];
+        star = true;
+      }
+    ];
+  }
+];
+```
+
+| Option | Meaning |
+| --- | --- |
+| `name` | What Settings calls the rule. Without it, its conditions are shown. |
+| `conditions` | What has to hold. `field` is `from`, `to` (also Cc), `subject`, `list` (its List-Id), `text` (the body), or the name of any header. `test` is `contains` (if left out), `is`, `startsWith` or `endsWith`. One of the `values` is enough, and capitals make no difference. With `not = true`, none of them may be there. |
+| `any` | With `true`, one of the conditions is enough. Without it, all have to hold. |
+| `moveTo` | A folder, as Mailstronaut shows its name, or `archive`, `trash` or `junk`. |
+| `markRead` | Counts as read, unless it is [meant for you](CLASSIFIER.md#conversations-on-websites-and-lists), such as an answer or a mention, or `attention` is `"always"`. |
+| `star` | Gets a star. |
+| `attention` | `"always"` or `"never"` needs attention. Without it, [Mailstronaut finds out](CLASSIFIER.md). |
+
+- **The first rule with a `moveTo` that matches is the last one looked at.** Those before it that only mark add up.
+- **A message is sorted once**, when it arrives in the inbox. If you move it back, it stays there.
+- **Mail that is there already** can be sorted too: the dialog offers it for a new rule, and **Sort the inbox now**
+  in the account's settings does it with all rules. For some seconds, **Undo** takes back what they moved.
+- **Mailstronaut sorts, not the server.** While it does not run, new mail waits in the inbox.
+- **If the folder is gone**, mail stays in the inbox and a notice offers to change the rule.
+
+If Mailstronaut may not write the file, for example because Home Manager does, the dialog copies the rule as
+Nix instead of saving it.
+
 ### Registering a Google client
 
 Google only lets registered applications read Gmail over IMAP. Once, in the
@@ -280,9 +330,10 @@ reminders. Ctrl+Q quits. The Flatpak cannot do this yet.
 
 ## The local model
 
-There is nothing to configure. The Nix package and the Flatpak come with a small multilingual
+There is little to configure. The Nix package and the Flatpak come with a small multilingual
 language model, about 460 MB on disk, which finds what needs attention and mail related to a search.
-It runs only on this computer, and is in memory only while there is something to read.
+It runs only on this computer's processor, and is in memory only while there is something to read. With a large
+mailbox, it asks before it reads all older mail, which can take hours ([SEARCH.md](SEARCH.md)).
 
 `priority.enabled = false` turns the priority group off. To leave the model out, install the smaller
 package: wording rules then decide what needs attention, and search finds only the words you type.

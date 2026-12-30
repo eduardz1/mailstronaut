@@ -149,6 +149,7 @@ impl Conversation {
             starred: member.starred,
             files: false,
             expires_at: None,
+            source: None,
         }
     }
 }

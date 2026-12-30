@@ -18,7 +18,7 @@ use gpui::base::SelectionKey;
 use gpui::component::{IndexPath, list::ListState};
 use gpui::{App, Context, Pixels, Window, px};
 use mailstronaut_core::mime::Headers;
-use mailstronaut_core::store::{analysis::PriorityItem, folders::FolderRole};
+use mailstronaut_core::store::{analysis::PriorityItem, folders::FolderRole, moves::Source};
 use mailstronaut_mail::imap::FlagChange;
 use mailstronaut_search::excerpt::BodyExcerpt;
 
@@ -51,6 +51,8 @@ pub struct Row {
     pub files: bool,
     /// When it leaves the priority group, if it is in it.
     pub expires_at: Option<i64>,
+    /// Which copies are moved, if not those in the place that is shown.
+    pub source: Option<Source>,
 }
 
 impl From<mailstronaut_core::store::conversations::Summary> for Row {
@@ -71,6 +73,7 @@ impl From<mailstronaut_core::store::conversations::Summary> for Row {
             starred: row.latest.starred,
             files: row.files,
             expires_at: None,
+            source: None,
         }
     }
 }
@@ -97,6 +100,7 @@ impl Row {
             starred: false,
             files: false,
             expires_at: None,
+            source: None,
         }
     }
 
@@ -199,6 +203,8 @@ pub enum RowAction {
     Move(FolderRole),
     /// It is spam, or in Junk that it is not.
     Judge,
+    /// Write a rule for mail like it.
+    Sort,
 }
 
 pub type Open = Rc<dyn Fn(&Row, &mut Window, &mut App)>;

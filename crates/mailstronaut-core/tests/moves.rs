@@ -4,14 +4,21 @@ use core::num::NonZeroU32;
 
 use mailstronaut_core::store::{
     Error, Store,
-    analysis::AnalysisResult,
+    analysis::{AnalysisResult, Since},
     browse::{PageRequest, Scope},
     folders::FolderRole,
     mailbox::{Flags, GmailId, Membership, UidSnapshot},
     moves::Source,
+    personal::Reader,
     reminders::Schedule,
 };
 use mailstronaut_mail::imap::FlagChange;
+
+/// Everything is current.
+const ALL: Since = Since {
+    current: 0,
+    first: 0,
+};
 
 const CONTEXT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OTHER: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -468,7 +475,7 @@ fn a_reminder_a_dismissal_and_the_analysis_follow_the_message_through_a_move() {
     assert_eq!(returned, message);
     let pending = f
         .store
-        .analysis_pending(&["a".to_owned()], 1, 0, 10)
+        .analysis_pending(&[("a".to_owned(), Reader::default())].into(), 1, ALL, 10)
         .expect("pending");
     assert!(
         pending.iter().all(|item| item.id != message),

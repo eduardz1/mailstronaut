@@ -54,7 +54,7 @@ impl Workspace {
             }
             Update::Arrived => {
                 // Mail can be searched while a new account still fetches the rest.
-                self.wake_cache_indexes();
+                self.wake_cache_indexes(cx);
                 self.show_arrivals(window, cx);
                 return;
             }
@@ -69,7 +69,7 @@ impl Workspace {
             }
             Update::Cancelled(account) => {
                 self.sync.history.remove(&account);
-                self.finish_sync(&account);
+                self.finish_sync(&account, cx);
                 self.refresh_rows(window, cx);
             }
             Update::Finished(account, result) => {
@@ -102,16 +102,16 @@ impl Workspace {
                         self.refresh_rows(window, cx);
                     }
                 }
-                self.finish_sync(&account);
+                self.finish_sync(&account, cx);
             }
         }
         cx.notify();
     }
 
-    fn finish_sync(&mut self, account: &str) {
+    fn finish_sync(&mut self, account: &str, cx: &Context<Self>) {
         self.sync.running.remove(account);
         self.sync.requested &= !self.sync.running.is_empty();
-        self.wake_cache_indexes();
+        self.wake_cache_indexes(cx);
     }
 
     /// Whether mail of the place that is shown has never been fetched, and whether it is on its
@@ -206,8 +206,12 @@ impl Workspace {
             .map_or(0, crate::mail_search::MailSearch::queued);
         let reading = queued > 0 && self.view == View::Mail && !self.query.trim().is_empty();
         let history = self.history_line(cx);
+        // One of the two that goes on is enough to look at.
+        let alone = self.sync.history.is_empty();
+        let older = alone.then(|| self.reading_line(cx)).flatten();
         let status = self.status.clone();
-        if status.is_empty() && !reading && history.is_none() && self.sync.partial.is_empty() {
+        let busy = reading || history.is_some() || older.is_some();
+        if status.is_empty() && !busy && self.sync.partial.is_empty() {
             return None;
         }
         Some(
@@ -226,7 +230,8 @@ impl Workspace {
                         self.account_name(account)
                     ))
                 }))
-                .children(history),
+                .children(history)
+                .children(older),
         )
     }
 

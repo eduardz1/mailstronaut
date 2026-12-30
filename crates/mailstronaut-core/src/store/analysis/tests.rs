@@ -1,8 +1,9 @@
 use core::num::NonZeroU32;
+use std::collections::HashMap;
 
 use super::super::browse::{PageRequest, Scope};
 use super::super::mailbox::{Flags, Membership};
-use super::super::moves::Source;
+use super::super::{moves::Source, personal::Reader};
 use super::*;
 
 const CONTEXT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -69,10 +70,24 @@ fn accounts() -> [String; 1] {
     ["a".to_owned()]
 }
 
+/// Everything is current.
+const ALL: Since = Since {
+    current: 0,
+    first: 0,
+};
+
+fn readers() -> HashMap<String, Reader> {
+    let reader = Reader {
+        addresses: vec!["reader@example.test".into()],
+        name: "Ada Rossi".into(),
+    };
+    [("a".to_owned(), reader)].into()
+}
+
 fn pending(fixture: &Fixture, policy: u32) -> Vec<i64> {
     fixture
         .store
-        .analysis_pending(&accounts(), policy, 0, 100)
+        .analysis_pending(&readers(), policy, ALL, 100)
         .expect("pending")
         .into_iter()
         .map(|input| input.id)
@@ -140,19 +155,27 @@ fn group(fixture: &Fixture, now: i64) -> Vec<i64> {
 }
 
 #[test]
-fn only_unread_recent_inbox_mail_waits_and_it_carries_what_analysis_needs() {
+fn recent_mail_here_waits_and_it_carries_what_analysis_needs() {
+    use crate::store::folders::FolderRole;
     let mut fixture = fixture();
     let (inbox, archive) = (fixture.inbox, fixture.archive);
+    let role = [("Archive".to_owned(), FolderRole::Archive)];
+    fixture.store.assign_folder_roles("a", &role).expect("role");
     let wanted = cache(&mut fixture, inbox, 1, false, 1_000);
-    cache(&mut fixture, inbox, 2, true, 1_000);
-    cache(&mut fixture, inbox, 3, false, 10);
+    let read = cache(&mut fixture, inbox, 2, true, 900);
+    let old = cache(&mut fixture, inbox, 3, false, 400);
+    cache(&mut fixture, inbox, 5, false, 10);
     cache(&mut fixture, archive, 4, false, 1_000);
+    let since = Since {
+        current: 500,
+        first: 100,
+    };
     let found = fixture
         .store
-        .analysis_pending(&accounts(), 1, 500, 100)
+        .analysis_pending(&readers(), 1, since, 100)
         .expect("pending");
-    assert_eq!(found.len(), 1);
-    assert_eq!(found[0].id, wanted);
+    let ids: Vec<_> = found.iter().map(|input| input.id).collect();
+    assert_eq!(ids, [wanted]);
     assert_eq!(found[0].account, "a");
     assert_eq!(found[0].subject, "Subject 1");
     assert!(
@@ -164,6 +187,19 @@ fn only_unread_recent_inbox_mail_waits_and_it_carries_what_analysis_needs() {
     assert_eq!(found[0].to, ["reader@example.test"]);
     assert_eq!(found[0].authored, Some(1_793_779_200 + 7200 - 3600 - 3600));
     assert_eq!(found[0].received_at, 1_000);
+    let older = |fixture: &Fixture| -> Vec<i64> {
+        let older = fixture.store.older_pending(&accounts(), 1, since, 100);
+        let older = older.expect("older mail");
+        older.into_iter().map(|older| older.id).collect()
+    };
+    assert_eq!(older(&fixture), [read, old]);
+    let known = fixture.store.analysis_inputs(&readers(), &[old]);
+    assert_eq!(known.expect("message")[0].subject, "Subject 3");
+    fixture
+        .store
+        .pass_over(&[read], 1, "{}")
+        .expect("nothing wanted");
+    assert_eq!(older(&fixture), [old]);
 }
 
 #[test]
@@ -380,28 +416,30 @@ fn new_mail_is_what_arrived_after_a_baseline_and_is_still_unread_in_the_inbox() 
 }
 
 #[test]
-fn mail_in_a_folder_of_ones_own_is_news_only_once_the_folder_is_known() {
-    use crate::store::folders::FolderRole;
+fn mail_in_a_folder_of_ones_own_is_news_if_it_needs_attention() {
     let mut fixture = fixture();
     let (inbox, own) = (fixture.inbox, fixture.archive);
-    let first = cache(&mut fixture, inbox, 1, false, 1_000);
-    let news = |fixture: &Fixture, after| {
-        let found = fixture.store.new_mail("a", Some(after), 0, 100);
-        let (_, mail) = found.expect("new mail");
-        mail.into_iter().map(|item| item.id).collect::<Vec<_>>()
+    let ids = [
+        cache(&mut fixture, own, 1, false, 2_000),
+        cache(&mut fixture, own, 2, false, 2_000),
+        cache(&mut fixture, own, 3, true, 2_000),
+        cache(&mut fixture, own, 4, false, 1_000),
+        cache(&mut fixture, inbox, 5, false, 2_000),
+    ];
+    let (_, mail) = fixture.store.new_mail("a", Some(0), 0, 100).expect("mail");
+    let inbox_only: Vec<_> = mail.iter().map(|mail| mail.id).collect();
+    assert_eq!(inbox_only, [ids[4]]);
+    for id in [ids[0], ids[2], ids[3], ids[4]] {
+        give_priority(&mut fixture, id, 9_000);
+    }
+    let worth = |now| {
+        let mail = fixture.store.worth_announcing(&ids, 1_500, now);
+        let mail = mail.expect("mail").into_iter();
+        mail.map(|(account, mail)| (account, mail.id))
+            .collect::<Vec<_>>()
     };
-    let known = cache(&mut fixture, own, 2, false, 2_000);
-    assert_eq!(news(&fixture, first), [0; 0], "the first look at a folder");
-    let new = cache(&mut fixture, own, 3, false, 3_000);
-    assert_eq!(news(&fixture, known), [new]);
-    let name = fixture.store.folders(&["a".into()]).expect("folders");
-    let name = name.into_iter().find(|folder| folder.id == own);
-    let name = name.expect("the folder").name;
-    fixture
-        .store
-        .assign_folder_roles("a", &[(name, FolderRole::Junk)])
-        .expect("role");
-    assert_eq!(news(&fixture, known), [0; 0], "spam is no news");
+    assert_eq!(worth(3_000), [("a".to_owned(), ids[0])]);
+    assert_eq!(worth(9_000), []);
 }
 
 fn correction(message: i64) -> CorrectDeadline {
@@ -514,8 +552,123 @@ fn invalid_limits_are_refused() {
     assert!(
         fixture
             .store
-            .analysis_pending(&accounts(), 1, 0, 0)
+            .analysis_pending(&readers(), 1, ALL, 0)
             .is_err()
     );
     assert!(fixture.store.priority_items(&accounts(), 0, 0).is_err());
+}
+
+/// What is known about the last of these messages, all from one website and each a day later.
+fn standing(folder: Option<&str>, mail: &[(&str, &str)]) -> Option<Standing> {
+    const DAY: i64 = 24 * 3600;
+    let mut fixture = fixture();
+    let store = &mut fixture.store;
+    let folder = folder.map_or(fixture.inbox, |name| {
+        let folder = store.ensure_folder("a", name, false).expect("folder").id;
+        let validity = NonZeroU32::new(42).expect("namespace");
+        store.select_folder("a", folder, validity).expect("UIDs");
+        folder
+    });
+    let mut last = 0;
+    for (uid, (headers, text)) in (1..).zip(mail) {
+        let place = Membership {
+            folder,
+            uid_validity: NonZeroU32::new(42).expect("namespace"),
+            uid: NonZeroU32::new(uid).expect("UID"),
+            flags: Flags::default(),
+        };
+        let raw = format!(
+            "From: Forge <forge@example.test>\r\nTo: reader@example.test\r\nMessage-ID: <{uid}@example.test>\r\n{headers}\r\n\r\n{text}\r\n"
+        );
+        last = store
+            .cache_message("a", place, i64::from(uid) * DAY, None, raw.as_bytes())
+            .expect("message");
+    }
+    let pending = store.analysis_pending(&readers(), 1, ALL, 100);
+    let mut pending = pending.expect("pending").into_iter();
+    pending
+        .find(|input| input.id == last)
+        .map(|input| input.standing)
+}
+
+#[test]
+fn a_conversation_is_for_the_reader_only_where_it_says_so() {
+    const TALK: &str = "List-Id: acme/api <api.forge.example>\r\nX-GitLab-Issue-ID: 7\r\nReferences: <1@example.test>\r\nIn-Reply-To: <1@example.test>";
+    let given = "List-Id: acme/api <api.forge.example>\r\nX-GitLab-Issue-ID: 7\r\nX-GitLab-NotificationReason: assigned";
+    let conversation = |personal| Some(Standing::Conversation(personal));
+    let last = |mail: &[(&str, &str)]| standing(Some("Forge"), mail);
+    assert_eq!(last(&[(TALK, "I see it too.")]), conversation(None));
+    assert_eq!(
+        last(&[(given, "Please look.")]),
+        conversation(Some(Personal::Assigned))
+    );
+    // What others say about what was given to the reader is for them too.
+    assert_eq!(
+        last(&[(given, "Please look."), (TALK, "I see it too.")]),
+        conversation(Some(Personal::Answered))
+    );
+    let called = format!("{TALK}\r\nX-GitHub-Recipient: ada\r\nX-GitHub-Reason: subscribed");
+    assert_eq!(
+        last(&[(&called, "What do you think, @ada?")]),
+        conversation(Some(Personal::Mentioned))
+    );
+    assert_eq!(
+        last(&[(TALK, "Thanks!\r\n\r\nOn Monday Ada Rossi wrote:\r\n> Hello")]),
+        conversation(None),
+        "only what is new counts"
+    );
+    assert_eq!(
+        standing(Some("Sent"), &[("", "Hello")]),
+        Some(Standing::Ordinary)
+    );
+}
+
+#[test]
+fn an_event_is_compared_with_what_its_sender_wrote_before() {
+    const FAILED: (&str, &str) = (
+        "Auto-Submitted: auto-generated\r\nSubject: Failed pipeline",
+        "It failed.",
+    );
+    let quiet = (
+        "Auto-Submitted: auto-generated\r\nSubject: Weekly digest",
+        "",
+    );
+    let mut mail = vec![quiet; 40];
+    mail.push(FAILED);
+    assert_eq!(
+        standing(None, &mail),
+        Some(Standing::Event(History::Unusual {
+            bad: true,
+            mailing: false
+        }))
+    );
+    mail.push(FAILED);
+    assert_eq!(standing(None, &mail), Some(Standing::Event(History::Usual)));
+}
+
+#[test]
+fn mail_is_judged_again_once_there_is_something_to_compare_it_with() {
+    let mut f = fixture();
+    let inbox = f.inbox;
+    let id = cache(&mut f, inbox, 1, false, 100);
+    give_priority(&mut f, id, 1_000);
+    assert_eq!(pending(&f, 1), [0; 0]);
+    let mut pass = crate::store::backfill::Pass {
+        uid_validity: 42,
+        context: [0; 32],
+        cap_days: None,
+        next_before: Some(1),
+        total: Some(1),
+        reviewed: 1,
+        finished_at: None,
+        covered: 2,
+    };
+    f.store.save_backfill("a", inbox, &pass).expect("under way");
+    assert_eq!(pending(&f, 1), [0; 0]);
+    pass.finished_at = Some(5);
+    f.store.save_backfill("a", inbox, &pass).expect("finished");
+    assert_eq!(pending(&f, 1), [id]);
+    give_priority(&mut f, id, 1_000);
+    f.store.save_backfill("a", inbox, &pass).expect("again");
+    assert_eq!(pending(&f, 1), [0; 0], "once is enough");
 }

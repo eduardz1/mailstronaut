@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 pub use deadline::Deadline;
 
 /// Bumped whenever these rules change meaning, so results can be told apart.
-pub const POLICY_VERSION: u32 = 6;
+pub const POLICY_VERSION: u32 = 7;
 /// How far a Date header may differ from server receipt and still be believed.
 const MAX_DATE_DISCREPANCY: i64 = 48 * 3600;
 const HOUR: i64 = 3600;
@@ -26,6 +26,11 @@ const HOUR: i64 = 3600;
 /// surer for mail that was sent to a list of people.
 const ATTENTION: f32 = 0.58;
 const BULK_ATTENTION: f32 = 0.82;
+/// How sure it has to be when a mailing that is unusual uses words for something bad. Offers with
+/// such words came to 0.38 at most, and what was refused, cancelled or stops working to 0.49 and more.
+const BAD_NEWS: f32 = 0.45;
+/// How sure it has to be before a reason is told that nothing else speaks for.
+const TOLD: f32 = BAD_NEWS;
 /// How much it counts that the reader has written to the sender before, and that the message
 /// states a day which is still ahead.
 const KNOWN_SENDER: f32 = 0.15;
@@ -54,6 +59,42 @@ pub enum Reason {
     BulkMail,
     /// Its deadline had already passed when it arrived.
     AlreadyExpired,
+    /// A rule of the reader says so.
+    Rule,
+    /// Something was given to the reader to do.
+    Assigned,
+    /// The reader's review is asked for.
+    ReviewAsked,
+    /// The text names the reader.
+    Mentioned,
+    /// It answers what the reader wrote, opened or was given.
+    Answered,
+    /// It went to a list and to the reader by themselves.
+    Addressed,
+    /// Nothing like it came from this sender for long.
+    Unusual,
+    /// Its like keeps coming from this sender.
+    Usual,
+}
+
+/// What is known about a message besides its text.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Standing {
+    /// It needs attention for this reason, whatever it says.
+    Wanted(Reason),
+    /// It never needs any: the reader wrote it, a rule says so, or others talk to each other.
+    Unwanted,
+    /// A program tells of something unusual, and maybe says itself that it is bad.
+    Unusual {
+        /// It is bad.
+        bad: bool,
+        /// It went to many, as offers do.
+        mailing: bool,
+    },
+    /// A program tells of what it always tells.
+    Usual,
+    /// Its text decides.
+    Open,
 }
 
 /// What analysis could do with this message.
@@ -89,6 +130,8 @@ pub struct Input<'a> {
     pub automated: bool,
     /// Whether the reader has written to its sender.
     pub known_sender: bool,
+    /// What is known about it besides its text.
+    pub standing: Standing,
     /// The local model's opinion, if a model is installed.
     pub judged: Option<Judged>,
     /// The Date header, which the author controls.
@@ -166,23 +209,37 @@ pub fn authored(subject: &str, body: &str) -> String {
     text
 }
 
+/// Whether the text states a day that is still ahead at this moment.
+#[must_use]
+pub fn states_deadline(input: &Input<'_>, now: i64) -> bool {
+    input.body.is_some_and(|body| {
+        let deadlines = deadline::constraints(body, anchor(input).0);
+        (deadlines.iter()).any(|deadline| deadline.ends_at.is_some_and(|ends| ends > now))
+    })
+}
+
+/// Whether to say that it asks for something, or that something may need fixing.
+fn told(input: &Input<'_>, action: bool, worded: bool) -> (bool, bool) {
+    if matches!(input.standing, Standing::Unusual { bad: true, .. }) {
+        return (false, true);
+    }
+    // Of two small numbers one is larger as well, and that is no reason.
+    let sure = (input.judged).is_some_and(|judged| judged.task + judged.alert >= TOLD);
+    (action && (worded || sure), !action && sure)
+}
+
 /// Analyze one message. The same input always gives the same result.
 #[must_use]
 pub fn analyze(input: &Input<'_>) -> Analysis {
     let Some(body) = input.body else {
-        return Analysis {
-            policy: POLICY_VERSION,
-            status: Status::Unsupported,
-            priority: false,
-            reasons: Vec::new(),
-            expires_at: None,
-            deadlines: Vec::new(),
-            anchor_assumed: false,
-        };
+        return UNSUPPORTED;
     };
     let text = authored(input.subject, body);
     let (moment, anchor_assumed) = anchor(input);
     let mut reasons = Vec::new();
+    if let Standing::Wanted(reason) = input.standing {
+        reasons.push(reason);
+    }
     let no_action = NO_ACTION.is_match(&text);
     if no_action {
         reasons.push(Reason::NoActionNeeded);
@@ -208,7 +265,7 @@ pub fn analyze(input: &Input<'_>) -> Analysis {
     let action = input
         .judged
         .map_or(worded, |judged| judged.task >= judged.alert);
-    let problem = !action && input.judged.is_some();
+    let (asks, problem) = told(input, action, worded);
     let urgent = URGENT.is_match(&text);
     // Dates mean authorship, but already-expired requests cannot get a fresh TTL.
     let accepted = deadlines
@@ -223,37 +280,42 @@ pub fn analyze(input: &Input<'_>) -> Analysis {
                 .is_some_and(|ends| ends <= input.received_at)
         });
     for (found, reason) in [
-        (action, Reason::ActionRequested),
+        (asks, Reason::ActionRequested),
         (problem, Reason::Problem),
         (urgent, Reason::Urgent),
         (accepted.is_some(), Reason::Deadline),
         (expired, Reason::AlreadyExpired),
+        (
+            matches!(input.standing, Standing::Unusual { .. }),
+            Reason::Unusual,
+        ),
+        (input.standing == Standing::Usual, Reason::Usual),
     ] {
         if found {
             reasons.push(reason);
         }
     }
-    let wanted = match input.judged {
-        Some(judged) => {
-            let mut score = judged.task + judged.alert;
-            for (found, weight) in [
-                (input.known_sender, KNOWN_SENDER),
-                (accepted.is_some(), STATED_DEADLINE),
-                (accepted.is_some() && worded && !bulk, WORDED_REQUEST),
-            ] {
-                if found {
-                    score += weight;
-                }
-            }
-            score >= if bulk { BULK_ATTENTION } else { ATTENTION }
-        }
-        // A pattern in a mailing says little, and one in mail to others hardly more.
-        None if bulk => false,
-        None if accepted.is_some() => input.direct || action,
-        None => action && input.direct,
+    let by_text = || {
+        let asks = Asks {
+            bulk,
+            action,
+            worded,
+            deadline: accepted.is_some(),
+        };
+        is_wanted(input, asks)
     };
-    let expires_at = (wanted && !no_action && !expired)
-        .then(|| accepted.unwrap_or_else(|| input.received_at + lifetime(input, bulk, urgent)));
+    let by_rule = input.standing == Standing::Wanted(Reason::Rule);
+    let wanted = match input.standing {
+        Standing::Wanted(_) => true,
+        Standing::Unwanted => false,
+        Standing::Unusual { bad, mailing } => is_news(bad, mailing, input.judged) || by_text(),
+        Standing::Usual => accepted.is_some() && by_text(),
+        Standing::Open => by_text(),
+    };
+    let personal = matches!(input.standing, Standing::Wanted(_));
+    let expires_at = (wanted && (by_rule || !no_action && !expired)).then(|| {
+        accepted.unwrap_or_else(|| input.received_at + lifetime(input, bulk && !personal, urgent))
+    });
     Analysis {
         policy: POLICY_VERSION,
         status: if input.judged.is_some() {
@@ -270,6 +332,73 @@ pub fn analyze(input: &Input<'_>) -> Analysis {
             .collect(),
         anchor_assumed,
     }
+}
+
+/// Nothing is inferred from what cannot be read.
+const UNSUPPORTED: Analysis = Analysis {
+    policy: POLICY_VERSION,
+    status: Status::Unsupported,
+    priority: false,
+    reasons: Vec::new(),
+    expires_at: None,
+    deadlines: Vec::new(),
+    anchor_assumed: false,
+};
+
+/// What the text of a message says.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Each is found on its own and none excludes another."
+)]
+#[derive(Clone, Copy)]
+struct Asks {
+    /// It looks like a mailing.
+    bulk: bool,
+    /// It wants something of the reader.
+    action: bool,
+    /// It says so in as many words.
+    worded: bool,
+    /// It states a day that is still ahead.
+    deadline: bool,
+}
+
+/// Whether the text alone makes a message need attention.
+fn is_wanted(input: &Input<'_>, asks: Asks) -> bool {
+    match input.judged {
+        Some(judged) => {
+            let mut score = judged.task + judged.alert;
+            for (found, weight) in [
+                (input.known_sender, KNOWN_SENDER),
+                (asks.deadline, STATED_DEADLINE),
+                (asks.deadline && asks.worded && !asks.bulk, WORDED_REQUEST),
+            ] {
+                if found {
+                    score += weight;
+                }
+            }
+            let needed = if asks.bulk { BULK_ATTENTION } else { ATTENTION };
+            score >= needed
+        }
+        // A pattern in a mailing says little, and one in mail to others hardly more.
+        None if asks.bulk => false,
+        None if asks.deadline => input.direct || asks.action,
+        None => asks.action && input.direct,
+    }
+}
+
+/// Whether something unusual that a program tells of is bad enough to be shown. A failed job says
+/// so in a few words of its own, which the model has never seen. The words of an offer can sound
+/// just as bad, and the model tells those apart.
+fn is_news(bad: bool, mailing: bool, judged: Option<Judged>) -> bool {
+    judged.map_or(bad, |judged| {
+        if !bad {
+            judged.alert >= ATTENTION
+        } else if mailing {
+            judged.task + judged.alert >= BAD_NEWS
+        } else {
+            true
+        }
+    })
 }
 
 /// How long a message without a deadline keeps its place. People wait longer for an answer

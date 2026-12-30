@@ -116,31 +116,59 @@ pub fn folder_roles(
         .collect()
 }
 
+/// The start of the names beside the account's standard folders, which some servers keep inside the
+/// inbox.
+fn beside(folders: &[imap::Folder], roles: &[(String, FolderRole)]) -> String {
+    [FolderRole::Sent, FolderRole::Trash, FolderRole::Drafts]
+        .into_iter()
+        .find_map(|role| {
+            let (name, _) = roles.iter().find(|(_, assigned)| *assigned == role)?;
+            let delimiter = folders
+                .iter()
+                .find(|folder| folder.wire_name == *name)?
+                .delimiter
+                .as_deref()
+                .filter(|delimiter| !delimiter.is_empty())?;
+            name.rfind(delimiter)
+                .map(|end| name[..end + delimiter.len()].to_owned())
+        })
+        // Gmail keeps its own there, and nobody else can.
+        .filter(|start| !start.starts_with("[G"))
+        .unwrap_or_default()
+}
+
 /// Name for a new Archive folder: the configured one, else beside the account's other standard
-/// folders, which some servers keep inside the inbox.
+/// folders.
 #[must_use]
 pub fn archive_name(
     folders: &[imap::Folder],
     roles: &[(String, FolderRole)],
     overrides: &mailstronaut_config::Folders,
 ) -> String {
-    overrides.archive.clone().unwrap_or_else(|| {
-        let container = [FolderRole::Sent, FolderRole::Trash, FolderRole::Drafts]
-            .into_iter()
-            .find_map(|role| {
-                let (name, _) = roles.iter().find(|(_, assigned)| *assigned == role)?;
-                let delimiter = folders
-                    .iter()
-                    .find(|folder| folder.wire_name == *name)?
-                    .delimiter
-                    .as_deref()
-                    .filter(|delimiter| !delimiter.is_empty())?;
-                name.rfind(delimiter)
-                    .map(|end| &name[..end + delimiter.len()])
-            })
-            .unwrap_or_default();
-        format!("{container}Archive")
-    })
+    let named = overrides.archive.clone();
+    named.unwrap_or_else(|| format!("{}Archive", beside(folders, roles)))
+}
+
+/// Create a folder with a name for people, and return the one the server lists it by. One that
+/// is there already does as well.
+///
+/// # Errors
+/// Returns transport failures, and a refusal if the server has no such folder afterwards.
+pub async fn create(
+    connection: &mut Connection,
+    shown: &str,
+    overrides: &mailstronaut_config::Folders,
+    cancel: &CancellationToken,
+) -> Result<String, Error> {
+    let folders = connection.folders(cancel).await?;
+    let start = beside(&folders, &folder_roles(&folders, overrides));
+    let name = format!("{start}{}", imap::wire_name(shown));
+    connection.create_folder(&name, cancel).await?;
+    let folders = connection.folders(cancel).await?;
+    let mut created = folders.into_iter().map(|folder| folder.wire_name);
+    created
+        .find(|known| *known == name)
+        .ok_or_else(|| imap::Error::Refused.into())
 }
 
 /// A folder whose mail is kept up to date.

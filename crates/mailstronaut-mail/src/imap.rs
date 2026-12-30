@@ -30,7 +30,7 @@ mod idle;
 pub use idle::{Position, Wake};
 
 mod names;
-pub use names::display_name;
+pub use names::{display_name, wire_name};
 
 mod status;
 pub use status::Glance;

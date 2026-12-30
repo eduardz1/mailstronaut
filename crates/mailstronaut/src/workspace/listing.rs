@@ -8,12 +8,12 @@ use mailstronaut_core::store::{
     mailbox::Cursor,
 };
 use mailstronaut_search::excerpt::BodyExcerpt;
-use std::{collections::HashMap, rc::Rc, sync::Arc, time::Duration};
+use std::{collections::HashMap, rc::Rc, time::Duration};
 
 use page::{ListPage, Request, Until};
 
-use super::{View, Workspace, selection::all::grouped};
-use crate::notices::say;
+use super::{View, Workspace};
+use crate::{notices::say, numbers::grouped};
 
 pub(super) mod page;
 
@@ -72,10 +72,13 @@ impl Workspace {
         let mut changed = engine.changes();
         self.meaning = Some(engine);
         cx.spawn_in(window, async move |this, cx| {
-            // Only Settings shows this, and a number that races upwards helps nobody.
+            // Outside Settings a number that races upwards helps nobody.
+            let mut last = (false, None);
             while changed.changed().await.is_ok() {
                 let shown = this.update(cx, |this, cx| {
-                    if this.view != View::Mail {
+                    let now = this.reading_shown();
+                    if this.view != View::Mail || now != last {
+                        last = now;
                         cx.notify();
                     }
                 });
@@ -86,10 +89,6 @@ impl Workspace {
             }
         })
         .detach();
-    }
-
-    pub(super) fn local_model(&self) -> Option<Arc<crate::local_model::LocalModel>> {
-        crate::local_model::LocalModel::installed(self.runtime.handle())
     }
 
     pub(super) fn start_search(&mut self, window: &Window, cx: &Context<Self>) {
@@ -182,6 +181,7 @@ impl Workspace {
                 return self.show_inbox(window, cx);
             }
         }
+        self.check_rules(cx);
         self.name_search(window, cx);
         self.sync.unfetched = unfetched;
         let (unfetched, fetching) = self.awaited(cx);
@@ -238,7 +238,7 @@ impl Workspace {
                 list.set_selected_indices(all, window, cx);
             });
             if self.browse.more {
-                let first = grouped(count);
+                let first = grouped(count as u64);
                 let text = format!("Only the first {first} conversations are selected.");
                 say(text, window, cx);
             }
@@ -304,7 +304,7 @@ impl Workspace {
                     boundary: self.browse.after,
                     all: self.browse.all,
                 },
-                priority: self.priority.as_ref().map(|_| self.shows_priority()),
+                priority: self.judges.then(|| self.shows_priority()),
                 show_all,
                 previous,
                 cancel,
@@ -441,11 +441,9 @@ impl Workspace {
         })
     }
 
-    pub(super) fn wake_cache_indexes(&self) {
+    pub(super) fn wake_cache_indexes(&self, cx: &gpui::App) {
         self.indexes.wake();
-        if let Some(priority) = &self.priority {
-            priority.wake();
-        }
+        self.sync_session.read(cx).judge();
     }
 
     /// Forget the search and its filters. The caller refreshes the list.

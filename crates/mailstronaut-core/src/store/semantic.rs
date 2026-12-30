@@ -8,12 +8,27 @@ use super::{
     browse::{Scope, SearchFilter},
     search::SENDER_TEXT,
 };
-use rusqlite::params;
+use rusqlite::{OptionalExtension as _, params};
 use std::collections::BTreeMap;
 
 /// Change this when the readable source projection changes; combine with model policy.
 pub const PROJECTION_REVISION: &str = "readable-subject-body-16k-v2";
 const TEXT_BYTES: usize = 16 * 1024;
+/// So many older messages take the model a few minutes, which needs no question.
+const FEW: i64 = 1000;
+
+/// What becomes of mail that is not recent. A large mailbox keeps the model busy for hours, and
+/// that is for the reader to decide.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Older {
+    /// It is read like all other mail.
+    #[default]
+    Read,
+    /// There is much of it, and the reader was not asked yet.
+    Ask,
+    /// The reader does not want it, or it is still being fetched.
+    Wait,
+}
 
 /// Readable content for one inference job, without opening/marking it Seen.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -42,19 +57,65 @@ pub struct Batch {
     pub items: Vec<Item>,
     /// Acknowledge these changes only once their embeddings are stored.
     pub changes: Vec<i64>,
-    /// All queued changes, including this batch.
+    /// All changes that are to be read, including this batch, as far as this is known.
     pub queued: u64,
+    /// Older messages that are not read for now.
+    pub waiting: u64,
+    /// Why they wait, if they do.
+    pub older: Older,
 }
 
 impl Store {
-    /// Read a small embedding batch, newest mail first, without consuming any work.
+    /// Whether the model may read all older mail.
+    /// # Errors
+    /// Reports storage failures.
+    pub fn want_older(&self, yes: bool) -> Result<(), Error> {
+        self.connection.execute(
+            "INSERT OR REPLACE INTO older_wanted(only,yes) VALUES(0,?1)",
+            [yes],
+        )?;
+        Ok(())
+    }
+
+    /// What to do with mail that was received before this moment.
+    fn older(&self, recent: i64) -> Result<Older, Error> {
+        let answer = self
+            .connection
+            .prepare_cached("SELECT yes FROM older_wanted")?
+            .query_row([], |row| row.get(0))
+            .optional()?;
+        if let Some(yes) = answer {
+            return Ok(if yes { Older::Read } else { Older::Wait });
+        }
+        let (fetching, count): (bool, i64) = self
+            .connection
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM backfill WHERE fetched=0),
+                 (SELECT COUNT(*) FROM (SELECT 1 FROM semantic_pending q JOIN messages o ON o.id=q.message_id
+                  WHERE o.received_at<?1 LIMIT ?2))",
+            )?
+            .query_row(params![recent, FEW + 1], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })?;
+        Ok(match (fetching, count > FEW) {
+            // How much there is will only be known when all of it is here.
+            (true, _) => Older::Wait,
+            (false, true) => Older::Ask,
+            (false, false) => Older::Read,
+        })
+    }
+
+    /// Read a small embedding batch, newest mail first, without consuming any work. Mail that was
+    /// received before `recent` may have to wait.
     /// # Errors
     /// Rejects a size outside 1..=32 and reports storage failures.
-    pub fn semantic_pending(&self, limit: u32) -> Result<Batch, Error> {
+    pub fn semantic_pending(&self, limit: u32, recent: i64) -> Result<Batch, Error> {
         if !(1..=32).contains(&limit) {
             return Err(Error::InvalidInput);
         }
-        let queued: i64 =
+        let older = self.older(recent)?;
+        let from = (older != Older::Read).then_some(recent);
+        let all: i64 =
             self.connection
                 .query_row("SELECT COUNT(*) FROM semantic_pending", [], |row| {
                     row.get(0)
@@ -67,15 +128,16 @@ impl Store {
          OR COALESCE(json_extract(m.metadata,'$.status.headers_truncated'),0)
          FROM (SELECT q.seq,q.message_id,o.received_at FROM semantic_pending q
           LEFT JOIN messages o ON o.id=q.message_id
+          WHERE ?2 IS NULL OR o.id IS NULL OR o.received_at>=?2
           ORDER BY o.received_at DESC NULLS FIRST,q.seq DESC LIMIT ?1) p
          LEFT JOIN messages m ON m.id=p.message_id
          LEFT JOIN message_search f ON f.rowid=p.message_id AND m.omitted IS NULL
          AND COALESCE(json_extract(m.metadata,'$.status.encrypted_unsupported'),0)=0
          ORDER BY p.received_at DESC NULLS FIRST,p.seq DESC",
         )?;
-        let mut rows = query.query([limit])?;
+        let mut rows = query.query(params![limit, from])?;
         let mut batch = Batch {
-            queued: u64::try_from(queued).unwrap_or_default(),
+            older,
             ..Batch::default()
         };
         while let Some(row) = rows.next()? {
@@ -100,6 +162,12 @@ impl Store {
                 source,
             });
         }
+        let all = u64::try_from(all).unwrap_or_default();
+        batch.queued = match older {
+            Older::Read => all,
+            Older::Ask | Older::Wait => batch.items.len() as u64,
+        };
+        batch.waiting = all - batch.queued;
         Ok(batch)
     }
 

@@ -43,6 +43,7 @@ impl Workspace {
             starred: false,
             files: false,
             expires_at: None,
+            source: None,
         })
         .collect();
         if let Some(row) = rows.first().cloned() {

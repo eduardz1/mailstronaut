@@ -19,17 +19,21 @@ pub mod drafts;
 pub mod events;
 pub mod flags;
 pub mod folders;
+pub mod history;
 pub mod images;
 pub mod mailbox;
 pub mod moves;
 pub mod outbox;
 pub mod people;
+pub mod personal;
 pub mod reminders;
 pub mod retention;
 pub mod search;
 pub mod semantic;
+pub mod sorting;
 
 mod blobs;
+mod kinds;
 mod schema;
 
 use blobs::{blob_start, read_blob, write_blob};

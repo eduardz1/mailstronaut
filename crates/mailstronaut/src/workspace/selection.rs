@@ -1,7 +1,7 @@
 //! Acting on conversations of the list: one, or several chosen together.
 
-pub(super) mod all;
-mod moving;
+mod all;
+pub(super) mod moving;
 
 use gpui::assets::IconName as AssetIcon;
 use gpui::base::StyledExt as _;
@@ -21,9 +21,12 @@ use mailstronaut_core::{
 };
 use mailstronaut_mail::imap::FlagChange;
 
-use self::all::grouped;
 use super::{View, Workspace};
-use crate::mailbox::{Row, RowAction};
+use crate::numbers::grouped;
+use crate::{
+    mailbox::{Row, RowAction},
+    rules::editor::Start,
+};
 
 /// How much of a conversation a mark is for.
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -71,7 +74,7 @@ fn conversations(count: usize) -> String {
     if count == 1 {
         "1 conversation".into()
     } else {
-        format!("{} conversations", grouped(count))
+        format!("{} conversations", grouped(count as u64))
     }
 }
 
@@ -277,6 +280,10 @@ impl Workspace {
             }
             RowAction::Move(role) => self.move_to_role(rows, role, window, cx),
             RowAction::Judge => self.judge(rows, window, cx),
+            RowAction::Sort => {
+                let start = Start::Message(row.id, None);
+                self.edit_rule(&row.account, start, window, cx);
+            }
         }
     }
 
@@ -369,7 +376,7 @@ impl Workspace {
                 .with_size(gpui::component::Size::Medium)
                 .content(
                     div().flex_1().min_w_0().child(
-                        Label::new(format!("{} selected", grouped(rows.len())))
+                        Label::new(format!("{} selected", grouped(rows.len() as u64)))
                             .text_sm()
                             .font_semibold()
                             .truncate(),

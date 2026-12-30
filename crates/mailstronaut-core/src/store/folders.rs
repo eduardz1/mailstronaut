@@ -39,6 +39,25 @@ impl Folder {
     }
 }
 
+/// The folder that a rule means with a name: as it is shown, as the server knows it, or its purpose.
+/// Nothing is sorted into the inbox, or where the user's own mail is.
+pub fn meant<'a>(
+    folders: impl Iterator<Item = &'a Folder> + Clone,
+    wanted: &str,
+) -> Option<&'a Folder> {
+    let own = |folder: &&Folder| {
+        folder.inbox || matches!(folder.role, Some(FolderRole::Sent | FolderRole::Drafts))
+    };
+    let mut folders = folders.filter(|folder| !own(folder));
+    let role = |folder: &Folder| folder.role.map(FolderRole::as_str);
+    let mut rest = folders.clone();
+    folders
+        .find(|folder| folder.name == wanted || folder_title(&folder.name) == wanted)
+        .or_else(|| {
+            rest.find(|folder| role(folder).is_some_and(|role| role.eq_ignore_ascii_case(wanted)))
+        })
+}
+
 /// The name of one of Gmail's own folders, without the container it keeps them in.
 fn gmail_folder(name: &str) -> Option<&str> {
     ["[Gmail]/", "[Google Mail]/"]
@@ -178,7 +197,7 @@ impl Store {
             )?;
             tx.execute("UPDATE pending_operations SET state='conflict' WHERE account_id=?1 AND folder_id=?2 AND state IN ('pending', 'submitted', 'failed')", params![account, folder])?;
             tx.execute(
-                "UPDATE folders SET uidvalidity=?3 WHERE account_id=?1 AND id=?2",
+                "UPDATE folders SET uidvalidity=?3,sorted_from=NULL WHERE account_id=?1 AND id=?2",
                 params![account, folder, validity.get()],
             )?;
         }

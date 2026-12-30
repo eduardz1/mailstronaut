@@ -11,8 +11,8 @@ use gpui::component::{
 };
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _,
+    ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _, Subscription,
+    Window, div, prelude::FluentBuilder as _,
 };
 use mailstronaut_config::{Account, Auth, Config};
 use mailstronaut_core::{
@@ -22,11 +22,15 @@ use mailstronaut_core::{
 use tokio::{runtime::Runtime, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
 
-use crate::account_actions::{self, Access};
+use crate::{
+    account_actions::{self, Access},
+    rules::list,
+};
 
 pub enum Event {
     CheckMail,
     CacheEvicted,
+    Rules(list::Event),
 }
 
 enum Outcome {
@@ -48,6 +52,8 @@ pub struct AccountPane {
     login: Entity<InputState>,
     smtp_login: Entity<InputState>,
     preferences: Entity<crate::preferences::Preferences>,
+    pub rules: Entity<list::List>,
+    _rules: Subscription,
     cancel: CancellationToken,
     busy: bool,
     status: String,
@@ -104,7 +110,23 @@ impl AccountPane {
         for input in [&password, &smtp_password] {
             cx.observe(input, |_, _, cx| cx.notify()).detach();
         }
+        let zone = crate::mailbox::dates::local_zone(config.time_zone.as_deref());
+        let rules = cx.new(|cx| {
+            list::List::new(
+                account.clone(),
+                zone,
+                store.clone(),
+                runtime.clone(),
+                preferences.clone(),
+                cx,
+            )
+        });
+        let events = cx.subscribe(&rules, |_, _, event: &list::Event, cx| {
+            cx.emit(Event::Rules(*event));
+        });
         Self {
+            rules,
+            _rules: events,
             config,
             account,
             store,
@@ -122,12 +144,19 @@ impl AccountPane {
         }
     }
 
-    /// Whether this is the page of the account, with every detail as it is.
+    /// Whether this is the page of the account, with every detail as it is but its rules.
     pub fn shows(&self, account: &Account) -> bool {
-        self.account == *account
+        let mut same = self.account.clone();
+        same.rules.clone_from(&account.rules);
+        same == *account
     }
 
-    pub fn configure(&mut self, config: Arc<Config>, cx: &mut Context<Self>) {
+    pub fn configure(&mut self, config: Arc<Config>, account: Account, cx: &mut Context<Self>) {
+        let zone = crate::mailbox::dates::local_zone(config.time_zone.as_deref());
+        self.rules.update(cx, |rules, cx| {
+            rules.configure(account.clone(), zone, cx);
+        });
+        self.account = account;
         self.config = config;
         cx.notify();
     }
@@ -350,22 +379,20 @@ impl AccountPane {
                         ]),
                     ),
             )
+            .group(list::List::group(&view.read(cx).rules, cx))
     }
 }
 
 impl AccountPane {
     fn save_logins(&self, window: &Window, cx: &mut Context<Self>) {
-        let incoming = self.login.read(cx).value().trim().to_owned();
-        let outgoing = self.smtp_login.read(cx).value().trim().to_owned();
+        let text = |field: &Entity<InputState>| field.read(cx).value().trim().to_owned();
+        let outgoing = Some(text(&self.smtp_login)).filter(|login| !login.is_empty());
+        let mut changes = serde_json::Map::new();
+        changes.insert("userName".into(), text(&self.login).into());
+        changes.insert("smtpUserName".into(), outgoing.into());
         let id = self.account.id.clone();
         self.preferences.update(cx, |preferences, cx| {
-            preferences.save_logins(
-                id,
-                incoming,
-                (!outgoing.is_empty()).then_some(outgoing),
-                window,
-                cx,
-            );
+            preferences.change_account(id, changes, window, cx);
         });
     }
 }
