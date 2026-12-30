@@ -6,7 +6,10 @@
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -14,7 +17,7 @@ use mailstronaut_core::{
     mime::prose,
     store::{
         browse::{Scope, SearchFilter},
-        semantic::{Item, PROJECTION_REVISION},
+        semantic::{Item, Older, PROJECTION_REVISION},
     },
     worker::Handle,
 };
@@ -25,7 +28,7 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-use crate::local_model::LocalModel;
+use crate::{local_model::LocalModel, numbers::grouped};
 
 const BATCH: u32 = 8;
 /// More than the model's windows hold together, in any language.
@@ -41,12 +44,54 @@ const BETWEEN_BATCHES: Duration = Duration::from_millis(20);
 /// Another window may just be closing the index.
 const TO_OPEN: Duration = Duration::from_secs(15);
 const AFTER_FAILURE: Duration = Duration::from_mins(5);
+/// Mail that is older may have to wait for the reader to agree, in seconds.
+const RECENT: i64 = 30 * 24 * 3600;
+/// How long the model takes for a message, before it has read any.
+const PACE: Duration = Duration::from_millis(150);
+/// Reading more than this goes on for long enough to show how far it is.
+const LONG: u64 = 1000;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum State {
     Loading,
-    Ready { queued: u64, indexed: u64 },
+    Ready(Progress),
     Unavailable,
+}
+
+/// How far the model is with the mail.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Progress {
+    /// Messages that it will read now.
+    pub queued: u64,
+    pub indexed: u64,
+    /// Older messages that it does not read for now.
+    pub waiting: u64,
+    pub older: Older,
+    /// How long it takes for one.
+    pub pace: Duration,
+}
+
+impl Progress {
+    /// How long it takes for this many, in words. More exact words would be wrong.
+    pub fn takes(&self, messages: u64) -> String {
+        let minutes = (self.pace.as_millis() * u128::from(messages)).div_ceil(60_000);
+        match minutes {
+            0..=1 => "a minute".into(),
+            2..=9 => "a few minutes".into(),
+            10..=54 => format!("about {} minutes", minutes.next_multiple_of(5)),
+            55..=90 => "about an hour".into(),
+            _ => format!("about {} hours", (minutes + 30) / 60),
+        }
+    }
+
+    /// The percentage that was read, while so much is read that somebody may wonder.
+    pub const fn long(&self) -> Option<u64> {
+        let all = self.queued + self.indexed;
+        if self.queued < LONG || all == 0 {
+            return None;
+        }
+        Some(100 * self.indexed / all)
+    }
 }
 
 impl State {
@@ -56,12 +101,24 @@ impl State {
             Self::Unavailable => {
                 "Related search is not available right now. Word search still works.".into()
             }
-            Self::Ready { queued: 0, indexed } => {
-                format!("Related search covers {indexed} messages.")
+            Self::Ready(progress) => {
+                let Progress {
+                    queued,
+                    indexed,
+                    waiting,
+                    ..
+                } = progress;
+                let covers = format!("Related search covers {} messages", grouped(indexed));
+                if queued > 0 {
+                    let left = progress.takes(queued);
+                    let queued = grouped(queued);
+                    format!("{covers} and is reading {queued} more in the background, for {left}.")
+                } else if waiting > 0 {
+                    format!("{covers}, but not {} older ones.", grouped(waiting))
+                } else {
+                    format!("{covers}.")
+                }
             }
-            Self::Ready { queued, indexed } => format!(
-                "Related search covers {indexed} messages and is reading {queued} more in the background."
-            ),
         }
     }
 }
@@ -78,10 +135,16 @@ struct Owner {
     dirty: bool,
 }
 
+/// The time that the model took for so many messages.
+type Taken = (Duration, u32);
+
 struct Shared {
     model: Arc<LocalModel>,
     owner: Mutex<Option<Owner>>,
     status: watch::Sender<State>,
+    taken: Mutex<Taken>,
+    /// Older mail is not to be read any more, also what is on its way to the model.
+    paused: AtomicBool,
     wake: Notify,
     cancel: CancellationToken,
 }
@@ -103,6 +166,8 @@ impl Meaning {
             model,
             owner: Mutex::new(None),
             status,
+            taken: Mutex::default(),
+            paused: AtomicBool::new(false),
             wake: Notify::new(),
             cancel,
         });
@@ -112,6 +177,31 @@ impl Meaning {
 
     pub fn changes(&self) -> watch::Receiver<State> {
         self.0.status.subscribe()
+    }
+
+    /// Read all older mail, or leave it. This shows at once.
+    pub fn want_older(
+        &self,
+        store: Handle,
+        yes: bool,
+    ) -> impl Future<Output = bool> + Send + use<> {
+        self.0.paused.store(!yes, Ordering::Relaxed);
+        self.0.status.send_modify(|state| {
+            if let State::Ready(progress) = state {
+                let all = progress.queued + progress.waiting;
+                (progress.older, progress.queued, progress.waiting) = if yes {
+                    (Older::Read, all, 0)
+                } else {
+                    (Older::Wait, 0, all)
+                };
+            }
+        });
+        let shared = self.0.clone();
+        async move {
+            let done = store.want_older(yes).await.is_ok();
+            shared.wake.notify_one();
+            done
+        }
     }
 
     /// New mail may have been cached.
@@ -220,7 +310,12 @@ impl Shared {
             None
         } else {
             let encoder = self.model.encoder().map_err(|_| ())?;
-            match encoder.document(&text, WINDOWS, || self.cancel.is_cancelled()) {
+            let began = Instant::now();
+            let read = encoder.document(&text, WINDOWS, || self.cancel.is_cancelled());
+            let mut taken = self.taken.lock().unwrap_or_else(PoisonError::into_inner);
+            *taken = (taken.0 + began.elapsed(), taken.1 + 1);
+            drop(taken);
+            match read {
                 Ok(projection) => Some(projection),
                 Err(mailstronaut_search::semantic::ModelError::Input) => None,
                 Err(_) => return Err(()),
@@ -239,6 +334,11 @@ impl Shared {
             .map_err(|_| ())?;
             Ok(true)
         })
+    }
+
+    fn pace(&self) -> Duration {
+        let (time, messages) = *self.taken.lock().unwrap_or_else(PoisonError::into_inner);
+        time.checked_div(messages).unwrap_or(PACE)
     }
 
     fn change(&self, change: impl FnOnce(&mut Owner) -> Result<bool, ()>) -> Result<(), ()> {
@@ -310,10 +410,21 @@ async fn batch(shared: &Arc<Shared>, directory: &Arc<Path>, store: &Handle) -> R
     if fresh {
         store.requeue_semantic().await.map_err(|_| ())?;
     }
-    let batch = store.semantic_pending(BATCH).await.map_err(|_| ())?;
+    let recent = chrono::Utc::now().timestamp() - RECENT;
+    let batch = (store.semantic_pending(BATCH, recent).await).map_err(|_| ())?;
     let idle = batch.changes.is_empty();
+    // What is recent comes first, and tells how long the rest would take.
+    let older = if idle || batch.older != Older::Ask {
+        batch.older
+    } else {
+        Older::Wait
+    };
+    let waiting = batch.waiting;
     let left = batch.queued.saturating_sub(batch.changes.len() as u64);
     for item in batch.items {
+        if batch.older == Older::Read && shared.paused.load(Ordering::Relaxed) {
+            return Ok(true);
+        }
         let reading = shared.clone();
         tokio::task::spawn_blocking(move || reading.ingest(item))
             .await
@@ -330,10 +441,13 @@ async fn batch(shared: &Arc<Shared>, directory: &Arc<Path>, store: &Handle) -> R
     let indexed = tokio::task::spawn_blocking(move || settling.settle(idle))
         .await
         .map_err(|_| ())??;
-    shared.status.send_replace(State::Ready {
+    shared.status.send_replace(State::Ready(Progress {
         queued: left,
         indexed,
-    });
+        waiting,
+        older,
+        pace: shared.pace(),
+    }));
     Ok(!idle)
 }
 

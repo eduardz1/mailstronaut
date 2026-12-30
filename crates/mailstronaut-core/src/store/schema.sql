@@ -295,6 +295,8 @@ CREATE TABLE search_pending (seq INTEGER PRIMARY KEY AUTOINCREMENT,message_id IN
 CREATE TRIGGER search_message_removed AFTER DELETE ON messages BEGIN
  INSERT OR REPLACE INTO search_pending(message_id) VALUES (old.id);
 END;
+-- Whether the reader lets the model read all of their older mail, once they have answered.
+CREATE TABLE older_wanted (only INTEGER PRIMARY KEY CHECK(only=0), yes INTEGER NOT NULL CHECK(yes IN (0,1)));
 CREATE TABLE semantic_pending (seq INTEGER PRIMARY KEY AUTOINCREMENT,message_id INTEGER NOT NULL UNIQUE);
 CREATE TRIGGER semantic_queued AFTER INSERT ON search_pending BEGIN
  INSERT OR REPLACE INTO semantic_pending(message_id) VALUES (new.message_id);

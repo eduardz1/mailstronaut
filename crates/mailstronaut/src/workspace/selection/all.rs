@@ -110,7 +110,10 @@ impl Workspace {
         let title = if unread == 1 {
             "Mark 1 message as read?".to_owned()
         } else {
-            format!("Mark {} messages as read?", grouped(unread as usize))
+            format!(
+                "Mark {} messages as read?",
+                crate::numbers::grouped(unread.into())
+            )
         };
         let about = format!(
             "This is all unread mail in {place} that has been downloaded. It is marked as read here and on the server, and that cannot be undone."
@@ -161,32 +164,5 @@ impl Workspace {
             });
         })
         .detach();
-    }
-}
-
-/// A number with commas between its thousands, as it can be long.
-pub(in crate::workspace) fn grouped(number: usize) -> String {
-    let digits = number.to_string();
-    let first = digits.len() % 3;
-    let mut text = String::new();
-    for (place, digit) in digits.chars().enumerate() {
-        if place > 0 && place % 3 == first {
-            text.push(',');
-        }
-        text.push(digit);
-    }
-    text
-}
-
-#[cfg(test)]
-mod tests {
-    use super::grouped;
-
-    #[test]
-    fn long_numbers_are_read_in_groups_of_three() {
-        assert_eq!(
-            [7, 999, 1000, 35_912, 1_234_567].map(grouped),
-            ["7", "999", "1,000", "35,912", "1,234,567"]
-        );
     }
 }

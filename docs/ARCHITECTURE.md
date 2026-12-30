@@ -95,6 +95,11 @@ that waited for it, while the original messages stay.
 marked as read only when somebody opened it and it was shown (`read_gate.rs`). Lists, search,
 previews, the models and an assistant never mark anything.
 
+**Rules sort a message once.** Each folder that is an inbox remembers from which UID on mail is new, and
+each message whether it was sorted. `store/sorting.rs` queues the move and notes both in one transaction, also
+when no rule fits, so an interruption sorts nothing twice and what was moved back stays. The move is an ordinary one, but
+without the seconds for Undo. Sorting what is there already takes the same way, fifty messages at a time.
+
 **What the user does shows at once** and waits in the database until the server has done it, also
 across a restart. A move waits a few seconds first, for Undo, and for the marks of its message. If
 the server refuses, the message comes back and the refusal is shown; the other changes and new mail
@@ -141,7 +146,7 @@ A model judges what a message wants, and rules decide what follows from that
 ([CLASSIFIER.md](CLASSIFIER.md)). A message is at the top as long as all of this holds, checked anew
 each time the list is read:
 
-- it is in an inbox, and was found to want something,
+- it is in an inbox or a folder of one's own, and was found to want something,
 - its time has not passed, and it was neither dismissed nor answered,
 - it is unread, or has a deadline.
 

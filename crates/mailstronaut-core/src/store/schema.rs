@@ -80,7 +80,8 @@ const STEPS: [Step; 8] = [
               messages INTEGER NOT NULL DEFAULT 0,
               last INTEGER NOT NULL,
               PRIMARY KEY(account_id,rule)
-             );",
+             );
+             CREATE TABLE older_wanted (only INTEGER PRIMARY KEY CHECK(only=0), yes INTEGER NOT NULL CHECK(yes IN (0,1)));",
         )
     },
 ];

@@ -26,7 +26,7 @@ const PAUSE: Duration = Duration::from_millis(250);
 
 /// The lines of the menu for attention.
 const ATTENTION: [(&str, Option<Attention>); 3] = [
-    ("Find out", None),
+    ("Mailstronaut decides", None),
     ("Always", Some(Attention::Always)),
     ("Never", Some(Attention::Never)),
 ];

@@ -1,8 +1,9 @@
 use core::num::NonZeroU32;
+use std::collections::HashMap;
 
 use super::super::browse::{PageRequest, Scope};
 use super::super::mailbox::{Flags, Membership};
-use super::super::moves::Source;
+use super::super::{moves::Source, personal::Reader};
 use super::*;
 
 const CONTEXT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -69,6 +70,12 @@ fn accounts() -> [String; 1] {
     ["a".to_owned()]
 }
 
+/// Everything is current.
+const ALL: Since = Since {
+    current: 0,
+    first: 0,
+};
+
 fn readers() -> HashMap<String, Reader> {
     let reader = Reader {
         addresses: vec!["reader@example.test".into()],
@@ -80,7 +87,7 @@ fn readers() -> HashMap<String, Reader> {
 fn pending(fixture: &Fixture, policy: u32) -> Vec<i64> {
     fixture
         .store
-        .analysis_pending(&readers(), policy, 0, 100)
+        .analysis_pending(&readers(), policy, ALL, 100)
         .expect("pending")
         .into_iter()
         .map(|input| input.id)
@@ -156,14 +163,19 @@ fn recent_mail_here_waits_and_it_carries_what_analysis_needs() {
     fixture.store.assign_folder_roles("a", &role).expect("role");
     let wanted = cache(&mut fixture, inbox, 1, false, 1_000);
     let read = cache(&mut fixture, inbox, 2, true, 900);
-    cache(&mut fixture, inbox, 3, false, 10);
+    let old = cache(&mut fixture, inbox, 3, false, 400);
+    cache(&mut fixture, inbox, 5, false, 10);
     cache(&mut fixture, archive, 4, false, 1_000);
+    let since = Since {
+        current: 500,
+        first: 100,
+    };
     let found = fixture
         .store
-        .analysis_pending(&readers(), 1, 500, 100)
+        .analysis_pending(&readers(), 1, since, 100)
         .expect("pending");
-    let ids: Vec<_> = found.iter().map(|input| (input.id, input.read)).collect();
-    assert_eq!(ids, [(wanted, false), (read, true)]);
+    let ids: Vec<_> = found.iter().map(|input| input.id).collect();
+    assert_eq!(ids, [wanted]);
     assert_eq!(found[0].account, "a");
     assert_eq!(found[0].subject, "Subject 1");
     assert!(
@@ -175,6 +187,19 @@ fn recent_mail_here_waits_and_it_carries_what_analysis_needs() {
     assert_eq!(found[0].to, ["reader@example.test"]);
     assert_eq!(found[0].authored, Some(1_793_779_200 + 7200 - 3600 - 3600));
     assert_eq!(found[0].received_at, 1_000);
+    let older = |fixture: &Fixture| -> Vec<i64> {
+        let older = fixture.store.older_pending(&accounts(), 1, since, 100);
+        let older = older.expect("older mail");
+        older.into_iter().map(|older| older.id).collect()
+    };
+    assert_eq!(older(&fixture), [read, old]);
+    let known = fixture.store.analysis_inputs(&readers(), &[old]);
+    assert_eq!(known.expect("message")[0].subject, "Subject 3");
+    fixture
+        .store
+        .pass_over(&[read], 1, "{}")
+        .expect("nothing wanted");
+    assert_eq!(older(&fixture), [old]);
 }
 
 #[test]
@@ -524,7 +549,12 @@ fn an_explicit_time_in_a_dst_fold_or_gap_is_rejected() {
 #[test]
 fn invalid_limits_are_refused() {
     let fixture = fixture();
-    assert!(fixture.store.analysis_pending(&readers(), 1, 0, 0).is_err());
+    assert!(
+        fixture
+            .store
+            .analysis_pending(&readers(), 1, ALL, 0)
+            .is_err()
+    );
     assert!(fixture.store.priority_items(&accounts(), 0, 0).is_err());
 }
 
@@ -554,7 +584,7 @@ fn standing(folder: Option<&str>, mail: &[(&str, &str)]) -> Option<Standing> {
             .cache_message("a", place, i64::from(uid) * DAY, None, raw.as_bytes())
             .expect("message");
     }
-    let pending = store.analysis_pending(&readers(), 1, 0, 100);
+    let pending = store.analysis_pending(&readers(), 1, ALL, 100);
     let mut pending = pending.expect("pending").into_iter();
     pending
         .find(|input| input.id == last)

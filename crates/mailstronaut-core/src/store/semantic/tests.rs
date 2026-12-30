@@ -28,7 +28,7 @@ fn fixture() -> (tempfile::TempDir, Store, i64) {
 fn independent_frontiers_survive_lexical_acknowledgment_replay_and_deletion() {
     let (_root, mut store, inbox) = fixture();
     let id = cache(&mut store, "a", inbox, 1, "\r\nReadable body.");
-    let batch = store.semantic_pending(1).expect("semantic change");
+    let batch = store.semantic_pending(1, 0).expect("semantic change");
     assert_eq!(batch.queued, 1);
     assert_eq!(batch.items[0].id, id);
     let source = batch.items[0].source.as_ref().expect("readable");
@@ -38,20 +38,23 @@ fn independent_frontiers_survive_lexical_acknowledgment_replay_and_deletion() {
     store
         .search_indexed(lexical.through.expect("lexical cursor"))
         .expect("lexical acknowledgment");
-    assert_eq!(store.semantic_pending(1).expect("independent"), batch);
+    assert_eq!(store.semantic_pending(1, 0).expect("independent"), batch);
     store.requeue_semantic().expect("model revision changed");
     store
         .semantic_indexed(&batch.changes)
         .expect("old acknowledgment");
     assert_eq!(
-        store.semantic_pending(1).expect("replay retained").queued,
+        store
+            .semantic_pending(1, 0)
+            .expect("replay retained")
+            .queued,
         1
     );
     assert_eq!(
         store.search_pending(1).expect("lexical unchanged").queued,
         0
     );
-    let changes = store.semantic_pending(1).expect("batch").changes;
+    let changes = store.semantic_pending(1, 0).expect("batch").changes;
     store
         .semantic_indexed(&changes)
         .expect("durable vector acknowledged");
@@ -61,13 +64,13 @@ fn independent_frontiers_survive_lexical_acknowledgment_replay_and_deletion() {
         .expect("remove mail");
     assert_eq!(
         store
-            .semantic_pending(1)
+            .semantic_pending(1, 0)
             .expect("deletion retained after lexical cleanup")
             .items,
         [Item { id, source: None }]
     );
-    assert!(store.semantic_pending(0).is_err());
-    assert!(store.semantic_pending(33).is_err());
+    assert!(store.semantic_pending(0, 0).is_err());
+    assert!(store.semantic_pending(33, 0).is_err());
 }
 #[test]
 fn scope_and_sender_dates_are_canonical_and_do_not_change_seen() {
@@ -237,7 +240,7 @@ fn bounded_unicode_sources_report_coverage_and_exclude_encrypted_or_headers_only
         .connection
         .execute("UPDATE messages SET omitted='{}' WHERE id=?1", [outline])
         .expect("headers-only state");
-    let batch = store.semantic_pending(32).expect("batch");
+    let batch = store.semantic_pending(32, 0).expect("batch");
     let source = batch
         .items
         .iter()
@@ -264,4 +267,32 @@ fn bounded_unicode_sources_report_coverage_and_exclude_encrypted_or_headers_only
             .collect::<Vec<_>>(),
         [long]
     );
+}
+
+#[test]
+fn much_older_mail_waits_until_the_reader_has_agreed() {
+    let (_root, mut store, inbox) = fixture();
+    let ids = |batch: &Batch| batch.items.iter().map(|item| item.id).collect::<Vec<_>>();
+    let old = cache(&mut store, "a", inbox, 1, "\r\nReadable body.");
+    let recent = cache(&mut store, "a", inbox, 9, "\r\nReadable body.");
+    let pending = |store: &Store| store.semantic_pending(32, 500).expect("batch");
+    // A few are read without a question.
+    assert_eq!(ids(&pending(&store)), [recent, old]);
+
+    let more = format!(
+        "WITH n(i) AS (SELECT 10000 UNION ALL SELECT i+1 FROM n WHERE i<{})
+         INSERT INTO messages(id,account_id,blob_hash,received_at,subject,sender) SELECT i,'a',i,1,'','' FROM n;
+         INSERT INTO semantic_pending(message_id) SELECT id FROM messages WHERE id>=10000;",
+        10_000 + FEW
+    );
+    store.connection.execute_batch(&more).expect("many");
+    let asked = pending(&store);
+    assert_eq!((ids(&asked), asked.older), (vec![recent], Older::Ask));
+    assert_eq!(i64::try_from(asked.waiting), Ok(FEW + 2));
+
+    store.want_older(false).expect("not now");
+    assert_eq!(pending(&store).older, Older::Wait);
+    store.want_older(true).expect("yes");
+    let batch = pending(&store);
+    assert_eq!((batch.items.len(), batch.waiting), (32, 0));
 }

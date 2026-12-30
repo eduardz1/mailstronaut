@@ -11,17 +11,56 @@ use tokio_util::sync::CancellationToken;
 use super::{Error, Handle};
 
 impl Handle {
-    /// Mail not yet analyzed by this policy, for whoever reads each account.
+    /// Current mail not yet analyzed by this policy, for whoever reads each account.
     /// # Errors
     /// Rejects invalid limits and reports storage failures.
     pub async fn analysis_pending(
         &self,
         readers: Arc<HashMap<String, store::personal::Reader>>,
         policy: u32,
-        since: i64,
+        since: store::analysis::Since,
         limit: u32,
     ) -> Result<Vec<store::analysis::AnalysisInput>, Error> {
         self.ask(move |store| store.analysis_pending(&readers, policy, since, limit))
+            .await
+    }
+
+    /// The rest of the mail not yet analyzed by this policy, without what is known about it.
+    /// # Errors
+    /// Rejects invalid limits and reports storage failures.
+    pub async fn older_pending(
+        &self,
+        accounts: Vec<String>,
+        policy: u32,
+        since: store::analysis::Since,
+        limit: u32,
+    ) -> Result<Vec<store::analysis::Older>, Error> {
+        self.ask(move |store| store.older_pending(&accounts, policy, since, limit))
+            .await
+    }
+
+    /// What analysis needs to know about these messages.
+    /// # Errors
+    /// Reports storage failures.
+    pub async fn analysis_inputs(
+        &self,
+        readers: Arc<HashMap<String, store::personal::Reader>>,
+        messages: Vec<i64>,
+    ) -> Result<Vec<store::analysis::AnalysisInput>, Error> {
+        self.ask(move |store| store.analysis_inputs(&readers, &messages))
+            .await
+    }
+
+    /// Note that these messages want nothing.
+    /// # Errors
+    /// Reports storage failures.
+    pub async fn pass_over(
+        &self,
+        messages: Vec<i64>,
+        policy: u32,
+        data: String,
+    ) -> Result<(), Error> {
+        self.commit(move |store| store.pass_over(&messages, policy, &data))
             .await
     }
 

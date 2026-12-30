@@ -1,6 +1,6 @@
 //! Acting on conversations of the list: one, or several chosen together.
 
-pub(super) mod all;
+mod all;
 mod moving;
 
 use gpui::assets::IconName as AssetIcon;
@@ -21,8 +21,8 @@ use mailstronaut_core::{
 };
 use mailstronaut_mail::imap::FlagChange;
 
-use self::all::grouped;
 use super::{View, Workspace};
+use crate::numbers::grouped;
 use crate::{
     mailbox::{Row, RowAction},
     rules::editor::Start,
@@ -74,7 +74,7 @@ fn conversations(count: usize) -> String {
     if count == 1 {
         "1 conversation".into()
     } else {
-        format!("{} conversations", grouped(count))
+        format!("{} conversations", grouped(count as u64))
     }
 }
 
@@ -376,7 +376,7 @@ impl Workspace {
                 .with_size(gpui::component::Size::Medium)
                 .content(
                     div().flex_1().min_w_0().child(
-                        Label::new(format!("{} selected", grouped(rows.len())))
+                        Label::new(format!("{} selected", grouped(rows.len() as u64)))
                             .text_sm()
                             .font_semibold()
                             .truncate(),

@@ -27,8 +27,9 @@ pub const NAMES: [&str; 10] = [
 /// what the counts do not show, and only holds for a build for speed.
 #[rustfmt::skip]
 pub const LIMITS: [(&str, Counts, f64); 14] = [
-    // It turns a wheel until all mail can be searched, for as long as that takes.
-    ("start",                [240, 240, 240, 240, 0,   0, 5800, 0,  0, 6600], 1200.),
+    // It turns a wheel until all mail can be searched, for as long as that takes. All 2,000 messages
+    // are older than a month, and each is looked through once for a day that is still ahead.
+    ("start",                [240, 240, 240, 240, 0,   0, 5800, 0,  0, 11000], 1200.),
     ("scroll the list",      [100,   4,   3, 100, 0,   0, 2500, 0,  0,   10],  600.),
     ("point at rows",        [ 30,   2,   2,  30, 0,   0,  720, 0,  0,    5],  150.),
     ("choose rows",          [110,  30,  30, 110, 0,   0, 2650, 0,  0,    5],  600.),

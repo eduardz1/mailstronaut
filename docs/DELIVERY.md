@@ -85,8 +85,8 @@ with App() as app:
 
 `bash checks/run.sh daily/session` keeps such a session open, to try something by hand.
 
-Two need more than the others. `search/meaning` needs the language model and a release build; its first lines
-say how. A real screen reader, Orca, reads a message aloud in its own shell:
+Three need more than the others. `search/older` needs the language model, and `search/meaning` a release build as
+well; their first lines say how. A real screen reader, Orca, reads a message aloud in its own shell:
 
 ```sh
 nix develop .#a11y-test --command bash checks/run.sh accessibility/names

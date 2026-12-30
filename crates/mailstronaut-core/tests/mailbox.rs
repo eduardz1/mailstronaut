@@ -647,7 +647,7 @@ fn explicit_age_eviction_keeps_local_state_and_queues_index_removals() {
             .iter()
             .any(|item| item.id == old && item.text.is_none())
     );
-    let semantic = store.semantic_pending(32).expect("meaning index queue");
+    let semantic = store.semantic_pending(32, 0).expect("meaning index queue");
     assert!(
         semantic
             .items

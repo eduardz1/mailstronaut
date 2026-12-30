@@ -5,7 +5,6 @@ use gpui::component::{
     alert::Alert,
     button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
-    clipboard::Clipboard,
     collapsible::Collapsible,
     dialog::DialogFooter,
     form::{Field, Form},
@@ -17,8 +16,9 @@ use gpui::component::{
     v_flex,
 };
 use gpui::{
-    App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, Role,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    App, ClipboardItem, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    Role, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
+    px,
 };
 use mailstronaut_core::mime::alike::Alike;
 
@@ -158,7 +158,7 @@ impl Editor {
                         h_flex()
                             .gap_2()
                             .child(Label::new("Needs attention").text_sm())
-                            .child(div().w(px(140.)).child(
+                            .child(div().w(px(200.)).child(
                                 Select::new(&self.attention).accessibility_label("Needs attention"),
                             )),
                     ),
@@ -241,17 +241,18 @@ impl Editor {
             let value = serde_json::to_value(rule).ok()?;
             mailstronaut_config::native::to_nix(&value).ok()
         });
-        footer.when_some(nix, |footer, nix| {
-            footer.child(
-                Clipboard::new("copy-rule")
-                    .value(nix)
-                    .accessibility_label("Copy this rule as Nix")
-                    .tooltip("Copy this rule as Nix")
-                    .on_copied(|_, window, cx| {
+        footer.child(
+            Button::new("copy-rule")
+                .primary()
+                .label("Copy as Nix")
+                .disabled(nix.is_none())
+                .on_click(move |_, window, cx| {
+                    if let Some(nix) = nix.clone() {
+                        cx.write_to_clipboard(ClipboardItem::new_string(nix));
                         crate::notices::confirm("Rule copied.", window, cx);
-                    }),
-            )
-        })
+                    }
+                }),
+        )
     }
 }
 
@@ -271,7 +272,7 @@ impl Render for Editor {
                 view.child(Alert::info(
                     "rule-ownership",
                     format!(
-                        "Your configuration is a file which Mailstronaut does not change. Copy this rule to the `rules` of the account {}.",
+                        "Mailstronaut does not change your configuration. Copy the rule, and add it to the “rules” of the account {} there.",
                         self.account.id
                     ),
                 ))

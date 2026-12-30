@@ -3,19 +3,19 @@
 //! The store owns final eligibility, not whatever produced a result: reading, dismissing
 //! and expiry are decided here, so that a late result can never bring a message back.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use chrono::{Days, LocalResult, NaiveDate, NaiveTime, TimeZone as _};
 use chrono_tz::Tz;
 use rusqlite::{OptionalExtension as _, params};
 use serde::{Deserialize, Serialize};
 
-use super::{
-    Error, Store,
-    history::History,
-    personal::{Letter, Reader},
-};
-use crate::mime::notice::{Notice, Personal};
+use super::{Error, Store, history::History};
+use crate::mime::notice::Personal;
+
+mod pending;
+
+pub use pending::{AnalysisInput, Older, Since};
 
 /// A deadline explicitly entered by the reader.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -113,33 +113,6 @@ pub enum Standing {
     Ordinary,
 }
 
-/// A message waiting for analysis.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AnalysisInput {
-    /// Message ID.
-    pub id: i64,
-    /// Owning account.
-    pub account: String,
-    /// Decoded subject.
-    pub subject: String,
-    /// Readable text, or `None` if there is none, as with encrypted mail.
-    pub body: Option<String>,
-    /// The sender's address.
-    pub from: Option<String>,
-    /// Primary recipients' addresses.
-    pub to: Vec<String>,
-    /// Whether the headers say that a list or a program sent it.
-    pub automated: bool,
-    /// What it is, by its headers and by what came before it.
-    pub standing: Standing,
-    /// Whether it was read, so that only a deadline can still make it need attention.
-    pub read: bool,
-    /// The Date header.
-    pub authored: Option<i64>,
-    /// When the server received it.
-    pub received_at: i64,
-}
-
 /// One message's result.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AnalysisResult {
@@ -153,19 +126,6 @@ pub struct AnalysisResult {
     pub due: Option<String>,
     /// The complete versioned result.
     pub data: String,
-}
-
-/// A row of the messages that wait for analysis.
-struct Waiting {
-    id: i64,
-    account: String,
-    subject: String,
-    body: Option<String>,
-    metadata: Option<String>,
-    received_at: i64,
-    hash: String,
-    attention: Option<bool>,
-    read: bool,
 }
 
 /// A message in the priority group.
@@ -277,110 +237,6 @@ impl Store {
             .transpose()
     }
 
-    /// Mail in the inbox and in the reader's own folders that was received since a moment and not
-    /// yet analyzed by this policy, newest first. A reader is needed for each account.
-    /// # Errors
-    /// Rejects invalid limits and reports storage failures.
-    pub fn analysis_pending(
-        &self,
-        readers: &HashMap<String, Reader>,
-        policy: u32,
-        since: i64,
-        limit: u32,
-    ) -> Result<Vec<AnalysisInput>, Error> {
-        if readers.len() > 256 || limit == 0 {
-            return Err(Error::InvalidInput);
-        }
-        let accounts: Vec<_> = readers.keys().collect();
-        let mut query = self.connection.prepare_cached(&format!(
-            "SELECT m.id,m.account_id,m.subject,t.body,m.metadata,m.received_at,m.blob_hash,m.attention,
-              m.read_cleared OR NOT {HERE_UNREAD}
-             FROM messages m
-             LEFT JOIN analysis a ON a.message_id=m.id
-             LEFT JOIN message_search t ON t.rowid=m.id
-             WHERE m.account_id IN (SELECT value FROM json_each(?1)) AND m.received_at>=?2
-             AND (a.message_id IS NULL OR a.policy<?3) AND {HERE}
-             ORDER BY m.received_at DESC,m.id DESC LIMIT ?4"
-        ))?;
-        let rows = query.query_map(
-            params![serde_json::to_string(&accounts)?, since, policy, limit],
-            |row| {
-                Ok(Waiting {
-                    id: row.get(0)?,
-                    account: row.get(1)?,
-                    subject: row.get(2)?,
-                    body: row.get(3)?,
-                    metadata: row.get(4)?,
-                    received_at: row.get(5)?,
-                    hash: row.get(6)?,
-                    attention: row.get(7)?,
-                    read: row.get(8)?,
-                })
-            },
-        )?;
-        rows.map(|row| self.analysis_input(row?, readers)).collect()
-    }
-
-    fn analysis_input(
-        &self,
-        waiting: Waiting,
-        readers: &HashMap<String, Reader>,
-    ) -> Result<AnalysisInput, Error> {
-        let metadata = (waiting.metadata.as_deref())
-            .map(serde_json::from_str::<super::mailbox::Metadata>)
-            .transpose()?;
-        let unreadable =
-            (metadata.as_ref()).is_some_and(|metadata| metadata.status.encrypted_unsupported);
-        let body = waiting
-            .body
-            .filter(|text| !unreadable && !text.trim().is_empty());
-        let headers = metadata.map(|metadata| metadata.headers);
-        let addresses = |people: Option<&Vec<crate::mime::Mailbox>>| -> Vec<String> {
-            let people = people.into_iter().flatten();
-            people.filter_map(|one| one.address.clone()).collect()
-        };
-        let headers = headers.as_ref();
-        let from = addresses(headers.map(|headers| &headers.from))
-            .into_iter()
-            .next();
-        let to = addresses(headers.map(|headers| &headers.to));
-        let start = super::blob_start(&self.blobs, &waiting.hash).unwrap_or_default();
-        let notice = Notice::of(&start);
-        let reader = readers.get(&waiting.account);
-        let own = reader.is_some_and(|reader| reader.is(from.as_deref()));
-        let standing = if own {
-            Standing::Own
-        } else if let Some(wanted) = waiting.attention {
-            Standing::Rule(wanted)
-        } else if let Some(reader) = reader.filter(|_| notice.conversation) {
-            let copies = addresses(headers.map(|headers| &headers.cc));
-            let letter = Letter {
-                id: waiting.id,
-                notice: &notice,
-                text: body.as_deref().unwrap_or_default(),
-                to: to.iter().chain(&copies).map(String::as_str).collect(),
-            };
-            Standing::Conversation(self.personal(&waiting.account, reader, &letter)?)
-        } else if notice.automated {
-            Standing::Event(self.history(waiting.id, &notice)?)
-        } else {
-            Standing::Ordinary
-        };
-        Ok(AnalysisInput {
-            id: waiting.id,
-            account: waiting.account,
-            subject: waiting.subject,
-            body,
-            from,
-            to,
-            automated: notice.automated,
-            standing,
-            read: waiting.read,
-            authored: headers.and_then(|headers| headers.date),
-            received_at: waiting.received_at,
-        })
-    }
-
     /// Everyone the reader has written to, in lower case: the recipients of the newest sent
     /// mail in these accounts.
     /// # Errors
@@ -430,6 +286,19 @@ impl Store {
         if active() {
             tx.commit()?;
         }
+        Ok(())
+    }
+
+    /// Note that these messages want nothing, with the same result for each.
+    /// # Errors
+    /// Reports storage failures.
+    pub fn pass_over(&mut self, messages: &[i64], policy: u32, data: &str) -> Result<(), Error> {
+        self.connection.execute(
+            "INSERT INTO analysis(message_id,data,policy)
+             SELECT id,?2,?3 FROM messages WHERE id IN (SELECT value FROM json_each(?1))
+             ON CONFLICT(message_id) DO UPDATE SET data=excluded.data,policy=excluded.policy,expires_at=NULL,due=NULL",
+            params![serde_json::to_string(messages)?, data, policy],
+        )?;
         Ok(())
     }
 

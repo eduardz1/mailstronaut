@@ -61,8 +61,20 @@ impl Handle {
     /// Read changes for the independent semantic consumer.
     /// # Errors
     /// Rejects invalid limits and reports storage failures.
-    pub async fn semantic_pending(&self, limit: u32) -> Result<store::semantic::Batch, Error> {
-        self.ask(move |store| store.semantic_pending(limit)).await
+    pub async fn semantic_pending(
+        &self,
+        limit: u32,
+        recent: i64,
+    ) -> Result<store::semantic::Batch, Error> {
+        self.ask(move |store| store.semantic_pending(limit, recent))
+            .await
+    }
+
+    /// Whether the model may read all older mail.
+    /// # Errors
+    /// Reports storage failures.
+    pub async fn want_older(&self, yes: bool) -> Result<(), Error> {
+        self.commit(move |store| store.want_older(yes)).await
     }
 
     /// Acknowledge a durably persisted embedding batch without consuming lexical work.

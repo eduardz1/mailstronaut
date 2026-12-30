@@ -14,7 +14,50 @@ Two things that are each cheap and wrong in different ways decide together, on t
 
 A message leaves the group when it is dismissed, answered or past its time, and one without a deadline
 also when it is read. Without a deadline it stays seven days if a person wrote it and three if not, up
-to `priority.maxTtlHours`. Only unread inbox mail of the last 30 days is looked at, newest first.
+to `priority.maxTtlHours`.
+
+**Mail that was there before** is looked at like new mail, so the group is right from the first day. All
+mail of the last year in the inbox and in folders of one's own is looked at, newest first. Where it was read or is
+older than 30 days, only a day that is still ahead can put it into the group. Looking for one takes about
+0.1 ms for a message, and the model is only asked about those that have one. When the history of a folder was fetched, what was judged without it is judged
+again.
+
+## Mail from programs
+
+A failed pipeline is worth a look when the last one was months ago, and is not when there is one every day.
+So for mail that a list or a program sent, what came before it decides, and not its words alone
+(`store/history.rs`). This needs no folder and no rule, and works for build servers as for backups, monitors or banks.
+
+- **Of the same kind** is mail of the same sender about the same thing. The subjects are compared without
+  numbers, addresses and what only names a project or a branch, and at least 60% of the words have to be the same. A success
+  is never the same kind as a failure (`store/kinds.rs`).
+- **Unusual** is the first of its kind after a month of quiet, or after twice the usual time between two
+  of them if that is longer. The sender has to be known for a month: from a new one everything would be
+  unusual. The first failure after a fix is unusual again if the trouble began in the last three days.
+- **What is unusual and bad** needs attention. If the program wrote to the reader alone, words such as "failed" are
+  enough. A mailing also uses such words to sell something, so there the model has to agree, with
+  at least 0.45 for a task and a problem together.
+- **What is unusual and not bad** needs attention only if the model finds a problem in it.
+- **What is usual** never does. Neither does a failure for which a success came later.
+
+## Conversations on websites and lists
+
+Whoever follows a project gets everything that others say there. Such a message needs attention only if it
+is meant for the reader (`mime/notice.rs`, `store/personal.rs`):
+
+- it was assigned to them, or their review is asked for,
+- it names them, by the name they have on the website or by their full name,
+- it answers what they wrote or opened, or something that was given to them,
+- it went to them by themselves and not only to the list.
+
+GitHub, GitLab, Gitea and Forgejo say in the headers why they send something. If the server found that the sender
+is not who they say, these headers count for nothing. In the group, the reason stands beside the message.
+
+## In folders of one's own
+
+Mail that a [rule](CONFIGURATION.md#rules-that-sort-mail) or somebody else put into a folder is judged like mail in the inbox. What
+needs attention there is also at the top of the inbox, and only that is announced on the desktop. A rule can
+say `attention = "always"` or `"never"`, and then nothing else is asked.
 
 ## How good it is
 
@@ -31,6 +74,14 @@ All of these are invented too. What still goes wrong is a request that somebody 
 
 A zero-shot model that judges whether one sentence follows from another (MiniLM L6 for NLI) was tried
 first. It marked more ordinary mail than the rules did alone, so it is not used.
+
+The same file has 16 invented messages of programs with bad news and 16 offers that use the same words ("your
+discount expired"). From a program that writes to the reader alone, all the news is shown. If all of
+them were mailings, 13 of the 16 would be, and none of the offers.
+
+**What is not recognised:** an answer on a website of which the mail does not say that it is for the
+reader, as GitLab does for a comment without a mention; words for success and failure outside English,
+French, Italian, German and Spanish; and mail of the same kind in languages that write no spaces between words.
 
 ## Deadlines
 

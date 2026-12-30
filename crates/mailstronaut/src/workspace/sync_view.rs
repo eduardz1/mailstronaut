@@ -206,8 +206,11 @@ impl Workspace {
             .map_or(0, crate::mail_search::MailSearch::queued);
         let reading = queued > 0 && self.view == View::Mail && !self.query.trim().is_empty();
         let history = self.history_line(cx);
+        // One of the two is enough to look at.
+        let older = history.is_none().then(|| self.reading_line(cx)).flatten();
         let status = self.status.clone();
-        if status.is_empty() && !reading && history.is_none() && self.sync.partial.is_empty() {
+        let busy = reading || history.is_some() || older.is_some();
+        if status.is_empty() && !busy && self.sync.partial.is_empty() {
             return None;
         }
         Some(
@@ -226,7 +229,8 @@ impl Workspace {
                         self.account_name(account)
                     ))
                 }))
-                .children(history),
+                .children(history)
+                .children(older),
         )
     }
 

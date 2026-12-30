@@ -46,6 +46,21 @@ async fn wait(
     .expect("bounded model operation")
 }
 #[test]
+fn it_says_how_long_reading_takes_and_how_far_it_is() {
+    let progress = Progress {
+        queued: 143_000,
+        indexed: 1_000,
+        pace: Duration::from_millis(120),
+        ..Progress::default()
+    };
+    assert_eq!(progress.takes(143_000), "about 5 hours");
+    assert_eq!(progress.takes(12_000), "about 25 minutes");
+    assert_eq!(progress.takes(1), "a minute");
+    assert_eq!(progress.long(), Some(0));
+    assert_eq!(Progress::default().long(), None);
+}
+
+#[test]
 fn codes_are_not_given_a_meaning() {
     for code in ["7f3k", "2026-12", "INV_0042", "a b", "", "#1234"] {
         assert!(!means_something(code), "{code}");
@@ -78,7 +93,7 @@ async fn an_unreadable_model_finds_nothing_and_leaves_its_work_queued() {
     .await
     .expect("bounded")
     .expect("status");
-    let left = store.semantic_pending(1).await.expect("queue untouched");
+    let left = store.semantic_pending(1, 0).await.expect("queue untouched");
     assert_eq!(left.queued, 1);
     let hits = engine
         .hits(
@@ -130,10 +145,11 @@ async fn real_meaning_worker_indexes_french_mail_scopes_results_and_handles_remo
     wait(&mut changed, |state| {
         matches!(
             state,
-            State::Ready {
+            State::Ready(Progress {
                 queued: 0,
-                indexed: 3
-            }
+                indexed: 3,
+                ..
+            })
         )
     })
     .await;
@@ -194,10 +210,11 @@ async fn real_meaning_worker_indexes_french_mail_scopes_results_and_handles_remo
     wait(&mut changed, |state| {
         matches!(
             state,
-            State::Ready {
+            State::Ready(Progress {
                 queued: 0,
-                indexed: 1
-            }
+                indexed: 1,
+                ..
+            })
         )
     })
     .await;

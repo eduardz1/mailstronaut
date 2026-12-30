@@ -59,6 +59,8 @@ goes where there is room to spare, and nothing stands on top of a letter where h
   nothing. A click or Enter opens a message, and only then can it be marked as read.
 - **Routine work is silent.** Only what the user asked for shows a spinner, and a long first download
   one line with a real total.
+- **Long work is asked for.** What keeps the processor busy for more than some minutes begins only when the user
+  has said yes, knowing how long it takes. It then shows how far it is, and stops at once when it is told to.
 - **Mail stays readable** while something fails, and the failure says what to do next, on the page
   where it can be done.
 - **The deadline is visible** in the row and in the message, and can be corrected.
@@ -81,6 +83,9 @@ goes where there is room to spare, and nothing stands on top of a letter where h
 - **What concerns the open message** (a deadline, images left out, a translation) is one line above
   its text, made by `notice` in `workspace/reader.rs`, with its commands at the right. In the column
   beside a letter they are below the words.
+- **Rules are made from mail** (`rules/editor.rs`). The dialog names what a message has in common with others and
+  how many there are, and the conditions are only shown to whoever wants them exactly. It says what it will do
+  with real subjects before anything is saved. After a move by hand, the notice offers to do this always.
 - **Message details** only open to what is not there already: addresses behind names, copies, another
   address for answers, a late arrival. A letter without any of it has no arrow for them.
 - **A picture beside an attachment** may only come from its own checked bytes, never from an address in

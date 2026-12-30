@@ -55,6 +55,7 @@ mod places;
 mod priority;
 mod rail;
 mod reader;
+mod related;
 mod rules;
 mod selection;
 mod shift;
@@ -245,8 +246,7 @@ pub struct Workspace {
     /// Shows pictures as they arrive.
     _faces: Task<()>,
     search_pause: Task<()>,
-    /// Only while `priority.enabled` is set in the configuration.
-    /// Mail is looked at for what needs attention.
+    /// Mail is looked at for what needs attention, as `priority.enabled` says.
     judges: bool,
     /// Refreshes the list when the first thing in the priority group expires.
     clock: Task<()>,

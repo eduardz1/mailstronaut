@@ -342,6 +342,7 @@ impl Workspace {
             .child(self.sync_alert(cx))
             .child(self.permanent_move_alert(cx))
             .child(self.missing_folder_alert(cx))
+            .child(self.older_mail_question(cx))
             .child(
                 div()
                     .flex_1()

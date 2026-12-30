@@ -161,5 +161,6 @@ with App() as app:
     app.click("More", BUTTON)
     app.click("Sort mail like this…", ITEM)
     app.still("Mail from seminars@example.test")
+    app.find("Copy as Nix", BUTTON)
     app.picture("elsewhere")
     say("a rule can be removed")

@@ -15,7 +15,8 @@ checks=(
   priority/gui reminders/choose settings/{motion,settings,themes} reader/{files,hostile,meeting,page,privacy,speed,unsubscribe} search/{filters,gui}
   sync/{archive,faults,folders,sorting,gui,history,idle,step,multi-progress,notify:private,notify:preview,notify:disabled,older}
 )
-# This one also needs the model, and a program built for speed.
+# These also need the model, and the second a program built for speed.
+if [[ -n ${MAILSTRONAUT_TEST_MODEL_DIR:-} ]]; then checks+=(search/older); fi
 if [[ -n ${MAILSTRONAUT_TEST_MODEL_DIR:-} && -n ${APP:-} ]]; then checks+=(search/meaning); fi
 
 if [[ -z ${CHECKS_READY:-} ]]; then

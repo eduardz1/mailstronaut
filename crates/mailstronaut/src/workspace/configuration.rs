@@ -419,7 +419,10 @@ impl Workspace {
             page.group(Preferences::appearance(preferences, cx))
                 .group(Preferences::sync(preferences, cx))
                 .group(Preferences::notifications(preferences, cx))
-                .group(Preferences::priority(preferences, cx, meaning))
+                .group(
+                    Preferences::priority(preferences, cx, meaning)
+                        .items(self.older_mail_setting(cx)),
+                )
                 .group(Preferences::spelling(preferences, cx))
                 .group(Preferences::translation(preferences, cx))
                 .group(Preferences::pictures(preferences, cx))

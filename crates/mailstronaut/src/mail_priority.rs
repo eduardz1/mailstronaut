@@ -17,7 +17,7 @@ use mailstronaut_config::Config;
 use mailstronaut_core::{
     mime::{notice::Personal, prose},
     store::{
-        analysis::{self, AnalysisInput, AnalysisResult},
+        analysis::{self, AnalysisInput, AnalysisResult, Older, Since},
         history::History,
         personal::Reader,
     },
@@ -40,11 +40,14 @@ pub use note::{note, shown_deadline};
 /// More than the model reads at once, in any language.
 const READ_BYTES: usize = 2048;
 const BATCH: u32 = 16;
+/// Older mail is only looked through for a day, which is quick.
+const OLDER_BATCH: u32 = 256;
 const BETWEEN_BATCHES: Duration = Duration::from_millis(20);
 const AFTER_FAILURE: Duration = Duration::from_mins(1);
 /// Mail that is older is not looked at.
 const LOOKBACK_SECONDS: i64 = 366 * 24 * 3600;
-/// Mail that is older can only want something if it states a day, as nothing else lasts so long.
+/// Mail that is older, or read, can only want something if it states a day, as nothing else
+/// lasts so long.
 const CURRENT_SECONDS: i64 = 30 * 24 * 3600;
 
 /// What the rules need from the configuration.
@@ -77,7 +80,7 @@ impl Rules {
         input: &AnalysisInput,
         correspondents: &HashSet<String>,
         encoder: Option<&Encoder>,
-        (now, policy): (i64, u32),
+        policy: u32,
     ) -> Option<AnalysisResult> {
         let direct = (self.readers.get(&input.account))
             .is_some_and(|reader| input.to.iter().any(|to| reader.is(Some(to))));
@@ -85,29 +88,21 @@ impl Rules {
             .from
             .as_ref()
             .is_some_and(|from| correspondents.contains(&from.to_lowercase()));
-        let mut asked = Input {
+        let asked = Input {
             subject: &input.subject,
             body: input.body.as_deref(),
             direct,
             automated: input.automated,
             known_sender,
             standing: standing(input.standing),
-            judged: None,
+            judged: encoder
+                .zip(input.body.as_deref())
+                .and_then(|(encoder, body)| judge(encoder, &authored(&input.subject, body))),
             authored: input.authored,
             received_at: input.received_at,
             zone: self.zone,
             max_ttl_hours: self.max_ttl_hours,
         };
-        // The model is slow, and it is not needed where only a day still ahead could matter
-        // and there is none.
-        let current = !input.read && input.received_at >= now - CURRENT_SECONDS;
-        if current || states_deadline(&asked, now) {
-            asked.judged = encoder
-                .zip(input.body.as_deref())
-                .and_then(|(encoder, body)| judge(encoder, &authored(&input.subject, body)));
-        } else {
-            asked.standing = Standing::Unwanted;
-        }
         let analysis = analyze(&asked);
         Some(AnalysisResult {
             id: input.id,
@@ -116,6 +111,27 @@ impl Rules {
             due: due(&analysis),
             data: serde_json::to_string(&analysis).ok()?,
         })
+    }
+
+    /// Whether this message states a day that is still ahead.
+    fn may_matter(&self, older: &Older, now: i64) -> bool {
+        states_deadline(&self.unwanted(older), now)
+    }
+
+    fn unwanted<'a>(&self, older: &'a Older) -> Input<'a> {
+        Input {
+            subject: "",
+            body: older.body.as_deref(),
+            direct: false,
+            automated: false,
+            known_sender: false,
+            standing: Standing::Unwanted,
+            judged: None,
+            authored: older.authored,
+            received_at: older.received_at,
+            zone: self.zone,
+            max_ttl_hours: self.max_ttl_hours,
+        }
     }
 }
 
@@ -244,12 +260,22 @@ async fn batch(
 ) -> Result<Option<Vec<i64>>, ()> {
     let now = chrono::Utc::now().timestamp();
     let policy = policy(model.is_some());
-    let inputs = store
-        .analysis_pending(rules.readers.clone(), policy, now - LOOKBACK_SECONDS, BATCH)
+    let since = Since {
+        current: now - CURRENT_SECONDS,
+        first: now - LOOKBACK_SECONDS,
+    };
+    let mut inputs = store
+        .analysis_pending(rules.readers.clone(), policy, since, BATCH)
         .await
         .map_err(|_| ())?;
     if inputs.is_empty() {
-        return Ok(None);
+        let Some(found) = older(rules, store, (now, policy), since).await? else {
+            return Ok(None);
+        };
+        inputs = found;
+    }
+    if inputs.is_empty() {
+        return Ok(Some(Vec::new()));
     }
     let correspondents = store
         .correspondents(rules.accounts.clone())
@@ -262,9 +288,7 @@ async fn batch(
         inputs
             .iter()
             .take_while(|_| !stop.is_cancelled())
-            .filter_map(|input| {
-                rules.result(input, &correspondents, encoder.as_deref(), (now, policy))
-            })
+            .filter_map(|input| rules.result(input, &correspondents, encoder.as_deref(), policy))
             .collect()
     })
     .await
@@ -281,6 +305,42 @@ async fn batch(
         .await
         .map_err(|_| ())?;
     Ok(Some(found))
+}
+
+/// Go through some of the mail that is read or older, and return what states a day that is still
+/// ahead. None means that there is no more of it.
+async fn older(
+    rules: &Arc<Rules>,
+    store: &Handle,
+    (now, policy): (i64, u32),
+    since: Since,
+) -> Result<Option<Vec<AnalysisInput>>, ()> {
+    let older = store
+        .older_pending(rules.accounts.clone(), policy, since, OLDER_BATCH)
+        .await
+        .map_err(|_| ())?;
+    let Some(first) = older.first() else {
+        return Ok(None);
+    };
+    let nothing = serde_json::to_string(&analyze(&rules.unwanted(first))).map_err(|_| ())?;
+    let looking = rules.clone();
+    let (mut asked, silent): (Vec<_>, Vec<_>) = tokio::task::spawn_blocking(move || {
+        (older.into_iter()).partition(|older| looking.may_matter(older, now))
+    })
+    .await
+    .map_err(|_| ())?;
+    let ids = |older: Vec<Older>| older.into_iter().map(|older| older.id).collect();
+    store
+        .pass_over(ids(silent), policy, nothing)
+        .await
+        .map_err(|_| ())?;
+    // The model is asked about these, so the others wait for the next time.
+    asked.truncate(usize::try_from(BATCH).unwrap_or_default());
+    store
+        .analysis_inputs(rules.readers.clone(), ids(asked))
+        .await
+        .map(Some)
+        .map_err(|_| ())
 }
 
 #[cfg(test)]
