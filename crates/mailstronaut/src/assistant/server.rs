@@ -32,7 +32,8 @@ async fn ask(request: Request) -> Result<String, String> {
 #[tool_router]
 impl Server {
     /// Find mail in every account and folder except Junk and Trash. Each result is a
-    /// conversation; read one with `read_conversation`.
+    /// conversation; read one with `read_conversation`. Only mail that is already on this
+    /// computer is searched, so finding nothing does not prove that there is none.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn search_mail(&self, search: Parameters<Search>) -> Result<String, String> {
         ask(Request::Search(search.0)).await
@@ -44,7 +45,10 @@ impl Server {
         ask(Request::Attention).await
     }
 
-    /// Read a whole conversation, oldest message first. It stays unread for the user.
+    /// Read a conversation, oldest message first. It stays unread for the user. Messages after
+    /// the first leave out what they quote, and attachments are only named. A long conversation
+    /// is cut, and says where: ask for a message that was left out by its own `message`. The
+    /// rest of a single message that is too long cannot be read.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn read_conversation(&self, read: Parameters<Read>) -> Result<String, String> {
         ask(Request::Read(read.0)).await

@@ -50,19 +50,21 @@ pub(super) struct Write {
     /// that starts with "- " is a list item.
     pub(super) text: String,
     /// `draft` of a message being written, to put this text in place of what it says. Fields
-    /// left out stay as they are.
+    /// left out stay as they are. `reply_to`, `reply_all` and `account` do nothing then.
     pub(super) draft: Option<String>,
-    /// `message` of the mail to answer. Recipients and subject then follow from it.
+    /// `message` of the mail to answer. Recipients, subject and account then follow from it.
     pub(super) reply_to: Option<String>,
     /// Answer everybody the mail went to, not only the sender.
     pub(super) reply_all: bool,
-    /// The recipients of a new message, separated by commas.
+    /// The recipients, separated by commas. In an answer or a draft they replace those it
+    /// has, so leave this out to keep them.
     pub(super) to: Option<String>,
-    /// Who gets a copy, separated by commas.
+    /// Who gets a copy, separated by commas. Replaces those of an answer or a draft as well.
     pub(super) cc: Option<String>,
-    /// The subject of a new message.
+    /// The subject. Replaces that of an answer or a draft as well.
     pub(super) subject: Option<String>,
-    /// The account to write a new message from, as named in search results.
+    /// The account to write a new message from, as named in search results. The first one is
+    /// used unless given, so say which when the user has several.
     pub(super) account: Option<String>,
 }
 
