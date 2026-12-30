@@ -93,6 +93,7 @@ impl Preferences {
     }
 
     pub fn appearance(view: &Entity<Self>, cx: &App) -> SettingGroup {
+        const GLASS: [&str; 5] = ["transparency", "transparent", "glass", "blur", "frosted"];
         let disabled = !view.read(cx).editable() || view.read(cx).busy();
         let (get, set) = Self::bind::<SharedString>(
             view,
@@ -105,6 +106,7 @@ impl Preferences {
             |v, value| v.animations = value.to_string(),
         );
         let opacity = view.read(cx).opacity.clone();
+        let (solid, set_solid) = Self::bind(view, |v| v.solid, |v, value| v.solid = value);
         crate::preferences::group()
             .title("Appearance")
             .item(
@@ -164,7 +166,16 @@ impl Preferences {
                 .description(
                     "Below 100%, what is behind the window shows through, blurred, if the desktop can blur it.",
                 )
-                .keywords(["transparency", "transparent", "glass", "blur", "frosted"])
+                .keywords(GLASS)
+                .disabled(disabled),
+            )
+            .item(
+                SettingItem::new(
+                    "Opaque when maximized",
+                    SettingField::switch(solid, set_solid),
+                )
+                .description("A window that fills the screen has only other windows behind it.")
+                .keywords(GLASS)
                 .disabled(disabled),
             )
     }

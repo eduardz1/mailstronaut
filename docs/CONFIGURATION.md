@@ -26,6 +26,7 @@ in
     light = "paper";
     dark = "mine";
     opacity = 0.8; # below 1, what is behind the window shows through, blurred; 1 unless set
+    opaqueWhenMaximized = true; # nothing shows through a window that fills the screen; false to let it
   };
 
   background.enabled = true; # keep running after the window is closed; false unless set
@@ -143,6 +144,9 @@ shows through, blurred. This works the same on every desktop whose compositor of
 protocol `ext-background-effect-v1`, or the older one of KDE. On others the window stays opaque. The
 protocols say nothing about how transparent a desktop wants its windows, so this is set here. Messages,
 and what you write, always have opaque paper behind them.
+
+A window that is maximized or full screen is opaque, because only other windows are behind it. Where it
+gets a workspace of its own, `theme.opaqueWhenMaximized = false` lets the wallpaper show through there too.
 
 ## Animations
 

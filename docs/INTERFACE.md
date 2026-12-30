@@ -77,6 +77,8 @@ goes where there is room to spare, and nothing stands on top of a letter where h
 - **What concerns the open message** (a deadline, pictures left out, a translation) is one line above
   its text, made by `notice` in `workspace/reader.rs`, with its commands at the right. In the column
   beside a letter they are below the words.
+- **Message details** only open to what is not there already: addresses behind names, copies, another
+  address for answers, a late arrival. A letter without any of it has no arrow for them.
 - **A picture beside an attachment** may only come from its own checked bytes, never from an address in
   a mail. GPUI would load that, as the rules of the renderer do not hold there.
 
@@ -90,7 +92,8 @@ of what.
   choice.
 - **Glass** (`look/glass.rs`). Where the user wants it and the compositor can blur what is behind a
   window, `look::sky` and `look::page` let it through, as much as `theme.opacity` says: the protocols
-  for blurring have no word for it. Each place has only one of the two behind it, as two layers would
+  for blurring have no word for it. A window that fills the screen has only other windows behind it
+  and is opaque, unless `theme.opaqueWhenMaximized` is false. Each place has only one of the two behind it, as two layers would
   let less through. Letters, what one writes, menus and
   dialogs stay opaque, with `theme.background` or `theme.popover`.
 - **A colour for each account** (`look::account`) stands beside its name, in the folders and in the rows. The

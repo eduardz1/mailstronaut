@@ -274,6 +274,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        crate::look::fit(window, cx);
         Theme::sync_system_appearance(Some(window), cx);
         Self::bind_keys(cx);
         // Messages about what just happened stay clear of Compose and of the open message's
@@ -487,6 +488,7 @@ impl Workspace {
                 cx.notify();
             }),
             cx.observe_window_activation(window, Self::activation_changed),
+            cx.observe_window_bounds(window, |_, window, cx| crate::look::fit(window, cx)),
             cx.observe_window_appearance(window, |this, window, cx| {
                 if this.theme_override.is_none() {
                     Theme::sync_system_appearance(Some(window), cx);

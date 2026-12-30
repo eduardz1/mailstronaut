@@ -45,10 +45,12 @@ fn how_opaque_the_window_is_survives_writing_and_stays_within_bounds() {
         crate::evaluate_unisolated(&source)
     };
     assert_eq!(read("").expect("no theme").theme.opacity.to_string(), "1");
-    let config = read("theme.opacity = 0.43;").expect("an opacity");
+    let theme = "theme = { opacity = 0.43; opaqueWhenMaximized = false; };";
+    let config = read(theme).expect("an opacity");
     let written = export(&config).expect("Nix");
     let again = crate::evaluate_unisolated(&written).expect("what was written");
     assert_eq!(again.theme.opacity.to_string(), "0.43");
+    assert!(!again.theme.opaque_when_maximized);
     assert_eq!(again.animations, crate::Animations::Off);
     assert!(read("theme.opacity = 1;").is_ok());
     for outside in ["1.1", "-0.1", "43"] {
