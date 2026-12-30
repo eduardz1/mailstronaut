@@ -48,6 +48,9 @@ impl Workspace {
         match update {
             Update::Started(account) => {
                 self.sync.running.insert(account);
+                if self.sync.requested && self.list.read(cx).delegate().missing {
+                    self.refresh_rows(window, cx);
+                }
             }
             Update::Arrived => {
                 // Mail can be searched while a new account still fetches the rest.
@@ -111,29 +114,37 @@ impl Workspace {
         self.wake_cache_indexes();
     }
 
-    /// Whether mail of the place that is shown has never been fetched and is on its way.
-    pub(super) fn is_awaited(&self, cx: &App) -> bool {
+    /// Whether mail of the place that is shown has never been fetched, and whether it is on its
+    /// way.
+    pub(super) fn awaited(&self, cx: &App) -> (bool, bool) {
         let automatic = self.sync_session.read(cx).automatic();
         let coming = |account: &String| {
-            !self.sync.errors.contains_key(account)
-                && !self.sync.paused.contains(account)
-                && (automatic || self.sync.running.contains(account))
+            let running = self.sync.running.contains(account);
+            // What stopped it before may be over when the reader asks for another try.
+            let hopeful = !self.sync.errors.contains_key(account) || self.sync.requested && running;
+            hopeful && !self.sync.paused.contains(account) && (automatic || running)
         };
-        let awaited =
-            |folder: &Folder| coming(&folder.account) && self.sync.unfetched.contains(&folder.id);
+        (self.is_unfetched(|_| true), self.is_unfetched(coming))
+    }
+
+    /// Whether nothing was fetched yet for the place that is shown, and this holds for each of
+    /// its accounts.
+    fn is_unfetched(&self, holds: impl Fn(&String) -> bool) -> bool {
+        let unfetched =
+            |folder: &Folder| holds(&folder.account) && self.sync.unfetched.contains(&folder.id);
         // An account whose folders are not known yet has an inbox all the same.
         let inbox = |account: &String| {
             let mut folders = self.account_folders(account);
             let inbox = folders.find(|folder| folder.inbox);
-            inbox.map_or_else(|| coming(account), awaited)
+            inbox.map_or_else(|| holds(account), unfetched)
         };
         match &self.scope {
             Scope::Inbox | Scope::Kept => {
                 !self.accounts.is_empty() && self.accounts.iter().all(inbox)
             }
             Scope::Account(account) => inbox(account),
-            Scope::Folder { .. } => self.shown_folder().is_some_and(awaited),
-            Scope::Junk => self.junk().any(awaited),
+            Scope::Folder { .. } => self.shown_folder().is_some_and(unfetched),
+            Scope::Junk => self.junk().next().is_some() && self.junk().all(unfetched),
         }
     }
 

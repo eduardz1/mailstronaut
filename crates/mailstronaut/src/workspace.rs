@@ -1,7 +1,7 @@
 //! The main window.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     path::PathBuf,
     rc::Rc,
     sync::Arc,
@@ -239,6 +239,8 @@ pub struct Workspace {
     faces: crate::faces::Faces,
     /// Senders and websites whose images are loaded without asking.
     image_sources: BTreeSet<String>,
+    /// Messages whose way out of a mailing list was taken since the start.
+    unsubscribed: HashSet<i64>,
     /// Shows pictures as they arrive.
     _faces: Task<()>,
     search_pause: Task<()>,
@@ -286,7 +288,10 @@ impl Workspace {
         Self::bind_keys(cx);
         // Messages about what just happened stay clear of Compose and of the open message's
         // own buttons, which are along the top.
-        Theme::global_mut(cx).notification.placement = Anchor::BottomCenter;
+        let notices = &mut Theme::global_mut(cx).notification;
+        notices.placement = Anchor::BottomCenter;
+        // Over the line of commands for several chosen conversations.
+        notices.margins.bottom = gpui::px(60.);
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search mail"));
@@ -375,6 +380,7 @@ impl Workspace {
             _faces: follow_faces,
             faces: services.faces,
             image_sources: BTreeSet::new(),
+            unsubscribed: HashSet::new(),
             search,
             filters,
             filter: SearchFilter::default(),

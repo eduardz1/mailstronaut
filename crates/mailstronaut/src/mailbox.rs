@@ -250,6 +250,8 @@ pub struct Rows {
     pub indexing_words: bool,
     /// Mail of this place has never been fetched and is on its way.
     pub fetching: bool,
+    /// It has never been fetched, and nothing is on its way.
+    pub missing: bool,
     /// What is in this place has been read, even if that is nothing.
     pub seen: bool,
     pub has_accounts: bool,

@@ -23,7 +23,7 @@ use super::{
     cells::{Due, HOVERED},
     dates::{due_brief, due_label, mailbox_today, short_date},
     shape::{Beside, margin},
-    stage::{EDGE, SIDE, glint, line},
+    stage::{EDGE, SIDE, glint, line, ring},
 };
 use crate::{
     countdown::{self, Nearness},
@@ -111,14 +111,24 @@ impl Rows {
 
 /// A row in Kit's list, which knows the rows that are chosen but not the one that is open.
 ///
-/// The arrow keys only go past mail, so where they are looks like what the pointer is on.
+/// The arrow keys only go past mail, so where they are looks like what the pointer is on. While
+/// another message is open it also has a ring, as Delete is for this row and not for that one.
 #[derive(IntoElement)]
 pub struct Line {
     item: ListItem,
     content: AnyElement,
     open: bool,
     several: bool,
-    pointed: bool,
+    keys: Keys,
+}
+
+/// Where the arrow keys are, seen from a row.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Keys {
+    Elsewhere,
+    Here,
+    /// Here, while another message is open.
+    Apart,
 }
 
 impl Selectable for Line {
@@ -147,8 +157,9 @@ impl RenderOnce for Line {
         self.item
             .selected(chosen)
             .when(chosen && self.open, |item| item.child(glint(cx)))
-            .when(!chosen && self.pointed, |item| {
+            .when(!chosen && self.keys != Keys::Elsewhere, |item| {
                 item.bg(cx.theme().list_hover)
+                    .when(self.keys == Keys::Apart, |item| item.child(ring(cx)))
             })
             .child(self.content)
     }
@@ -257,7 +268,11 @@ impl ListDelegate for Rows {
             content: content.into_any_element(),
             open: self.is_open(row),
             several: self.several,
-            pointed: chosen && self.focused,
+            keys: match (chosen && self.focused, &self.open) {
+                (false, _) => Keys::Elsewhere,
+                (true, None) => Keys::Here,
+                (true, Some(_)) => Keys::Apart,
+            },
         })
     }
 
@@ -325,8 +340,15 @@ impl ListDelegate for Rows {
             let scene = Waiting(Scene::Launch).into_any_element();
             (scene, "Getting your mail…", words)
         } else if self.only_unread {
-            let words = "All mail in this place has been read.";
-            (Scene::Clear.into_any_element(), "Nothing unread", words)
+            let words = "All mail here has been read.";
+            (Scene::Clear.into_any_element(), "No unread mail", words)
+        } else if self.missing {
+            let words = "Check for mail to fetch it.";
+            (
+                Scene::Launch.into_any_element(),
+                "Not downloaded yet",
+                words,
+            )
         } else if self.has_accounts {
             let words = "New messages will appear here.";
             (Scene::Clear.into_any_element(), "No mail here", words)

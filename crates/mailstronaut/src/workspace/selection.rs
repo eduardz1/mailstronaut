@@ -1,6 +1,6 @@
 //! Acting on conversations of the list: one, or several chosen together.
 
-mod all;
+pub(super) mod all;
 mod moving;
 
 use gpui::assets::IconName as AssetIcon;
@@ -21,6 +21,7 @@ use mailstronaut_core::{
 };
 use mailstronaut_mail::imap::FlagChange;
 
+use self::all::grouped;
 use super::{View, Workspace};
 use crate::mailbox::{Row, RowAction};
 
@@ -70,7 +71,7 @@ fn conversations(count: usize) -> String {
     if count == 1 {
         "1 conversation".into()
     } else {
-        format!("{count} conversations")
+        format!("{} conversations", grouped(count))
     }
 }
 
@@ -292,7 +293,7 @@ impl Workspace {
         true
     }
 
-    /// What can be done with several chosen rows: archive, trash, spam, read and star, in this
+    /// What can be done with several chosen rows: archive, trash, junk, read and star, in this
     /// order.
     fn choice_buttons(&self, rows: &[Row], cx: &Context<Self>) -> [AnyElement; 5] {
         let button = |id: &'static str, icon: AssetIcon, name: &'static str, keys: &str| {
@@ -368,7 +369,7 @@ impl Workspace {
                 .with_size(gpui::component::Size::Medium)
                 .content(
                     div().flex_1().min_w_0().child(
-                        Label::new(format!("{} selected", rows.len()))
+                        Label::new(format!("{} selected", grouped(rows.len())))
                             .text_sm()
                             .font_semibold()
                             .truncate(),

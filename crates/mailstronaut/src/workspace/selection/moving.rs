@@ -22,16 +22,16 @@ impl Workspace {
                 .is_some_and(|folder| folder.role == Some(FolderRole::Junk))
     }
 
-    /// What can be said of the mail that is shown: that it is spam, or in Junk that it is not.
+    /// What can be said of the mail that is shown: that it is junk, or in Junk that it is not.
     pub(in crate::workspace) fn verdict(&self) -> (AssetIcon, &'static str) {
         if self.shows_junk() {
-            (AssetIcon::Inbox, "Not spam")
+            (AssetIcon::Inbox, "Not junk")
         } else {
-            (AssetIcon::Ban, "Spam")
+            (AssetIcon::Ban, "Move to Junk")
         }
     }
 
-    /// Say that this is spam, or in Junk that it is not. The server learns from where it is put.
+    /// Say that this is junk, or in Junk that it is not. The server learns from where it is put.
     pub(in crate::workspace) fn judge(
         &self,
         rows: Vec<Row>,
@@ -90,7 +90,8 @@ impl Workspace {
         }
         if let Some(account) = missing {
             let message = format!(
-                "{account} has no {} folder. Set one in your Nix configuration.",
+                "{} has no {} folder. Set one in your Nix configuration.",
+                self.account_name(&account),
                 role.label()
             );
             say(message, window, cx);
@@ -138,10 +139,12 @@ impl Workspace {
         let next = rows.neighbour(&leaving);
         let next = next.and_then(|place| rows.row(place)).cloned();
         // The hold is stored with the move: IDLE can start a sync pass at any moment, and
-        // opening a message is usually what makes it happen.
+        // opening a message is usually what makes it happen. Undo is offered once all are
+        // stored, which takes some seconds for a thousand.
+        let hold = UNDO_GRACE.as_secs() + requests.len() as u64 / 200;
         let not_before = chrono::Utc::now()
             .timestamp()
-            .saturating_add(i64::try_from(UNDO_GRACE.as_secs()).unwrap_or(i64::MAX));
+            .saturating_add(i64::try_from(hold).unwrap_or(i64::MAX));
         let job = self.runtime.spawn(async move {
             let mut moved = Vec::new();
             let mut gone = None;

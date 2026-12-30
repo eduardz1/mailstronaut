@@ -34,14 +34,20 @@ impl Workspace {
         Button::new("list-menu")
             .ghost()
             .icon(AssetIcon::Ellipsis)
-            .accessibility_label("All mail here")
-            .tooltip("All mail here")
+            .accessibility_label("List actions")
+            .tooltip("List actions")
             .disabled(self.accounts.is_empty() || self.demo)
             .dropdown_menu(menu)
     }
 
     /// Says that the list has only unread mail, and ends that.
     pub(in crate::workspace) fn unread_only(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
+        // Escape would forget the search as well.
+        let hint = if self.is_searching() {
+            "Show read mail too"
+        } else {
+            "Show read mail too · Esc"
+        };
         self.filter.unread.then(|| {
             div().flex_none().child(
                 Button::new("leave-unread")
@@ -50,7 +56,7 @@ impl Workspace {
                     .label("Unread")
                     .icon(IconName::Close)
                     .accessibility_label("Show read mail too")
-                    .tooltip("Show read mail too · Esc")
+                    .tooltip(hint)
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_unread(window, cx))),
             )
         })
@@ -91,7 +97,7 @@ impl Workspace {
                     return;
                 }
                 match unread {
-                    Ok(Ok(0)) => say(format!("All mail in {place} is read."), window, cx),
+                    Ok(Ok(0)) => say(format!("There is no unread mail in {place}."), window, cx),
                     Ok(Ok(unread)) => Self::confirm_reading(unread, &place, window, cx),
                     _ => complain("Unable to count unread mail.", window, cx),
                 }
@@ -104,9 +110,11 @@ impl Workspace {
         let title = if unread == 1 {
             "Mark 1 message as read?".to_owned()
         } else {
-            format!("Mark {} messages as read?", grouped(unread))
+            format!("Mark {} messages as read?", grouped(unread as usize))
         };
-        let about = format!("This is all unread mail in {place}, here and on the server.");
+        let about = format!(
+            "This is all unread mail in {place} that has been downloaded. It is marked as read here and on the server, and that cannot be undone."
+        );
         let this = cx.entity().downgrade();
         window.open_alert_dialog(cx, move |dialog, _, _| {
             let this = this.clone();
@@ -114,7 +122,7 @@ impl Workspace {
                 .confirm()
                 .title(title.clone())
                 .description(about.clone())
-                .ok_text("Mark all as read")
+                .ok_text("Mark as read")
                 .on_ok(move |_, window, cx| {
                     _ = this.update(cx, |this, cx| this.read_all(window, cx));
                     true
@@ -157,7 +165,7 @@ impl Workspace {
 }
 
 /// A number with commas between its thousands, as it can be long.
-fn grouped(number: u32) -> String {
+pub(in crate::workspace) fn grouped(number: usize) -> String {
     let digits = number.to_string();
     let first = digits.len() % 3;
     let mut text = String::new();

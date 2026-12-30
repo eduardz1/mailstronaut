@@ -12,7 +12,8 @@ use std::{collections::HashMap, rc::Rc, sync::Arc, time::Duration};
 
 use page::{ListPage, Request, Until};
 
-use super::{View, Workspace};
+use super::{View, Workspace, selection::all::grouped};
+use crate::notices::say;
 
 pub(super) mod page;
 
@@ -183,7 +184,7 @@ impl Workspace {
         }
         self.name_search(window, cx);
         self.sync.unfetched = unfetched;
-        let fetching = self.is_awaited(cx);
+        let (unfetched, fetching) = self.awaited(cx);
         // The first mail of a place comes a few messages at a time, and the list once it is full.
         let empty = self.browse.loaded == 0 && self.open.row.is_none();
         if fetching && empty && rows.len() < FULL {
@@ -227,6 +228,7 @@ impl Workspace {
             crate::mailbox::replace_with_priority(list, rows, group, &aliases, window, cx);
             list.delegate_mut().body_excerpt = excerpt;
             list.delegate_mut().fetching = fetching;
+            list.delegate_mut().missing = unfetched && !fetching;
             list.delegate_mut().more = self.browse.more;
         });
         self.show_reached(window, cx);
@@ -235,6 +237,11 @@ impl Workspace {
                 let all = list.delegate().all();
                 list.set_selected_indices(all, window, cx);
             });
+            if self.browse.more {
+                let first = grouped(count);
+                let text = format!("Only the first {first} conversations are selected.");
+                say(text, window, cx);
+            }
         }
         // A refused configuration is told until it is right, also when mail arrives meanwhile.
         self.status = self.configuration_problem().unwrap_or_default();
@@ -261,7 +268,7 @@ impl Workspace {
             .filter_map(|row| row.conversation)
             .collect();
         // Which account a message belongs to is only a question where several are mixed.
-        let names = if self.scope == Scope::Inbox && self.accounts.len() > 1 {
+        let names = if matches!(self.scope, Scope::Inbox | Scope::Junk) && self.accounts.len() > 1 {
             self.declaration
                 .active()
                 .into_iter()
@@ -271,7 +278,7 @@ impl Workspace {
         } else {
             HashMap::new()
         };
-        let fetching = self.is_awaited(cx);
+        let (unfetched, fetching) = self.awaited(cx);
         self.list.update(cx, |list, cx| {
             let rows = list.delegate_mut();
             rows.loading = true;
@@ -281,6 +288,7 @@ impl Workspace {
             rows.indexing_words = self.words.as_ref().is_some_and(|index| index.queued() > 0);
             rows.has_accounts = !self.accounts.is_empty();
             rows.fetching = fetching;
+            rows.missing = unfetched && !fetching;
             rows.account_names = names;
             cx.notify();
         });

@@ -45,6 +45,16 @@ pub(super) fn glint(cx: &App) -> Div {
         )
 }
 
+/// Around the row that the keys act on, while the strong mark is on another one that is open.
+pub(super) fn ring(cx: &App) -> Div {
+    div()
+        .absolute()
+        .inset_0()
+        .rounded(cx.theme().radius)
+        .border_1()
+        .border_color(cx.theme().ring.opacity(0.6))
+}
+
 /// Whether the next frames show things on their way.
 pub fn set(list: &mut ListState<Rows>, window: &Window, cx: &App) {
     let several = list.selected_indices(cx).len() > 1;
@@ -87,11 +97,16 @@ pub fn stage(list: &ListState<Rows>, window: &Window, cx: &App) -> Option<impl I
     };
     let light = rows.light_now(now).filter(|_| open.is_some());
     let light = light.and_then(|top| seen(top + offset));
-    let light = light.map(|top| tint(top).child(glint(cx)));
+    // Among several chosen rows it goes over their colour.
+    let light = light.map(|top| {
+        let place = if rows.several { slot(top) } else { tint(top) };
+        place.child(glint(cx))
+    });
     // Seen from the side of the list, the pointer has not moved.
     let mouse = window.mouse_position();
+    let keyed = |index: &IndexPath| rows.focused && rows.selected == Some(*index);
     let pointed = shown.iter().filter(|(index, _)| {
-        if rows.focused && rows.selected == Some(*index) {
+        if keyed(index) {
             return true;
         }
         let top = rows.top(*index) + offset + bounds.top();
@@ -102,7 +117,11 @@ pub fn stage(list: &ListState<Rows>, window: &Window, cx: &App) -> Option<impl I
     });
     let pointed = pointed
         .filter(|(index, _)| Some(*index) != open && !selected.contains(index))
-        .map(|(_, top)| slot(*top).bg(cx.theme().list_hover));
+        .map(|(index, top)| {
+            let apart = keyed(index) && rows.open.is_some();
+            let place = slot(*top).bg(cx.theme().list_hover);
+            place.when(apart, |place| place.child(ring(cx)))
+        });
 
     // Those that close up take its room, and what leaves is seen in what is left of that.
     let closing = |top: Pixels| {
@@ -128,7 +147,7 @@ pub fn stage(list: &ListState<Rows>, window: &Window, cx: &App) -> Option<impl I
     let leaving: Vec<_> = leaving.collect();
     let others = shown
         .iter()
-        .filter(|(index, _)| Some(*index) != open && selected.contains(index))
+        .filter(|(index, _)| selected.contains(index))
         .map(|(_, top)| tint(*top));
     let written = written(rows, &shown, now, cx);
     Some(

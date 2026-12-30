@@ -5,7 +5,7 @@ import hashlib
 import time
 
 from between import Line, many
-from ui import PLACE, ROW, App, deliver, folder, key, mail, run, say, wait
+from ui import BUTTON, PLACE, ROW, App, deliver, folder, key, mail, run, say, wait
 
 line = Line()
 inbox = mail / "work"
@@ -29,7 +29,16 @@ def moving(app):
     return shots[0] != shots[1]
 
 
+line.online = False
 with App() as app:
+    app.click("work", PLACE)
+    app.find("Not downloaded yet")
+    app.picture("unreachable")
+    line.online = True
+    app.click("Check for mail", BUTTON)
+    app.gone("Not downloaded yet")
+    say("mail that could not be fetched yet is not said to be none")
+
     app.click("Toggle work submenu")
     app.click("Lists", PLACE)
     looks, rows = 0, []

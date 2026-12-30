@@ -105,9 +105,9 @@ impl Workspace {
         };
         let (spam, name) = self.verdict();
         let hint = if self.shows_junk() {
-            "Not spam: move the conversation to the inbox · Alt+J"
+            "Not junk: move the conversation to Inbox · Alt+J"
         } else {
-            "Spam: move the conversation to Junk · Alt+J"
+            "Move the conversation to Junk · Alt+J"
         };
         ToolbarGroup::new("message-move")
             .label("Move")

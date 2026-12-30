@@ -39,7 +39,7 @@ with App() as app:
     app.find("Unsubscribe at once.example.test?")
     app.picture("question")
     app.all("Unsubscribe", BUTTON)[-1].click()
-    app.find("That did not work. Press again to try another way.")
+    app.find("This did not work. Press Unsubscribe again for another way.")
     app.click("Unsubscribe", BUTTON)
     app.find("Open lists.example.test to unsubscribe?")
     assert not pages()

@@ -1,10 +1,7 @@
 //! Ends a subscription in the way the open message offers. Nobody is asked before the reader
 //! agreed, and is told whom.
 
-use gpui::component::{
-    Disableable as _, Sizable as _, WindowExt as _,
-    button::{Button, ButtonVariants as _},
-};
+use gpui::component::{Disableable as _, Sizable as _, WindowExt as _, button::Button};
 use gpui::{Context, Styled as _, Window};
 use mailstronaut_core::{mailto::Mailto, mime::unsubscribe::host};
 
@@ -17,7 +14,6 @@ pub(super) enum Leaving {
     #[default]
     Not,
     Asking,
-    Done,
     /// The one request failed. The other ways are left.
     Refused,
 }
@@ -39,20 +35,30 @@ impl Workspace {
             .or_else(|| ways.page.map(Way::Page))
     }
 
-    /// Not for spam: an answer tells its sender that somebody reads it.
+    /// Whether the way out of the open message was taken since the start.
+    fn is_left(&self) -> bool {
+        let row = self.open.row.as_ref();
+        row.is_some_and(|row| self.unsubscribed.contains(&row.id))
+    }
+
+    /// Not for junk: an answer tells its sender that somebody reads it.
     pub(super) fn unsubscribe_button(&self, cx: &Context<Self>) -> Option<Button> {
         if self.shows_junk() {
             return None;
         }
         self.way_out()?;
-        let done = self.open.leaving == Leaving::Done;
+        let done = self.is_left();
         Some(
             Button::new("unsubscribe")
-                .ghost()
+                .outline()
                 .xsmall()
                 .flex_none()
                 .label(if done { "Unsubscribed" } else { "Unsubscribe" })
-                .tooltip("Get no more mail like this")
+                .tooltip(if done {
+                    "The request was sent"
+                } else {
+                    "Stop getting mail like this"
+                })
                 .loading(self.open.leaving == Leaving::Asking)
                 .disabled(done)
                 .on_click(cx.listener(|this, _, window, cx| this.unsubscribe(window, cx))),
@@ -73,7 +79,7 @@ impl Workspace {
             // The title is also what a screen reader says first.
             Some(Way::Request(address)) => (
                 format!("Unsubscribe at {}?", name(&address)),
-                "It is told that you want no more mail like this.",
+                "A request to stop this mail is sent there. No page opens in your browser.",
                 "Unsubscribe",
                 Way::Request(address),
             ),
@@ -112,8 +118,12 @@ impl Workspace {
         if epoch != self.open.generation || self.open.leaving == Leaving::Asking {
             return;
         }
+        let Some(message) = self.open.row.as_ref().map(|row| row.id) else {
+            return;
+        };
         self.open.leaving = Leaving::Asking;
         let address = address.to_owned();
+        let place = host(&address).unwrap_or_default();
         let job = self
             .runtime
             .spawn(async move { mailstronaut_mail::unsubscribe::ask(&address).await });
@@ -123,21 +133,22 @@ impl Workspace {
                 let here = epoch == this.open.generation;
                 if here {
                     this.open.leaving = if agreed {
-                        Leaving::Done
+                        Leaving::Not
                     } else {
                         Leaving::Refused
                     };
                 }
                 if agreed {
-                    say("You are unsubscribed. It can take a few days.", window, cx);
-                } else if here {
-                    complain(
-                        "That did not work. Press again to try another way.",
-                        window,
-                        cx,
+                    this.unsubscribed.insert(message);
+                    let text = format!(
+                        "The request was sent to {place}. Mail can still arrive for a few days."
                     );
+                    say(text, window, cx);
+                } else if here && this.way_out().is_some() {
+                    let text = "This did not work. Press Unsubscribe again for another way.";
+                    complain(text, window, cx);
                 } else {
-                    complain("Unable to unsubscribe.", window, cx);
+                    complain(format!("Unable to unsubscribe at {place}."), window, cx);
                 }
                 cx.notify();
             });

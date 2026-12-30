@@ -243,15 +243,19 @@ impl Workspace {
                 )
                 .child(self.list_menu(cx))
                 .children(self.unread_only(cx))
-                .when(!self.found.is_empty(), |row| {
-                    row.child(
-                        Label::new(self.found.clone())
-                            .flex_none()
-                            .px_1()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground),
-                    )
-                }),
+                // Beside a message there is not room for both.
+                .when(
+                    !self.found.is_empty() && (last || !self.filter.unread),
+                    |row| {
+                        row.child(
+                            Label::new(self.found.clone())
+                                .flex_none()
+                                .px_1()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground),
+                        )
+                    },
+                ),
         )
     }
 

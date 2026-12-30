@@ -18,7 +18,7 @@ def places(subject):
 
 
 def all_here(app, what):
-    app.click("All mail here", BUTTON)
+    app.click("List actions", BUTTON)
     app.click(what, ITEM)
 
 
@@ -28,7 +28,7 @@ with App() as app:
 
     app.search("Prize")
     app.open("Prize 0000", "Hello.")
-    app.click("Spam", BUTTON)
+    app.click("Move to Junk", BUTTON)
     app.find("Moved to Junk")
     app.rows()
     app.all("Prize", ROW)[0].click()
@@ -36,7 +36,7 @@ with App() as app:
     key("shift", "Down")
     app.find("3 selected")
     app.picture("choice")
-    app.click("Spam", BUTTON)
+    app.click("Move to Junk", BUTTON)
     wait("four of them in Junk", lambda: places("Prize") == {"INBOX": 1, "Junk": 4}, 20)
     say("one and several are taken for spam")
 
@@ -67,6 +67,12 @@ with App() as app:
     app.gone("Show read mail too")
     say("read mail can be left out")
 
+    app.gone("Mark unread")
+    key("alt", "Down")
+    app.find("Mark unread")
+    key("Escape")
+    say("with nothing open, the keys begin where the list is")
+
     app.click("work", PLACE)
     app.search("")
     key("ctrl", "l")
@@ -91,7 +97,7 @@ with App() as app:
     app.find("messages as read?")
     time.sleep(0.5)
     app.picture("question")
-    app.click("Mark all as read", BUTTON)
+    app.click("Mark as read", BUTTON)
     wait("nothing unread in the inboxes", lambda: not any("Bulletin" in subject for subject in unread()))
     wait("the server to know", lambda: not other.ask(other.select, "INBOX") or not other.ask(other.uid, "SEARCH", "UNSEEN")[0].split(), 30)
     assert waiting > 700 and any("Prize" in subject for subject in unread()), "Junk was not asked about"

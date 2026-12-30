@@ -53,6 +53,7 @@ goes where there is room to spare, and nothing stands on top of a letter where h
 ## Rules
 
 - **Selecting is not opening.** The arrow keys go past mail, and where they are looks like what the pointer is on.
+  While another message is open that row has a ring as well, because Delete and its like are for it.
   Only the open message has the strong colour and the light. The pointer is not seen while keys are used, and
   with Alt the same keys open what they come to. Arrows, a list that is loaded again and a view that comes back change
   nothing. A click or Enter opens a message, and only then can it be marked as read.

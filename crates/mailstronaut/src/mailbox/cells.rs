@@ -54,7 +54,7 @@ pub fn menu(mut menu: PopupMenu, list: &ListState<Rows>) -> PopupMenu {
         ("Archive", RowAction::Move(FolderRole::Archive)),
         ("Trash", RowAction::Move(FolderRole::Trash)),
         (
-            if rows.junk { "Not spam" } else { "Spam" },
+            if rows.junk { "Not junk" } else { "Junk" },
             RowAction::Judge,
         ),
     ] {
