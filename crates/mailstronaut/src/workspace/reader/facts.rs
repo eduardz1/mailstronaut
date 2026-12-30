@@ -44,35 +44,37 @@ pub(super) fn recipients(to: &[Mailbox], cc: &[Mailbox]) -> String {
     let shown: Vec<_> = people.by_ref().take(SHOWN).collect();
     let rest = people.count();
     match (shown.is_empty(), rest) {
-        (true, _) => String::new(),
+        (true, _) => "to undisclosed recipients".into(),
         (false, 0) => format!("to {}", shown.join(", ")),
         (false, 1) => format!("to {} and 1 other", shown.join(", ")),
         (false, rest) => format!("to {} and {rest} others", shown.join(", ")),
     }
 }
 
-/// Names with their addresses, each on a line.
-fn addresses(people: &[Mailbox]) -> String {
+/// The name of somebody, unless a program wrote the address in its place.
+fn name(person: &Mailbox) -> Option<&str> {
+    let name = person.name.as_deref()?.trim();
+    let address = person.address.as_deref().unwrap_or_default();
+    (!name.is_empty() && !name.eq_ignore_ascii_case(address)).then_some(name)
+}
+
+/// Names with their addresses.
+fn addresses(people: &[Mailbox]) -> Vec<String> {
     let people = people
         .iter()
-        .map(|person| match (&person.name, &person.address) {
+        .map(|person| match (name(person), &person.address) {
             (Some(name), Some(address)) => visible(&format!("{name} <{address}>")),
-            (Some(one), None) | (None, Some(one)) => visible(one),
+            (Some(name), None) => visible(name),
+            (None, Some(address)) => visible(address),
             (None, None) => "—".into(),
         });
-    people.collect::<Vec<_>>().join("\n")
+    people.collect()
 }
 
 /// What the lines beside the sender leave out: addresses behind names, who got only a copy, and
 /// anything out of the ordinary. Most letters have nothing of the kind.
-fn details(headers: &Headers, received: i64, zone: &str) -> Vec<(&'static str, String)> {
-    // Some programs write the address in the place of the name as well.
-    let named = |mailbox: &Mailbox| {
-        mailbox.address.is_some()
-            && mailbox.name.as_deref().is_some_and(|name| {
-                !name.trim().is_empty() && Some(name.trim()) != mailbox.address.as_deref()
-            })
-    };
+fn details(headers: &Headers, received: i64, zone: &str) -> Vec<(&'static str, Vec<String>)> {
+    let named = |mailbox: &Mailbox| mailbox.address.is_some() && name(mailbox).is_some();
     let place = |mailboxes: &[Mailbox]| -> Vec<_> {
         let addresses = mailboxes
             .iter()
@@ -95,7 +97,7 @@ fn details(headers: &Headers, received: i64, zone: &str) -> Vec<(&'static str, S
     }
     let late = |sent: &i64| received.abs_diff(*sent) > LATE;
     if let Some(sent) = headers.date.filter(late) {
-        details.push(("Sent", dates::long_date(sent, zone)));
+        details.push(("Sent", vec![dates::long_date(sent, zone)]));
     }
     details
 }
@@ -220,11 +222,8 @@ impl Workspace {
         let recipients = headers.map(|headers| recipients(&headers.to, &headers.cc));
         let details =
             headers.map_or_else(Vec::new, |headers| details(headers, row.received_at, zone));
-        // Addresses are never cut off in a narrow column, where they often would be.
-        let quiet = |text: String| {
-            let label = Label::new(text).text_sm().text_color(muted);
-            label.when(!narrow, gpui::Styled::truncate)
-        };
+        // Addresses are never cut off: the end of one can be what tells who wrote.
+        let quiet = |text: String| Label::new(text).text_sm().text_color(muted);
         let date = quiet(dates::long_date(row.received_at, zone)).id("message-date");
         let (below, beside) = if narrow {
             (Some(date), None)
@@ -281,10 +280,13 @@ impl Workspace {
                     .columns(1)
                     .bordered(false)
                     .small()
-                    .label_width(px(68.));
-                let list = details
-                    .into_iter()
-                    .fold(list, |list, (name, value)| list.item(name, value, 1));
+                    .label_width(px(76.));
+                let list = details.into_iter().fold(list, |list, (name, values)| {
+                    let values = values.into_iter().enumerate();
+                    let values = values.map(|(line, value)| Label::new(value).id((name, line)));
+                    let values = div().pt(px(2.)).pb_1p5().flex().flex_col().children(values);
+                    list.item(name, values.into_any_element(), 1)
+                });
                 view.child(
                     div()
                         .id("message-details-list")
@@ -296,16 +298,17 @@ impl Workspace {
     }
 
     fn details_button(&self, cx: &Context<Self>) -> Button {
+        let (icon, words) = if self.open.headers {
+            (IconName::ChevronUp, "Hide details")
+        } else {
+            (IconName::ChevronDown, "Show details")
+        };
         Button::new("message-details")
             .ghost()
             .xsmall()
-            .icon(if self.open.headers {
-                IconName::ChevronUp
-            } else {
-                IconName::ChevronDown
-            })
-            .accessibility_label("Message details")
-            .tooltip("Message details")
+            .icon(icon)
+            .accessibility_label(words)
+            .tooltip(words)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.open.headers = !this.open.headers;
                 cx.notify();
@@ -542,7 +545,7 @@ mod tests {
             "to Ada, bob@example.test, Cy and 2 others"
         );
         assert_eq!(recipients(&headers.to[..1], &[]), "to Ada");
-        assert_eq!(recipients(&[], &[]), "");
+        assert_eq!(recipients(&[], &[]), "to undisclosed recipients");
     }
 
     #[test]
@@ -553,10 +556,10 @@ mod tests {
             details(&message.headers, received, "UTC")
         };
         let date = "Date: Thu, 1 Jan 1970 01:00:00 +0000";
-        let plain = "To: \"me@example.test\" <me@example.test>\r\nReply-To: ADA@example.test";
+        let plain = "To: \"Me@example.test\" <me@example.test>\r\nReply-To: ADA@example.test";
         assert_eq!(of(&format!("{date}\r\n{plain}"), 3630), []);
         let late = of(&format!("{date}\r\n{plain}"), 9000);
-        assert_eq!(late, [("Sent", "Thu 1 Jan 1970, 01:00".to_owned())]);
+        assert_eq!(late, [("Sent", vec!["Thu 1 Jan 1970, 01:00".to_owned()])]);
         let names = |lines| of(lines, 0).into_iter().map(|(name, _)| name);
         assert!(names("To: Me <me@example.test>").eq(["To"]));
         assert!(names("To: a@b.test, c@b.test, d@b.test, e@b.test").eq(["To"]));

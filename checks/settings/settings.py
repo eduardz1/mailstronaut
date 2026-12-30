@@ -72,7 +72,7 @@ with App() as app:
     app.click("Window opacity", SLIDER)
     key("Left")
     opacity = app.find("%").name
-    switch(app, "Opaque when maximized")
+    switch(app, "Opaque when maximised or full screen")
     number(app, "Poll interval", "120")
     number(app, "History limit", "30")
     show(app, "appearance")

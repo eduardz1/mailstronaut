@@ -7,6 +7,7 @@ use std::{
 };
 
 use gpui::assets::IconName as AssetIcon;
+use gpui::base::StyledExt as _;
 use gpui::component::{
     Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _, DropdownButton},
@@ -15,7 +16,8 @@ use gpui::component::{
     setting::{SelectIndex, SettingField, SettingGroup, SettingItem, SettingsState},
 };
 use gpui::{
-    AppContext as _, Context, IntoElement, ParentElement as _, Styled as _, Window, div, px,
+    AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use mailstronaut_core::{
     mime::{Mailbox, visible},
@@ -29,6 +31,8 @@ use super::{
     reader::{notice, quiet},
 };
 use crate::{html_worker::Content, notices::say};
+
+const LEFT_OUT: &str = "Images from the web were left out.";
 
 /// What became of the images of one message.
 #[derive(Default)]
@@ -120,7 +124,7 @@ impl Workspace {
             } else {
                 "Load images"
             })
-            .tooltip("The sender may notice that you opened this message")
+            .tooltip("The sender can see that you opened this message, and your network address")
             .on_click(cx.listener(|this, _, window, cx| {
                 let images = this.html_reader.read(cx).web_images().to_vec();
                 this.load_images(images, true, window, cx);
@@ -131,7 +135,7 @@ impl Workspace {
             .ghost()
             .small()
             .disabled(loading.is_some())
-            .menu_accessibility_label("Always load images")
+            .menu_accessibility_label("More choices for images")
             .dropdown_menu(move |menu, _, cx| {
                 let Some(this) = workspace.upgrade() else {
                     return menu;
@@ -140,9 +144,11 @@ impl Workspace {
             });
         Some(notice(
             quiet(AssetIcon::Image, cx),
-            Label::new("Pictures from the web were left out.")
+            div()
                 .id("web-images")
-                .text_sm(),
+                .role(Role::Note)
+                .aria_label(LEFT_OUT)
+                .child(Label::new(LEFT_OUT).text_sm().font_medium()),
             div().child(load),
             cx,
         ))
@@ -158,14 +164,20 @@ impl Workspace {
         let sender = self
             .image_sender()
             .filter(|sender| !self.image_sources.contains(sender));
-        let sender = sender.map(|sender| (format!("In mail from {}", visible(&sender)), sender));
+        let sender =
+            sender.map(|sender| (format!("In all mail from {}", visible(&sender)), sender));
         let websites = websites
             .into_iter()
-            .map(|website| (format!("From the website {website}"), website));
-        // In Junk nothing is loaded by itself, whoever it says it is from.
-        if !self.in_junk() {
+            .map(|website| (format!("From {website}, in all mail"), website));
+        let mut choices = sender.into_iter().chain(websites).peekable();
+        // Whoever it says it is from.
+        if self.in_junk() {
+            menu = menu
+                .label("Images in Junk never load by themselves")
+                .separator();
+        } else if choices.peek().is_some() {
             menu = menu.label("Always load images");
-            for (label, source) in sender.into_iter().chain(websites) {
+            for (label, source) in choices {
                 menu = menu.item(PopupMenuItem::new(label).on_click(cx.listener(
                     move |this, _, window, cx| this.always_load(source.clone(), window, cx),
                 )));
@@ -190,7 +202,12 @@ impl Workspace {
         .scrollable(true)
     }
 
-    fn always_load(&mut self, source: String, window: &Window, cx: &mut Context<Self>) {
+    fn always_load(&mut self, source: String, window: &mut Window, cx: &mut Context<Self>) {
+        let text = format!(
+            "Images from {} now always load. Settings lists what you allowed.",
+            visible(&source)
+        );
+        say(text, window, cx);
         self.allow_images(source, true, window, cx);
         self.load_images(self.unasked_images(true, cx), true, window, cx);
     }
@@ -210,7 +227,11 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             if !matches!(job.await, Ok(Ok(()))) {
                 _ = this.update_in(cx, |this, window, cx| {
-                    say("This could not be saved.", window, cx);
+                    say(
+                        "The allowed senders and websites could not be saved.",
+                        window,
+                        cx,
+                    );
                     this.read_image_sources(window, cx);
                 });
             }
@@ -305,7 +326,7 @@ impl Workspace {
         const KEYWORDS: [&str; 6] = ["images", "pictures", "remote", "web", "privacy", "tracking"];
         let group = crate::preferences::group()
             .title("Images in mail")
-            .description("Images from the web stay out of a message until you load them, because the sender can see that. The menu beside \"Load images\" always loads those of a sender or a website, listed here.");
+            .description("Images from the web are left out until you load them, because the sender can then see when you opened the message, and your network address. In the menu beside \"Load images\" you can allow a sender or a website for good. Those are listed here. In Junk, nothing loads by itself.");
         if self.image_sources.is_empty() {
             return group.item(
                 SettingItem::render(|_, _, _| {

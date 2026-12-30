@@ -171,14 +171,15 @@ with App(watch) as app:
     app.picture("images")
 
     # A sender can be allowed for good. Then its images are asked for when a message is opened.
-    app.click("Always load images", BUTTON)
+    app.click("More choices for images", BUTTON)
     app.picture("choices")
-    assert not app.has("From the website"), "an address without a name cannot be allowed"
-    app.click("In mail from alpha@example.test")
+    assert not app.has(", in all mail"), "an address without a name cannot be allowed"
+    app.click("In all mail from alpha@example.test")
     wait("the sender to be allowed", lambda: query("SELECT source FROM image_sources") == [("alpha@example.test",)])
     # Nothing arrived, so they are still offered.
-    app.click("Always load images", BUTTON)
-    app.gone("In mail from alpha@example.test")
+    app.click("More choices for images", BUTTON)
+    app.find("Allowed senders and websites…")
+    assert not app.has("In all mail from") and not app.has("Always load images"), "nothing is left to allow"
     app.click("Allowed senders and websites…")
     app.click("Remove alpha@example.test", BUTTON)
     app.find("No sender or website is allowed yet.")

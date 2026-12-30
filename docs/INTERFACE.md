@@ -74,7 +74,7 @@ goes where there is room to spare, and nothing stands on top of a letter where h
   written, it is Send, and Compose is outlined.
 - **Lines of text stay short.** The message, a page of settings and the reminders have a greatest
   width, however wide the window is.
-- **What concerns the open message** (a deadline, pictures left out, a translation) is one line above
+- **What concerns the open message** (a deadline, images left out, a translation) is one line above
   its text, made by `notice` in `workspace/reader.rs`, with its commands at the right. In the column
   beside a letter they are below the words.
 - **Message details** only open to what is not there already: addresses behind names, copies, another
