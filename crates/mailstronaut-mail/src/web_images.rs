@@ -59,10 +59,11 @@ pub async fn load(urls: &[String]) -> Vec<(String, Vec<u8>)> {
 
 /// Only reaches the public internet, and only over HTTPS.
 pub(crate) fn public_client() -> reqwest::Result<Client> {
-    options()
-        .https_only(true)
-        .dns_resolver(Arc::new(Public))
-        .build()
+    public_options().build()
+}
+
+pub(crate) fn public_options() -> ClientBuilder {
+    options().https_only(true).dns_resolver(Arc::new(Public))
 }
 
 fn options() -> ClientBuilder {

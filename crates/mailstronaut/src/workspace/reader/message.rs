@@ -224,7 +224,7 @@ impl Workspace {
                     menu = menu.item(PopupMenuItem::new(link.as_str().to_owned()).on_click(
                         move |_, window, cx| {
                             _ = workspace.update(cx, |this, cx| {
-                                this.open_link(epoch, target.clone(), window, cx);
+                                this.open_link(epoch, &target, window, cx);
                             });
                         },
                     ));

@@ -199,7 +199,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if let crate::html_reader::Event::Link(epoch, link) = event {
-            self.open_link(*epoch, link.clone(), window, cx);
+            self.open_link(*epoch, link, window, cx);
             return;
         }
         let (crate::html_reader::Event::Ready(epoch) | crate::html_reader::Event::Failed(epoch)) =
@@ -245,7 +245,7 @@ impl Workspace {
     pub(super) fn open_link(
         &mut self,
         epoch: u64,
-        link: mailstronaut_render::Link,
+        link: &mailstronaut_render::Link,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -269,7 +269,7 @@ impl Workspace {
         if let Some(claimed) = link.claims() {
             Self::ask_about_link(claimed.to_owned(), epoch, link.clone(), window, cx);
         } else {
-            self.follow_link(epoch, link, window, cx);
+            self.follow_link(epoch, link.as_str().to_owned(), window, cx);
         }
     }
 
@@ -296,17 +296,17 @@ impl Workspace {
                 .ok_variant(ButtonVariant::Secondary)
                 .on_ok(move |_, window, cx| {
                     _ = this.update(cx, |this, cx| {
-                        this.follow_link(epoch, link.clone(), window, cx);
+                        this.follow_link(epoch, link.as_str().to_owned(), window, cx);
                     });
                     true
                 })
         });
     }
 
-    fn follow_link(
+    pub(super) fn follow_link(
         &mut self,
         epoch: u64,
-        link: mailstronaut_render::Link,
+        address: String,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
@@ -319,7 +319,7 @@ impl Workspace {
         let work_cancel = cancel.clone();
         let job = self
             .runtime
-            .spawn(async move { crate::link_portal::open(link, &work_cancel).await });
+            .spawn(async move { crate::link_portal::open(&address, &work_cancel).await });
         cx.spawn_in(window, async move |this, cx| {
             let result = job.await;
             _ = this.update_in(cx, |this, window, cx| {

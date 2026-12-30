@@ -115,27 +115,6 @@ async fn server(root: PathBuf) -> Connection {
         .expect("private portal")
 }
 
-fn target() -> Link {
-    let mut document =
-        mailstronaut_render::Document::new(&format!("<a href='{TARGET}'>Synthetic link</a>"), &[])
-            .expect("synthetic HTML");
-    document
-        .paint(mailstronaut_render::View {
-            width: 100,
-            height: 80,
-            window_height: 80,
-            scale: 1.0,
-            dark: false,
-            paper: [255; 3],
-            quote: true,
-            scroll_x: 0.0,
-            scroll_y: 0.0,
-        })
-        .expect("painted document")
-        .links[0]
-        .clone()
-}
-
 fn count(root: &std::path::Path) -> usize {
     std::fs::read_to_string(root.join("portal-requests.jsonl"))
         .unwrap_or_default()
@@ -149,21 +128,23 @@ async fn handoff_is_explicit_bounded_cancellable_and_redacted() {
     let root = root();
     let portal = server(root.clone()).await;
     let cancel = CancellationToken::new();
-    assert_eq!(open(target(), &cancel).await, Ok(()));
+    assert_eq!(open(TARGET, &cancel).await, Ok(()));
+    let file = open("file:///etc/passwd", &cancel).await;
+    assert_eq!(file, Err("This is not a web page."));
     assert_eq!(count(&root), 1);
     std::fs::write(root.join("portal-response"), "1").expect("cancel response");
     assert_eq!(
-        open(target(), &cancel).await,
+        open(TARGET, &cancel).await,
         Err("Opening the link was cancelled or refused.")
     );
     std::fs::write(root.join("portal-response"), "refuse").expect("refusal");
     assert_eq!(
-        open(target(), &cancel).await,
+        open(TARGET, &cancel).await,
         Err("Browser portal is unavailable or refused the request.")
     );
     std::fs::write(root.join("portal-response"), "hold").expect("withheld response");
     assert_eq!(
-        super::open_with_timeout(target(), &cancel, Duration::from_millis(100)).await,
+        super::open_with_timeout(TARGET, &cancel, Duration::from_millis(100)).await,
         Err("Browser portal did not respond. Try again.")
     );
     assert_eq!(
@@ -174,7 +155,7 @@ async fn handoff_is_explicit_bounded_cancellable_and_redacted() {
     let already_cancelled = CancellationToken::new();
     already_cancelled.cancel();
     assert_eq!(
-        open(target(), &already_cancelled).await,
+        open(TARGET, &already_cancelled).await,
         Err("Opening the link was cancelled.")
     );
     assert_eq!(
@@ -184,7 +165,7 @@ async fn handoff_is_explicit_bounded_cancellable_and_redacted() {
     );
     let active = CancellationToken::new();
     let work_cancel = active.clone();
-    let work = tokio::spawn(async move { open(target(), &work_cancel).await });
+    let work = tokio::spawn(async move { open(TARGET, &work_cancel).await });
     tokio::time::timeout(Duration::from_secs(2), async {
         while count(&root) < 5 {
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -202,9 +183,7 @@ async fn handoff_is_explicit_bounded_cancellable_and_redacted() {
     );
     drop(portal);
     tokio::time::sleep(Duration::from_millis(50)).await;
-    let unavailable = open(target(), &cancel)
-        .await
-        .expect_err("no portal service");
+    let unavailable = open(TARGET, &cancel).await.expect_err("no portal service");
     assert_eq!(
         unavailable,
         "Browser portal is unavailable or refused the request."

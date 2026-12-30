@@ -60,6 +60,7 @@ mod shift;
 mod sync_view;
 mod translate;
 mod unfold;
+mod unsubscribe;
 mod warnings;
 mod web_images;
 mod writing;

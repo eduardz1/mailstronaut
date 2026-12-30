@@ -75,10 +75,14 @@ folder's history, a window at a time. The position is stored with the mail it st
 interruption repeats nothing. IDLE wakes the loop when mail arrives; otherwise it looks every five
 minutes.
 
-Each pass covers the inbox, the folders with a role such as Sent or Archive, and the folder that is
-open, and begins with the newest messages of each. If more arrived than a few pages hold, or a pass is
+Each pass covers the inbox, the folders with a role such as Sent or Archive, the folder that is
+open, and those of one's own. One STATUS question tells whether anything in a folder changed since the last
+pass, and only then is it opened. A pass begins with the newest messages of each. If more arrived than a few pages hold, or a pass is
 interrupted before they meet the mail that is known, the gap is written down and the walk through the
 history starts again from there.
+
+**News** is mail that arrived in the inbox or a folder of one's own after the folder was known, so the first
+download of a folder announces nothing.
 
 **No answer is not an empty answer.** A server that refuses something, or a connection that breaks in
 the middle, leaves the mail in the list as it is. The IMAP library passes over a refusal at the end of an
@@ -94,7 +98,8 @@ previews, the models and an assistant never mark anything.
 **What the user does shows at once** and waits in the database until the server has done it, also
 across a restart. A move waits a few seconds first, for Undo, and for the marks of its message. If
 the server refuses, the message comes back and the refusal is shown; the other changes and new mail
-go on. Messages are removed from a folder by their UID only, so that mail another program marked as
+go on. Marks go to the server for many messages at a time, and moves one by one. Each of the two goes on for 15 seconds in a
+pass, so that a large backlog does not keep new mail waiting. Messages are removed from a folder by their UID only, so that mail another program marked as
 deleted is safe.
 
 ## Sending
@@ -108,6 +113,15 @@ it again. Putting a copy into Sent is a separate step, whose failure never sends
 
 Only Cancel stops a message on its way. When the last window is closed, the program stays until the
 server has answered.
+
+## Leaving a mailing list
+
+`mime/unsubscribe.rs` reads what `List-Unsubscribe` offers, and in this order the button beside the sender
+uses it: one request over HTTPS (RFC 8058), a message that the user still has to send, or a page in the browser. The
+request goes to public addresses only, carries nothing but the words of the standard, and follows no redirection.
+Before a request or a page the user is told the name of the computer, because these headers can say
+anything: their signature is not checked. Mail in Junk has no such button, as an answer
+tells its sender that somebody reads it.
 
 ## Showing a message
 

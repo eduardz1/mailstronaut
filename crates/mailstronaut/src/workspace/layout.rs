@@ -385,6 +385,7 @@ impl Workspace {
         let open = self.open.row.as_ref();
         let opened = open.map(|_| layout.opened);
         self.list.update(cx, |list, cx| {
+            list.delegate_mut().light_up(open, cx.reduce_motion());
             crate::mailbox::reshape(list, shape, opened, open, window, cx);
         });
     }
@@ -392,7 +393,7 @@ impl Workspace {
     /// Whoever draws the list goes on for as long as its rows are on their way.
     pub(super) fn stage_rows(&self, window: &Window, cx: &mut Context<Self>) {
         self.list
-            .update(cx, |list, _| crate::mailbox::set_stage(list, window));
+            .update(cx, |list, cx| crate::mailbox::set_stage(list, window, cx));
     }
 
     /// Whether the open message has a place of its own beside the list.

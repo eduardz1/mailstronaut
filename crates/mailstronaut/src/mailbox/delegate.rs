@@ -3,7 +3,7 @@
 use std::time::Instant;
 
 use gpui::assets::IconName as AssetIcon;
-use gpui::base::{SelectionKey, StyledExt};
+use gpui::base::{Selectable, SelectionKey, StyledExt};
 use gpui::component::{
     ActiveTheme as _, Icon, IndexPath, Sizable as _,
     button::{Button, ButtonVariants as _},
@@ -14,7 +14,7 @@ use gpui::component::{
 };
 use gpui::{
     Animation, AnimationExt as _, AnyElement, App, Context, InteractiveElement as _, IntoElement,
-    ParentElement as _, Role, StatefulInteractiveElement as _, Styled, Window, div,
+    ParentElement as _, RenderOnce, Role, StatefulInteractiveElement as _, Styled, Window, div,
     prelude::FluentBuilder as _, px,
 };
 
@@ -109,8 +109,53 @@ impl Rows {
     }
 }
 
+/// A row in Kit's list, which knows the rows that are chosen but not the one that is open.
+///
+/// The arrow keys only go past mail, so where they are looks like what the pointer is on.
+#[derive(IntoElement)]
+pub struct Line {
+    item: ListItem,
+    content: AnyElement,
+    open: bool,
+    several: bool,
+    pointed: bool,
+}
+
+impl Selectable for Line {
+    fn selected(mut self, selected: bool) -> Self {
+        self.item = self.item.selected(selected);
+        self
+    }
+
+    fn is_selected(&self) -> bool {
+        self.item.is_selected()
+    }
+
+    fn secondary_selected(mut self, selected: bool) -> Self {
+        self.item = self.item.secondary_selected(selected);
+        self
+    }
+}
+
+impl RenderOnce for Line {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let chosen = if self.several {
+            self.item.is_selected()
+        } else {
+            self.open
+        };
+        self.item
+            .selected(chosen)
+            .when(chosen && self.open, |item| item.child(glint(cx)))
+            .when(!chosen && self.pointed, |item| {
+                item.bg(cx.theme().list_hover)
+            })
+            .child(self.content)
+    }
+}
+
 impl ListDelegate for Rows {
-    type Item = ListItem;
+    type Item = Line;
 
     fn sections_count(&self, _: &App) -> usize {
         self.sections()
@@ -189,7 +234,7 @@ impl ListDelegate for Rows {
             .relative()
             .children(beside)
             .children(content);
-        Some(
+        let item =
             // A list item is exposed as a named row only with an explicit role. Kit's item
             // supplies the id and the label; without the role, assistive technology sees an
             // unnamed element and keyboard focus has no name.
@@ -206,10 +251,14 @@ impl ListDelegate for Rows {
                 // Keeps chosen rows apart.
                 .border_y_1()
                 .border_color(crate::look::gap(cx))
-                .accessibility_label(label)
-                .when(chosen, |item| item.child(glint(cx)))
-                .child(content),
-        )
+                .accessibility_label(label);
+        Some(Line {
+            item,
+            content: content.into_any_element(),
+            open: self.is_open(row),
+            several: self.several,
+            pointed: chosen && self.focused,
+        })
     }
 
     fn set_selected_index(
@@ -219,7 +268,7 @@ impl ListDelegate for Rows {
         cx: &mut Context<ListState<Self>>,
     ) {
         // ListState owns the index and focus. Only ListEvent::Confirm opens mail.
-        self.choose(selected, cx.reduce_motion());
+        self.selected = selected;
         cx.notify();
     }
 

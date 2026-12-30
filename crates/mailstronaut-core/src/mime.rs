@@ -2,6 +2,7 @@
 
 mod extract;
 mod prose;
+pub mod unsubscribe;
 
 pub use prose::prose;
 
@@ -190,6 +191,8 @@ pub struct Projection {
     pub status: Status,
     /// Plain text of the body, if the sender wrote any.
     pub text: Option<String>,
+    /// How to stop getting mail like this, if the message says so.
+    pub unsubscribe: Option<unsubscribe::Unsubscribe>,
 }
 
 impl Projection {
@@ -522,5 +525,6 @@ pub fn project(raw: &[u8]) -> Result<Projection, Error> {
         preview,
         attachments,
         status,
+        unsubscribe: unsubscribe::Unsubscribe::of(&message),
     })
 }

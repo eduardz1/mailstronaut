@@ -271,6 +271,12 @@ pub struct Rows {
     /// The row that keyboard selection is on. Kit keeps focus on the list, so assistive
     /// technology is told about this row through the active-descendant relationship.
     pub selected: Option<IndexPath>,
+    /// The message that is being read. Its row has the light.
+    pub open: Option<Row>,
+    /// Whether several rows are chosen.
+    pub several: bool,
+    /// Whether keys go to the list, and so to the row that is selected.
+    pub focused: bool,
     pub glide: glide::Glide,
     /// Rows are on their way, and drawn by [`stage`] instead of the list.
     pub staged: bool,
@@ -530,6 +536,10 @@ impl Rows {
         self.dates
             .get(group)
             .map_or(&self.items[..], |(_, rows)| &self.items[rows.clone()])
+    }
+
+    pub fn is_open(&self, row: &Row) -> bool {
+        self.open.as_ref().is_some_and(|open| open.same_group(row))
     }
 
     /// Where a conversation is listed.

@@ -15,4 +15,5 @@ pub mod oauth;
 pub mod page;
 pub mod rich;
 pub mod smtp;
+pub mod unsubscribe;
 pub mod web_images;
