@@ -99,9 +99,11 @@ fn ownership_of(path: &Path, text: Option<&str>) -> Result<Ownership, Error> {
     if metadata.file_type().is_symlink() {
         let target = fs::canonicalize(path).map_err(|_| Error::Read)?;
         let module_link = target.parent() == Some(Path::new("/nix/store"))
-            && target
-                .file_name()
-                .is_some_and(|name| name.to_string_lossy().ends_with("-mailstronaut-config.nix"))
+            && target.file_name().is_some_and(|name| {
+                let name = name.to_string_lossy();
+                name.ends_with("-mailstronaut-config.nix")
+                    || name.ends_with("-mailstronaut-keymap.nix")
+            })
             && text.starts_with(crate::native::MANAGED_HEADER);
         return Ok(if module_link {
             Ownership::Managed

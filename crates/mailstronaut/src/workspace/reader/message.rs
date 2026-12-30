@@ -18,7 +18,8 @@ use gpui::{
 };
 use mailstronaut_core::mime::Projection;
 
-use super::super::{ReaderMode, View, Workspace};
+use super::super::{FocusLinks, ReaderMode, View, Workspace};
+use crate::keymap::hint;
 
 /// One file. In a narrow column its name needs the room of the picture.
 fn file(narrow: bool) -> Attachment {
@@ -214,7 +215,7 @@ impl Workspace {
             .ghost()
             .icon(AssetIcon::Link)
             .accessibility_label("Links in this message")
-            .tooltip("Links in this message · Ctrl+Shift+L")
+            .tooltip(hint("Links in this message", &FocusLinks, cx))
             .track_focus(&self.link_focus)
             .disabled(self.link_cancel.is_some())
             .dropdown_menu(move |mut menu, _, _| {

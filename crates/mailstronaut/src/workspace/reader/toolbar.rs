@@ -15,7 +15,11 @@ use gpui::{
 use mailstronaut_core::{reminders::When, reply::Kind, store::folders::FolderRole};
 use mailstronaut_mail::imap::FlagChange;
 
-use super::super::{Layout, ReaderMode, Workspace};
+use super::super::{
+    Archive, Forward, Layout, ReaderMode, Reply, ReplyAll, Spam, ToggleRead, ToggleStar, Trash,
+    Workspace,
+};
+use crate::keymap::hint;
 
 impl Workspace {
     fn command(
@@ -23,7 +27,7 @@ impl Workspace {
         id: &'static str,
         icon: AssetIcon,
         name: &'static str,
-        hint: &'static str,
+        hint: gpui::SharedString,
         run: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
         cx: &Context<Self>,
     ) -> Button {
@@ -50,11 +54,11 @@ impl Workspace {
                 }
             })
             .accessibility_label(if starred { "Unstar" } else { "Star" })
-            .tooltip(if starred {
-                "Unstar · Alt+S"
-            } else {
-                "Star · Alt+S"
-            })
+            .tooltip(hint(
+                if starred { "Unstar" } else { "Star" },
+                &ToggleStar,
+                cx,
+            ))
             .disabled(self.demo)
             .on_click(cx.listener(|this, _, window, cx| {
                 this.toggle_flag(FlagChange::Starred, window, cx);
@@ -76,7 +80,7 @@ impl Workspace {
                     "toggle-read",
                     AssetIcon::Mail,
                     "Mark unread",
-                    "Mark unread · Alt+U",
+                    hint("Mark unread", &ToggleRead, cx),
                     flag(FlagChange::Seen),
                     cx,
                 )
@@ -85,7 +89,7 @@ impl Workspace {
                     "toggle-read",
                     AssetIcon::MailOpen,
                     "Mark read",
-                    "Mark read · Alt+U",
+                    hint("Mark read", &ToggleRead, cx),
                     flag(FlagChange::Seen),
                     cx,
                 )
@@ -104,10 +108,10 @@ impl Workspace {
             this.judge(this.open.row.clone().into_iter().collect(), window, cx);
         };
         let (spam, name) = self.verdict();
-        let hint = if self.shows_junk() {
-            "Not junk: move the conversation to Inbox · Alt+J"
+        let judging = if self.shows_junk() {
+            "Not junk: move the conversation to Inbox"
         } else {
-            "Move the conversation to Junk · Alt+J"
+            "Move the conversation to Junk"
         };
         ToolbarGroup::new("message-move")
             .label("Move")
@@ -116,7 +120,7 @@ impl Workspace {
                 "archive",
                 AssetIcon::Archive,
                 "Archive",
-                "Archive the conversation · Alt+E",
+                hint("Archive the conversation", &Archive, cx),
                 relocate(FolderRole::Archive),
                 cx,
             ))
@@ -124,11 +128,11 @@ impl Workspace {
                 "trash",
                 AssetIcon::Trash,
                 "Trash",
-                "Move the conversation to Trash · Alt+D",
+                hint("Move the conversation to Trash", &Trash, cx),
                 relocate(FolderRole::Trash),
                 cx,
             ))
-            .child(self.command("spam", spam, name, hint, judge, cx))
+            .child(self.command("spam", spam, name, hint(judging, &Spam, cx), judge, cx))
             .content(div().flex_none().child(self.move_picker_control(false)))
     }
 
@@ -162,7 +166,7 @@ impl Workspace {
                         "reply",
                         AssetIcon::Reply,
                         "Reply",
-                        "Reply · Alt+R",
+                        hint("Reply", &Reply, cx),
                         respond(Kind::Reply),
                         cx,
                     )
@@ -173,7 +177,7 @@ impl Workspace {
                         "reply-all",
                         AssetIcon::ReplyAll,
                         "Reply all",
-                        "Reply all · Alt+A",
+                        hint("Reply all", &ReplyAll, cx),
                         respond(Kind::ReplyAll),
                         cx,
                     )
@@ -184,7 +188,7 @@ impl Workspace {
                         "forward",
                         AssetIcon::Forward,
                         "Forward",
-                        "Forward · Alt+F",
+                        hint("Forward", &Forward, cx),
                         respond(Kind::Forward),
                         cx,
                     )

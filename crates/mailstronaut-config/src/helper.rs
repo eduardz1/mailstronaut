@@ -119,8 +119,7 @@ fn evaluate(source: &[u8]) -> Response {
 
 /// Evaluate only UTF-8 input to plain data, redacting errors.
 fn evaluate_raw(source: &[u8]) -> Response {
-    let data = text(source)
-        .and_then(|text| crate::native::raw_data(text).map_err(|_| "it is not plain data".into()));
+    let data = text(source).and_then(crate::native::raw_data);
     data.map_or_else(Response::Rejected, Response::Raw)
 }
 
@@ -132,9 +131,8 @@ fn text(source: &[u8]) -> Result<&str, String> {
 }
 
 /// What is wrong, in words that name lines and settings and never repeat a value.
-fn reason(error: &snix_serde::Error) -> String {
+pub(crate) fn reason(error: &snix_serde::Error) -> String {
     use snix_serde::Error as E;
-    let quoted = |text: &str| Some(text.split('`').nth(1)?.to_owned());
     match error {
         // The evaluator shows the place as `--> [code]:3:16`, with the line itself below it.
         E::NixErrors { errors } => errors
@@ -150,24 +148,34 @@ fn reason(error: &snix_serde::Error) -> String {
                 || "it could not be evaluated".into(),
                 |line| format!("there is a mistake on line {line}"),
             ),
-        E::Deserialization(text) if text.starts_with("unknown field") => quoted(text).map_or_else(
-            || "it has a setting that does not exist".into(),
-            |name| format!("there is no setting called {name}"),
-        ),
-        E::Deserialization(text) if text.starts_with("missing field") => quoted(text).map_or_else(
-            || "a setting is missing".into(),
-            |name| format!("{name} is missing"),
-        ),
-        E::Deserialization(text) => text.rsplit_once("expected ").map_or_else(
-            || "a setting has a value that is not possible".into(),
-            |(_, expected)| format!("a setting has a value other than {expected}"),
-        ),
+        E::Deserialization(text) => misfit(text),
         E::UnexpectedType { expected, got } => {
             format!("a setting has a value of the kind {got}, not {expected}")
         }
         E::IntegerConversion { .. } => "a number is too large or too small".into(),
         _ => "a setting has a value that is not possible".into(),
     }
+}
+
+/// What does not fit the settings, from what Serde says of it.
+pub(crate) fn misfit(text: &str) -> String {
+    let quoted = || text.split('`').nth(1);
+    if text.starts_with("unknown field") {
+        return quoted().map_or_else(
+            || "it has a setting that does not exist".into(),
+            |name| format!("there is no setting called {name}"),
+        );
+    }
+    if text.starts_with("missing field") {
+        return quoted().map_or_else(
+            || "a setting is missing".into(),
+            |name| format!("{name} is missing"),
+        );
+    }
+    text.rsplit_once("expected ").map_or_else(
+        || "a setting has a value that is not possible".into(),
+        |(_, expected)| format!("a setting has a value other than {expected}"),
+    )
 }
 
 /// A writer which refuses an entire write once the byte limit would be exceeded.

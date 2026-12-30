@@ -92,11 +92,40 @@ fn marks_follow_the_text_they_were_put_on() {
 
 #[test]
 fn an_edit_is_found_without_cutting_characters() {
-    assert_eq!(difference("abc", "abXc", 3), (2..2, 1));
-    assert_eq!(difference("abc", "abXc", 0), (2..2, 1));
-    assert_eq!(difference("ab", "abb", 2), (1..1, 1));
-    assert_eq!(difference("é", "è", 2), (0..2, 2));
-    assert_eq!(difference("aa", "a", 1), (1..2, 0));
+    let one = |old, new, cursor| differences(old, new, &[cursor]);
+    assert_eq!(one("abc", "abXc", 3), [(2..2, 1)]);
+    assert_eq!(one("abc", "abXc", 0), [(2..2, 1)]);
+    assert_eq!(one("ab", "abb", 2), [(1..1, 1)]);
+    assert_eq!(one("é", "è", 2), [(0..2, 2)]);
+    assert_eq!(one("aa", "a", 1), [(1..2, 0)]);
+    assert_eq!(one("aa", "a", 0), [(0..1, 0)]);
+}
+
+#[test]
+fn what_is_between_cursors_stays_as_it_is() {
+    assert_eq!(
+        differences("abold\nbplain", "Xabold\nXbplain", &[1, 8]),
+        [(0..0, 1), (6..6, 1)]
+    );
+    assert_eq!(
+        differences("one two", "\none\n two", &[1, 5]),
+        [(0..0, 1), (3..3, 1)],
+        "in one line, and with new lines"
+    );
+    assert_eq!(
+        differences("one\ntwo", "ne\nwo", &[0, 3]),
+        [(0..1, 0), (4..5, 0)]
+    );
+    assert_eq!(
+        differences("one\ntwo\nsix", "X\ntwo\nX", &[1, 7]),
+        [(0..3, 1), (8..11, 1)],
+        "instead of something"
+    );
+    assert_eq!(
+        differences("é\nbc", "x\nx", &[1, 3]),
+        [(0..2, 1), (3..5, 1)],
+        "of other lengths"
+    );
 }
 
 #[test]

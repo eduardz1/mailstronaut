@@ -109,6 +109,16 @@ impl Styles {
             .map_or_else(Style::default, |at| self.at(at))
     }
 
+    /// The style of what is written over a range: that of its start, or of the text it follows.
+    #[must_use]
+    pub fn typed(&self, range: &Range<usize>) -> Style {
+        if range.is_empty() {
+            self.before(range.start)
+        } else {
+            self.at(range.start)
+        }
+    }
+
     /// Whether all of a range has a mark.
     #[must_use]
     pub fn all(&self, range: &Range<usize>, mark: Mark) -> bool {
@@ -184,18 +194,54 @@ impl Styles {
     }
 }
 
-/// What was replaced to turn one text into another, and with how much. The cursor tells which
-/// of two equal letters was typed.
+/// What was replaced to turn one text into another, and with how much, first to last.
+///
+/// The cursors, in the order of the text, tell which of two equal letters was typed, and that what
+/// is between them stayed.
 #[must_use]
-pub fn difference(old: &str, new: &str, cursor: usize) -> (Range<usize>, usize) {
-    if let Some(length) = new.len().checked_sub(old.len())
-        && let Some(at) = cursor.checked_sub(length)
-        && let (Some(before), Some(after)) = (old.get(..at), old.get(at..))
-        && new.starts_with(before)
-        && new.get(cursor..) == Some(after)
-    {
-        return (at..at, length);
+pub fn differences(old: &str, new: &str, cursors: &[usize]) -> Vec<(Range<usize>, usize)> {
+    if let Some(same) = same_everywhere(old, new, cursors) {
+        return same;
     }
+    if cursors.len() < 2 || old.matches('\n').count() != new.matches('\n').count() {
+        return vec![difference(old, new)];
+    }
+    let mut start = 0;
+    let lines = old.split('\n').zip(new.split('\n'));
+    let lines = lines.filter_map(|(old, new)| {
+        let line = start;
+        start += old.len() + 1;
+        let (range, length) = difference(old, new);
+        (old != new).then(|| (line + range.start..line + range.end, length))
+    });
+    lines.collect()
+}
+
+/// As much written at each cursor, or as much deleted there.
+fn same_everywhere(old: &str, new: &str, cursors: &[usize]) -> Option<Vec<(Range<usize>, usize)>> {
+    let count = cursors.len();
+    let (more, less) = (
+        new.len().saturating_sub(old.len()),
+        old.len().saturating_sub(new.len()),
+    );
+    if count == 0 || !(more + less).is_multiple_of(count) {
+        return None;
+    }
+    let (more, less) = (more / count, less / count);
+    let (mut from, mut to) = (0, 0);
+    let mut found = Vec::with_capacity(count);
+    for cursor in cursors {
+        let end = cursor.checked_sub(more)?;
+        let between = new.get(to..end)?;
+        let start = from + between.len();
+        (old.get(from..start)? == between).then_some(())?;
+        (from, to) = (start + less, *cursor);
+        found.push((start..from, more));
+    }
+    (old.get(from..)? == new.get(to..)?).then_some(found)
+}
+
+fn difference(old: &str, new: &str) -> (Range<usize>, usize) {
     let mut start = old
         .bytes()
         .zip(new.bytes())

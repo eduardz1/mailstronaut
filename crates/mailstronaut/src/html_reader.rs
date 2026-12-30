@@ -8,10 +8,9 @@ use std::{sync::Arc, time::Duration};
 
 use gpui::component::{ActiveTheme as _, scroll::ScrollableElement as _};
 use gpui::{
-    Context, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding,
-    MouseButton, ParentElement as _, Pixels, Render, RenderImage, ScrollHandle,
-    StatefulInteractiveElement as _, Styled as _, Task, Window, canvas, div, point,
-    prelude::FluentBuilder as _, px,
+    Context, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, Pixels, Render, RenderImage, ScrollHandle, StatefulInteractiveElement as _,
+    Styled as _, Task, Window, canvas, div, point, prelude::FluentBuilder as _, px,
 };
 use mailstronaut_render::{Link, View};
 use tokio::sync::watch;
@@ -21,22 +20,28 @@ use pointer::Drag;
 use visible::{Shown, Visible, same_layout};
 
 gpui::actions!(
-    html_reader,
+    mailstronaut,
     [
         #[derive(Eq)]
-        /// Scroll the HTML viewport by one page.
+        /// Scroll the message by a line.
+        LineDown,
+        #[derive(Eq)]
+        /// Scroll the message back a line.
+        LineUp,
+        #[derive(Eq)]
+        /// Scroll the message by one page.
         PageDown,
         #[derive(Eq)]
-        /// Scroll the HTML viewport back one page.
+        /// Scroll the message back one page.
         PageUp,
         #[derive(Eq)]
-        /// Scroll to the top of the HTML document.
+        /// Go to the beginning of the message.
         DocumentHome,
         #[derive(Eq)]
-        /// Scroll to the bottom of the HTML document.
+        /// Go to the end of the message.
         DocumentEnd,
         #[derive(Eq)]
-        /// Copy the highlighted HTML text.
+        /// Copy the selected text of the message.
         CopySelection
     ]
 );
@@ -123,15 +128,8 @@ impl HtmlReader {
         runtime: &tokio::runtime::Handle,
         page: ScrollHandle,
         window: &Window,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> Self {
-        cx.bind_keys([
-            KeyBinding::new("pagedown", PageDown, Some("MailHtml")),
-            KeyBinding::new("pageup", PageUp, Some("MailHtml")),
-            KeyBinding::new("home", DocumentHome, Some("MailHtml")),
-            KeyBinding::new("end", DocumentEnd, Some("MailHtml")),
-            KeyBinding::new("ctrl-c", CopySelection, Some("MailHtml")),
-        ]);
         let mut reader = Self {
             focus: cx.focus_handle(),
             page,
@@ -620,6 +618,8 @@ impl Render for HtmlReader {
             .on_action(cx.listener(|this, _: &CopySelection, _, cx| this.copy_selection(cx)))
             .on_action(cx.listener(|this, _: &PageDown, _, cx| this.scroll_page(1.0, cx)))
             .on_action(cx.listener(|this, _: &PageUp, _, cx| this.scroll_page(-1.0, cx)))
+            .on_action(cx.listener(|this, _: &LineDown, _, cx| this.scroll_page(0.1, cx)))
+            .on_action(cx.listener(|this, _: &LineUp, _, cx| this.scroll_page(-0.1, cx)))
             .on_action(cx.listener(|this, _: &DocumentHome, _, cx| {
                 this.page.set_offset(point(px(0.), px(0.)));
                 cx.notify();

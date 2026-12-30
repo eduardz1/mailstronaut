@@ -21,7 +21,8 @@ use mailstronaut_core::{
 };
 use mailstronaut_mail::imap::FlagChange;
 
-use super::{View, Workspace};
+use super::{Archive, Spam, ToggleRead, ToggleStar, Trash, View, Workspace};
+use crate::keymap::hint;
 use crate::numbers::grouped;
 use crate::{
     mailbox::{Row, RowAction},
@@ -303,13 +304,14 @@ impl Workspace {
     /// What can be done with several chosen rows: archive, trash, junk, read and star, in this
     /// order.
     fn choice_buttons(&self, rows: &[Row], cx: &Context<Self>) -> [AnyElement; 5] {
-        let button = |id: &'static str, icon: AssetIcon, name: &'static str, keys: &str| {
-            Button::new(id)
-                .ghost()
-                .icon(icon)
-                .tooltip(format!("{name}{keys}"))
-                .accessibility_label(name)
-        };
+        let button =
+            |id: &'static str, icon: AssetIcon, name: &'static str, action: &dyn gpui::Action| {
+                Button::new(id)
+                    .ghost()
+                    .icon(icon)
+                    .tooltip(hint(name, action, cx))
+                    .accessibility_label(name)
+            };
         let toggle = |flag: FlagChange| {
             cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
                 let rows = this.chosen(cx);
@@ -331,26 +333,21 @@ impl Workspace {
         let starred = rows.iter().all(|row| row.starred);
         let star = if starred { "Remove star" } else { "Star" };
         [
-            button("choice-archive", AssetIcon::Archive, "Archive", " · Alt+E")
+            button("choice-archive", AssetIcon::Archive, "Archive", &Archive)
                 .on_click(relocate(FolderRole::Archive))
                 .into_any_element(),
-            button(
-                "choice-trash",
-                AssetIcon::Trash,
-                "Move to Trash",
-                " · Delete",
-            )
-            .on_click(relocate(FolderRole::Trash))
-            .into_any_element(),
-            button("choice-spam", spam, verdict, " · Alt+J")
+            button("choice-trash", AssetIcon::Trash, "Move to Trash", &Trash)
+                .on_click(relocate(FolderRole::Trash))
+                .into_any_element(),
+            button("choice-spam", spam, verdict, &Spam)
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.judge(this.chosen(cx), window, cx);
                 }))
                 .into_any_element(),
-            button("choice-read", read_icon, read, " · Alt+U")
+            button("choice-read", read_icon, read, &ToggleRead)
                 .on_click(toggle(FlagChange::Seen))
                 .into_any_element(),
-            button("choice-star", AssetIcon::Star, star, " · Alt+S")
+            button("choice-star", AssetIcon::Star, star, &ToggleStar)
                 .selected(starred)
                 .on_click(toggle(FlagChange::Starred))
                 .into_any_element(),

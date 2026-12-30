@@ -21,7 +21,8 @@ store can hide that, so `ci/nix-check.sh` compares the lock files first. To get 
 in and build `.#mailstronaut-without-model.cargoDeps`.
 
 `third-party/` has the source of the exact revision of Snix, for the time its server cannot be reached,
-and a correction of GPUI.
+and a correction of GPUI. The vendored sources also get an empty `languages.toml`, which the loader of
+Helix includes from the top of its repository.
 
 ## Checks on GitHub
 
@@ -97,8 +98,8 @@ does. Say which was tried.
 
 ## Home Manager
 
-[CONFIGURATION.md](CONFIGURATION.md) describes the module. It writes the Nix file that the application reads,
-and knows nothing of the options in it, so a new option needs no change there. Passwords never go into it.
+[CONFIGURATION.md](CONFIGURATION.md) describes the module. It writes the Nix files that the application reads,
+and knows nothing of the options in them, so a new option needs no change there. Passwords never go into it.
 
 ## Flatpak
 

@@ -9,7 +9,7 @@ use std::{
 };
 
 use directories::BaseDirs;
-use mailstronaut_config::{helper, native, persistence, process, source};
+use mailstronaut_config::{helper, keymap, native, persistence, process, source};
 use tokio::runtime;
 use tokio_util::sync::CancellationToken;
 
@@ -173,6 +173,10 @@ fn configuration_command(arguments: &[OsString]) -> Result<String, String> {
         .block_on(process::evaluate(&executable, &source, &cancellation))
         .map_err(|error| error.to_string())?;
     if is_check {
+        // The names of its commands are checked when they are bound, which takes the application.
+        let shortcuts = path.with_file_name(keymap::FILE);
+        let (read, _) = runtime.block_on(keymap::load(&shortcuts, &executable, &cancellation));
+        read.map_err(|problem| format!("{}: {problem}", keymap::FILE))?;
         return Ok("Configuration is valid.\n".into());
     }
     native::export(&validated).map_err(|_error| "unable to export configuration".into())

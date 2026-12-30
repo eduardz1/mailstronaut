@@ -2,6 +2,7 @@
 
 mod account;
 pub mod helper;
+pub mod keymap;
 pub mod native;
 pub mod persistence;
 pub mod process;

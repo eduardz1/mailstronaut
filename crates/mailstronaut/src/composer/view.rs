@@ -20,7 +20,8 @@ use gpui::{
 };
 use mailstronaut_core::store::drafts::Draft;
 
-use super::{Activity, Composer, Event, recipients};
+use super::{Activity, Composer, Event, SendMessage, ToggleCopies, recipients};
+use crate::keymap::hint;
 use crate::{
     scene::Scene,
     workspace::{Layout, Opened},
@@ -154,7 +155,7 @@ impl Composer {
                     .icon(IconName::Send)
                     .label("Send")
                     .accessibility_label("Send message")
-                    .tooltip("Send message · Ctrl+Enter")
+                    .tooltip(hint("Send message", &SendMessage, cx))
                     .loading(self.activity == Activity::SendingDraft)
                     .disabled(busy)
                     .on_click(cx.listener(|this, _, window, cx| this.send(window, cx))),
@@ -182,6 +183,7 @@ impl Composer {
             .content(Separator::vertical().h_4().mx_1())
             .content(self.format_buttons(cx))
             .content(div().children(self.translate_button(cx)))
+            .content(div().children(self.mode_label(cx)))
             .content(
                 div().flex_1().min_w_0().px_2().child(
                     Label::new(self.status.clone())
@@ -261,7 +263,7 @@ impl Composer {
                 .small()
                 .label("Cc Bcc")
                 .accessibility_label("Show Cc and Bcc")
-                .tooltip("Cc/Bcc · Ctrl+Shift+B")
+                .tooltip(hint("Cc/Bcc", &ToggleCopies, cx))
                 // Tab goes from one field to the next; here a space would press the button.
                 .tab_stop(false)
                 .disabled(busy)
@@ -353,6 +355,7 @@ impl Composer {
             .bg(cx.theme().background)
             .child(self.fields(cx))
             .child(text)
+            .children(self.question(cx))
             .children(quote)
             .children(files.map(|files| div().flex_none().px_6().py_2().child(files)))
     }

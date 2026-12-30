@@ -1,7 +1,10 @@
 //! What stands where in the window.
 
 use gpui::assets::IconName as AssetIcon;
-use gpui::base::StyledExt as _;
+use gpui::base::{
+    StyledExt as _,
+    actions::{SelectFirst, SelectLast, SelectPageDown, SelectPageUp},
+};
 use gpui::component::{
     ActiveTheme as _, Disableable as _, IconName, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
@@ -16,14 +19,18 @@ use gpui::component::{
     sidebar::COLLAPSED_WIDTH,
 };
 use gpui::{
-    Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render, Styled,
-    Window, div, prelude::FluentBuilder as _, px,
+    Action, App, Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+    Render, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use super::{
-    Folders, Layout, Opened, View, Workspace,
+    ComposeMessage, Folders, Layout, Opened, RefreshCache, View, Workspace,
     panes::{LIST_ABOVE, NAMES},
     shift::Pane,
+};
+use crate::{
+    keymap::hint,
+    mailbox::{Jump, jump},
 };
 
 impl Workspace {
@@ -174,7 +181,7 @@ impl Workspace {
             .icon(AssetIcon::SquarePen)
             .accessibility_label("Compose")
             .when(written, |button| button.label("Compose").flex_1())
-            .tooltip("Compose · Ctrl+N")
+            .tooltip(hint("Compose", &ComposeMessage, cx))
             .disabled(unready)
             .when(main && !unready, |button| {
                 Styled::shadow(button, crate::look::glow(cx))
@@ -190,7 +197,10 @@ impl Workspace {
             .ghost()
             .icon(AssetIcon::RefreshCw)
             .accessibility_label("Check for mail")
-            .tooltip(format!("Check for mail · Ctrl+R{updated}"))
+            .tooltip(format!(
+                "{}{updated}",
+                hint("Check for mail", &RefreshCache, cx)
+            ))
             .loading(self.sync.requested)
             .on_click(cx.listener(|this, _, window, cx| this.sync_now(window, cx)))
     }
@@ -332,6 +342,15 @@ impl Workspace {
         )
     }
 
+    fn jumps<A: Action>(
+        to: Jump,
+        cx: &Context<Self>,
+    ) -> impl Fn(&A, &mut Window, &mut App) + 'static {
+        cx.listener(move |this, _: &A, window, cx| {
+            this.list.update(cx, |list, cx| jump(list, to, window, cx));
+        })
+    }
+
     /// What is below the head of the list.
     pub(super) fn message_list(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
         let (list, pressed) = (self.list.clone(), self.list.clone());
@@ -349,6 +368,10 @@ impl Workspace {
                     .min_h_0()
                     .relative()
                     .key_context("MailRows")
+                    .on_action(Self::jumps::<SelectFirst>(Jump::First, cx))
+                    .on_action(Self::jumps::<SelectLast>(Jump::Last, cx))
+                    .on_action(Self::jumps::<SelectPageDown>(Jump::Down, cx))
+                    .on_action(Self::jumps::<SelectPageUp>(Jump::Up, cx))
                     .child(
                         div()
                             .size_full()

@@ -10,9 +10,9 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 checks=(
   window bus speed accounts/{adding,keyring,oauth,reload} accessibility/names background/{gui,instance,lifecycle,reopening,sync}
-  compose/{actions:full,actions:no-move,actions:neither,attachments,delivery,discard,failures,forward,gui,identity,safe,sent-copy}
+  compose/{actions:full,actions:no-move,actions:neither,attachments,delivery,discard,failures,forward,gui,identity,modes,safe,sent-copy}
   mailbox/{aim,backlog,parts,reading,recovery,tiles} package/{portals,sandbox}
-  priority/gui reminders/choose settings/{motion,settings,themes} reader/{files,hostile,meeting,page,privacy,speed,unsubscribe} search/{filters,gui}
+  priority/gui reminders/choose settings/{keyboard,motion,settings,themes} reader/{files,hostile,meeting,page,privacy,speed,unsubscribe} search/{filters,gui}
   sync/{archive,faults,folders,sorting,gui,history,idle,step,multi-progress,notify:private,notify:preview,notify:disabled,older}
 )
 # These also need the model, and the second a program built for speed.

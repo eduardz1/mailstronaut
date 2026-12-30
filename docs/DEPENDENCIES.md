@@ -27,6 +27,8 @@ writing something new, and do not write our own MIME, TLS, OAuth, HTML engine, N
 | | `tempfile`, `sha2`, `directories`, `uuid` | Files that are complete or not there; names for them. |
 | Models | `candle-*`, `tokenizers`, `safetensors`, `rayon` | Runs the models on the CPU. Its own threads spin while they wait, so the package sets `CANDLE_NUM_THREADS=1` and `rayon` has two. |
 | | `whatlang`, `spellbook`, `strsim` | Which language a text is in; spelling with Hunspell dictionaries; how alike two words are. |
+| Editing | `helix-core`, `helix-stdx` | The motions, selections and changes of Helix itself. It has no release on crates.io, so a revision is pinned. Its loader wants a list of languages, which is empty in the packages. |
+| | `modalkit` | The keys, operators and registers of Vim, by the author of the Matrix client `iamb`. It leaves indenting, paragraphs and some objects to us (`mailstronaut-modal/src/vim/`). Its minor versions change its interface, so one is pinned. |
 | Configuration | `snix-serde`, `serde` | Evaluates Nix without Nix being installed. It has no release, so a revision is pinned, and its source kept in `third-party/`. |
 | | `rustix`, `wait-timeout` | Limits for the child processes. |
 | Time | `chrono`, `chrono-tz`, `iana-time-zone` | Reminders and deadlines. |
@@ -38,6 +40,8 @@ writing something new, and do not write our own MIME, TLS, OAuth, HTML engine, N
 
 - **WebKit or another browser engine:** Rust only, and far more than a passive page needs.
 - **ONNX Runtime, libtorch, a server for language models:** Candle already runs these small models in Rust.
+- **The `vim` crate of Zed:** it works on the editor of Zed and brings that along, with its language servers
+  and its workspace. Its Helix mode is also written anew there, and is not the engine of Helix.
 - **`nix eval`:** it is not there in Flatpak, or for people without Nix.
 - **SQLx or an external mail indexer:** one process and one thread own the database.
 - **The libraries of Himalaya:** higher level, but with their own idea of configuration and sign-in.

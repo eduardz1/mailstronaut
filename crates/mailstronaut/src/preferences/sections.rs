@@ -200,7 +200,7 @@ impl Preferences {
             )
             .item(
                 SettingItem::new("Keep running after closing", SettingField::switch(get_background, set_background))
-                    .description("Keep syncing and reminders active after the window closes. Press Ctrl+Q to quit completely.")
+                    .description("Keep syncing and reminders active after the window closes. Quit with its shortcut to stop them too.")
                     .disabled(disabled),
             )
             .item(

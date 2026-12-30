@@ -23,6 +23,7 @@ mod hues;
 mod idle;
 mod indexes;
 mod instance;
+mod keymap;
 mod languages;
 mod lifecycle;
 #[cfg(test)]
@@ -54,8 +55,7 @@ mod workspace;
 use std::{env, path::PathBuf, process::ExitCode, sync::Arc, time::Duration};
 
 use gpui::{
-    App, AppContext as _, Entity, GraphicalEnvironment, KeyBinding, QuitMode, WindowingModes,
-    WindowingRequest,
+    App, AppContext as _, Entity, GraphicalEnvironment, QuitMode, WindowingModes, WindowingRequest,
 };
 use mailstronaut_config::Config;
 use mailstronaut_core::worker::Worker;
@@ -201,7 +201,7 @@ fn run(
         .run(move |cx| {
             gpui::init(cx);
             look::init(cx);
-            cx.bind_keys([KeyBinding::new("ctrl-q", QuitApplication, None)]);
+            keymap::init(cx);
             let services = Services {
                 reminders: cx.new(|_| reminders::Session::new(runtime.clone())),
                 sync: cx.new(|_| mail_sync::Session::new(runtime.clone())),

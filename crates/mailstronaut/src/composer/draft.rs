@@ -223,9 +223,14 @@ impl Composer {
             let result = job.await;
             _ = this.update(cx, |this, cx| {
                 this.refresh_lists(cx);
-                let result = joined(result, "Saving the draft was interrupted.");
                 // The editor may hold another draft by now, but a failure is always said.
-                if generation == this.generation || result.is_err() {
+                let told = match &result {
+                    Ok(Ok(())) => generation == this.generation,
+                    Ok(Err(error)) => !this.overtaken(*error, generation, revision),
+                    Err(_) => true,
+                };
+                if told {
+                    let result = joined(result, "Saving the draft was interrupted.");
                     this.saved(revision, result, cx);
                 }
             });
@@ -249,6 +254,15 @@ impl Composer {
             Err(error) => self.error = Some(error.into()),
         }
         cx.notify();
+    }
+
+    /// Whether a save failed only because a later one of the same draft overtook it. The
+    /// later one says how it went.
+    fn overtaken(&self, error: worker::Error, generation: u64, revision: u64) -> bool {
+        let later = |draft: &Draft| draft.revision > revision;
+        matches!(error, worker::Error::Conflict)
+            && generation == self.generation
+            && self.draft.as_ref().is_some_and(later)
     }
 
     pub(super) fn edited(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -282,10 +296,12 @@ impl Composer {
         // A single space may have completed the mark of a list.
         let grown = body.len() == content.body.len() + 1;
         if typed {
-            let cursor = self.body.read(cx).cursor();
-            content.styles = self
-                .formatting
-                .follow(&content.styles, &content.body, &body, cursor);
+            let selections = self.body.read(cx).selections();
+            let mut cursors: Vec<_> = selections.iter().map(|(range, _)| range.end).collect();
+            cursors.sort_unstable();
+            content.styles =
+                self.formatting
+                    .follow(&content.styles, &content.body, &body, &cursors);
             content.body = body;
         }
         draft.revision = draft.revision.saturating_add(1);
@@ -330,6 +346,7 @@ impl Composer {
                 }
                 match result {
                     Ok(None) => {}
+                    Ok(Some(Err(error))) if this.overtaken(error, generation, revision) => {}
                     Ok(Some(saved)) => {
                         this.saved(revision, saved.map_err(|error| error.to_string()), cx);
                         this.refresh_lists(cx);
