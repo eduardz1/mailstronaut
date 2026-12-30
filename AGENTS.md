@@ -14,8 +14,7 @@ Home Manager direct use, Nix/Flatpak distribution, and minimal Nix-container CI.
 - The development shell selects pinned nightly Rust with Cranelift for debug/test
   builds and Wild for linking. Release uses LLVM, thin LTO and one codegen unit.
   Coordinate full Nix release builds instead of duplicating them across agents.
-- Remove obsolete browser/toolkit build hooks when their dependencies are retired.
-  New compiler/backend exceptions require a concrete diagnostic and narrow scope.
+- New compiler/backend exceptions require a concrete diagnostic and narrow scope.
 - Root Cargo.toml owns workspace metadata, dependencies and all lint groups.
   Members use `workspace = true` for dependencies/metadata/lints. Keep
   `members = ["crates/*"]`.
@@ -35,7 +34,8 @@ Home Manager direct use, Nix/Flatpak distribution, and minimal Nix-container CI.
 - Prefer the specified existing libraries. Do not reimplement MIME, TLS, OAuth,
   Nix evaluation, an HTML engine, a scheduler daemon or transformer architecture.
 - Before custom UI, check GPUI Kit's existing components across the full catalog.
-  Follow docs/INTERFACE.md's API mapping and pin limitations; Sidebar/Settings/Attachment are examples, not the entire list.
+  Follow the component table in docs/INTERFACE.md and its section "Where the
+  components need care".
 - After each implemented feature, show an actual current-app screenshot in chat
   from a private native Wayland profile with synthetic mail. Reference screenshots
   stay in ignored target/design-references and must not be committed or shipped.
