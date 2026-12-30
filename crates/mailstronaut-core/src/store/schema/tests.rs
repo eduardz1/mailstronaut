@@ -11,6 +11,7 @@ fn version_18() -> (tempfile::TempDir, Connection) {
     database
         .execute_batch(
             "PRAGMA wal_autocheckpoint=0; PRAGMA foreign_keys=OFF;
+             DROP TABLE image_sources;
              DROP TABLE events;
              DROP INDEX answered_events; ALTER TABLE drafts DROP COLUMN event;
              ALTER TABLE backfill DROP COLUMN covered;

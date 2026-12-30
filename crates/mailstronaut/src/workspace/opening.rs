@@ -1,4 +1,4 @@
-//! Opening a message and showing its body, and links and pictures in it.
+//! Opening a message and showing its body, and the links in it.
 
 use crate::mailbox::Row;
 use gpui::component::{WindowExt as _, button::ButtonVariant};
@@ -6,18 +6,12 @@ use gpui::{Context, Window};
 use mailstronaut_core::mailto::Mailto;
 use mailstronaut_mail::imap::FlagChange;
 use std::{fmt::Write as _, sync::Arc};
-use tokio_util::sync::CancellationToken;
 
-use super::{Layout, ReaderMode, View, Workspace, entrance::Way, invitation, translate};
+use super::{
+    Layout, ReaderMode, View, Workspace, entrance::Way, invitation, translate,
+    web_images::WebImages,
+};
 use crate::notices::say;
-
-/// Images on the web that the open message shows.
-pub(super) enum WebImages {
-    /// Not asked for, as with every message at first.
-    Left,
-    Loading(CancellationToken),
-    Loaded(Arc<crate::html_worker::Content>),
-}
 
 impl Workspace {
     pub(super) fn focus_reader(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -184,7 +178,7 @@ impl Workspace {
         self.open.mode = ReaderMode::Html;
         let content = if self.demo {
             Arc::new(crate::html_worker::Content::Demo)
-        } else if let WebImages::Loaded(content) = &self.open.web_images {
+        } else if let Some(content) = self.open.web_images.content() {
             content.clone()
         } else {
             let Some(message) = self.open.message.clone() else {
@@ -224,6 +218,8 @@ impl Workspace {
             self.open.unformatted = true;
             self.html_reader
                 .update(cx, crate::html_reader::HtmlReader::hide);
+        } else {
+            self.load_allowed_images(window, cx);
         }
         self.mark_loaded(window, cx);
         cx.notify();
@@ -236,61 +232,14 @@ impl Workspace {
         if let Some(cancel) = self.link_cancel.take() {
             cancel.cancel();
         }
-        if let WebImages::Loading(cancel) = &self.open.web_images {
-            cancel.cancel();
-            self.open.web_images = WebImages::Left;
-        }
+        self.open.web_images.cancel();
     }
 
     /// Another page of the same message starts without its translation and its images.
     pub(super) fn forget_page(&mut self) {
         self.cancel_reader_requests();
-        self.open.web_images = WebImages::Left;
+        self.open.web_images = WebImages::default();
         self.open.reading = translate::Reading::default();
-    }
-
-    /// Fetch the images this message shows from the web. Only a click leads here.
-    pub(super) fn load_web_images(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let urls = self.html_reader.read(cx).web_images();
-        let Some(message) = self.open.message.clone() else {
-            return;
-        };
-        // Until its page is there, those of the message before are the ones on the screen.
-        let early = self.html_reader.read(cx).holding();
-        if early || urls.is_empty() || !matches!(self.open.web_images, WebImages::Left) {
-            return;
-        }
-        let cancel = self.lifetime.child_token();
-        self.open.web_images = WebImages::Loading(cancel.clone());
-        let epoch = self.open.generation;
-        let job = self
-            .runtime
-            .spawn(cancel.run_until_cancelled_owned(async move {
-                mailstronaut_mail::web_images::load(&urls).await
-            }));
-        cx.spawn_in(window, async move |this, cx| {
-            let images = job.await.ok().flatten().unwrap_or_default();
-            _ = this.update_in(cx, |this, window, cx| {
-                if epoch != this.open.generation {
-                    return;
-                }
-                if images.is_empty() {
-                    this.open.web_images = WebImages::Left;
-                    say("The images could not be loaded.", window, cx);
-                } else {
-                    let content =
-                        Arc::new(crate::html_worker::Content::WithWebImages(message, images));
-                    this.open.web_images = WebImages::Loaded(content.clone());
-                    if this.open.mode == ReaderMode::Html && this.view == View::Mail {
-                        this.html_reader
-                            .update(cx, |reader, cx| reader.complete(content, cx));
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
     }
 
     pub(super) fn open_link(

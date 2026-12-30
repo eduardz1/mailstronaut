@@ -18,10 +18,7 @@ use gpui::{
 };
 use mailstronaut_core::mime::Projection;
 
-use super::{
-    super::{ReaderMode, View, Workspace, opening::WebImages},
-    notice, quiet,
-};
+use super::super::{ReaderMode, View, Workspace};
 
 /// One file. In a narrow column its name needs the room of the picture.
 fn file(narrow: bool) -> Attachment {
@@ -203,39 +200,6 @@ impl Workspace {
                 })
                 .into_any_element(),
         )
-    }
-
-    /// Shown only for a message with images that were left out.
-    pub(super) fn web_images_line(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
-        let loading = matches!(self.open.web_images, WebImages::Loading(_));
-        let offered = self.open.mode == ReaderMode::Html
-            && !self.demo
-            && !matches!(self.open.web_images, WebImages::Loaded(_))
-            && !self.html_reader.read(cx).web_images().is_empty();
-        offered.then(|| {
-            notice(
-                quiet(AssetIcon::Image, cx),
-                Label::new("Pictures from the web were left out.")
-                    .id("web-images")
-                    .text_sm(),
-                div().child(
-                    Button::new("load-web-images")
-                        .ghost()
-                        .small()
-                        .label(if loading {
-                            "Loading images…"
-                        } else {
-                            "Load images"
-                        })
-                        .tooltip("The sender may notice that you opened this message")
-                        .disabled(loading)
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.load_web_images(window, cx)),
-                        ),
-                ),
-                cx,
-            )
-        })
     }
 
     pub(super) fn link_menu(&self, cx: &Context<Self>) -> Option<impl IntoElement> {

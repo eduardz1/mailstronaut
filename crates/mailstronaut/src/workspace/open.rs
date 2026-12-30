@@ -7,7 +7,9 @@ use gpui::Entity;
 use mailstronaut_core::{mime::Projection, outline::Omitted, store::analysis::DeadlineCorrection};
 use mailstronaut_priority::Analysis;
 
-use super::{ReaderMode, Workspace, invitation::Meeting, opening::WebImages, translate::Reading};
+use super::{
+    ReaderMode, Workspace, invitation::Meeting, translate::Reading, web_images::WebImages,
+};
 use crate::{conversation::Conversation, mailbox::Row};
 
 pub(super) struct Open {
@@ -49,7 +51,7 @@ impl Open {
             unformatted: false,
             body: String::new(),
             reading: Reading::default(),
-            web_images: WebImages::Left,
+            web_images: WebImages::default(),
             headers: false,
         }
     }

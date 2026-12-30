@@ -46,7 +46,13 @@ and 128 MiB together. Larger ones than a page has room for are made smaller. SVG
 shown where they stand.
 
 Pictures from the web are left out until the reader presses **Load images**, for that message only. The
-renderer never fetches: it lists the addresses, and `mail/web_images.rs` loads them over HTTPS, without
+menu beside it always loads those in mail from this sender, or from a website, and Settings lists who is
+allowed. That is kept in the database (`image_sources`) and not in the configuration, which Home Manager
+may own. A sender is its whole address, and a website the exact name of the host. A message
+with several senders counts for none of them. Anybody can write any address as the sender, so nothing
+loads by itself in Junk.
+
+The renderer never fetches: it lists the addresses, and `mail/web_images.rs` loads them over HTTPS, without
 cookies, a referring page or the name of the application. Addresses in the own network are refused, also
 behind a redirect. Pictures of a pixel or two only report that a mail was opened, and are never offered,
 nor are hidden ones, unless they have a class: a logo can have one picture for each theme. The sender can

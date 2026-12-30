@@ -114,7 +114,7 @@ server has answered.
 Every message is HTML from a stranger. `ammonia` removes what is not text, layout or a picture, and
 Blitz lays the rest out. There is no JavaScript, and the renderer has no way to open a file or a
 connection: pictures come only from the message itself, or from the web after the user asked for
-them. Only the visible part is drawn, as pixels that the window shows like any picture. Plain text
+them, or allowed them for the sender or the website. Only the visible part is drawn, as pixels that the window shows like any picture. Plain text
 goes the same way, so there is one reader.
 
 In the dark theme the colours of a message are adapted while it is painted, except in pictures and

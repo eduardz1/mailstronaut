@@ -19,6 +19,7 @@ pub mod drafts;
 pub mod events;
 pub mod flags;
 pub mod folders;
+pub mod images;
 pub mod mailbox;
 pub mod moves;
 pub mod outbox;

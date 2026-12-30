@@ -47,6 +47,7 @@ impl Workspace {
     pub(super) fn leave_mail(&mut self, page: View, cx: &mut Context<Self>) {
         self.forget_page();
         self.view = page;
+        self.settings_place = None;
         self.read_gate.visibility(false);
         self.html_reader
             .update(cx, crate::html_reader::HtmlReader::hide);
@@ -71,12 +72,17 @@ impl Workspace {
         self.uncover_list(window, cx);
     }
 
-    /// Account and name on the server of the folder that is shown.
-    fn current_folder(&self) -> Option<(String, String)> {
+    /// The folder that is shown, if it is a single one.
+    pub(super) fn shown_folder(&self) -> Option<&Folder> {
         let Scope::Folder { folder, .. } = &self.scope else {
             return None;
         };
-        let shown = self.folders.iter().find(|row| row.id == *folder)?;
+        self.folders.iter().find(|row| row.id == *folder)
+    }
+
+    /// Account and name on the server of the folder that is shown.
+    fn current_folder(&self) -> Option<(String, String)> {
+        let shown = self.shown_folder()?;
         Some((shown.account.clone(), shown.name.clone()))
     }
 

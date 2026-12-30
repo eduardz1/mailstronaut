@@ -1,7 +1,7 @@
 //! The main window.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::PathBuf,
     rc::Rc,
     sync::Arc,
@@ -15,6 +15,7 @@ use gpui::component::{
     button::{Button, ButtonVariants as _},
     input::{InputEvent, InputState, TextareaState},
     list::{ListEvent, ListState},
+    setting::SettingsState,
 };
 use gpui::{
     Anchor, AppContext as _, Context, Entity, FocusHandle, ParentElement as _, ScrollHandle,
@@ -60,6 +61,7 @@ mod sync_view;
 mod translate;
 mod unfold;
 mod warnings;
+mod web_images;
 mod writing;
 
 pub use arrivals::PendingOpen;
@@ -179,6 +181,8 @@ pub struct Workspace {
     config_path: Option<PathBuf>,
     preferences: Entity<crate::preferences::Preferences>,
     onboarding: Entity<crate::onboarding::Onboarding>,
+    /// Where Settings are, if they were opened for something on the first page.
+    settings_place: Option<Entity<SettingsState>>,
     loading_config: bool,
     startup_error: Option<String>,
     pending_open: Option<PendingOpen>,
@@ -226,6 +230,8 @@ pub struct Workspace {
     indexes: crate::indexes::Indexes,
     desk: crate::assistant::Desk,
     faces: crate::faces::Faces,
+    /// Senders and websites whose images are loaded without asking.
+    image_sources: BTreeSet<String>,
     /// Shows pictures as they arrive.
     _faces: Task<()>,
     search_pause: Task<()>,
@@ -331,6 +337,7 @@ impl Workspace {
             config_path: path,
             preferences,
             onboarding,
+            settings_place: None,
             loading_config: false,
             startup_error: None,
             pending_open: None,
@@ -359,6 +366,7 @@ impl Workspace {
             desk: services.desk,
             _faces: follow_faces,
             faces: services.faces,
+            image_sources: BTreeSet::new(),
             search,
             filters,
             filter: SearchFilter::default(),
