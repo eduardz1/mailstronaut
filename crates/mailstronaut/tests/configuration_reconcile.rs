@@ -525,13 +525,16 @@ async fn changing_logins_preserves_other_accounts_and_rejects_stale_edits() {
     let expected = process::evaluate(Path::new(BINARY), &source, &cancel)
         .await
         .expect("config");
-    let saved = persistence::account_logins(
+    let logins = |incoming: &str, outgoing: Option<&str>| {
+        let changes = serde_json::json!({ "userName": incoming, "smtpUserName": outgoing });
+        changes.as_object().expect("changes").clone()
+    };
+    let saved = persistence::change_account(
         Path::new(BINARY),
         &path,
         &expected,
         "work",
-        "short".into(),
-        Some("smtp-login".into()),
+        logins("short", Some("smtp-login")),
         &cancel,
     )
     .await
@@ -545,25 +548,23 @@ async fn changing_logins_preserves_other_accounts_and_rejects_stale_edits() {
     assert_eq!(raw["accounts"][1]["userName"], "other");
     assert!(raw["accounts"][0].get("folders").is_none());
     assert!(matches!(
-        persistence::account_logins(
+        persistence::change_account(
             Path::new(BINARY),
             &path,
             &expected,
             "work",
-            "stale".into(),
-            None,
+            logins("stale", None),
             &cancel
         )
         .await,
         Err(persistence::Error::Changed)
     ));
-    let saved = persistence::account_logins(
+    let saved = persistence::change_account(
         Path::new(BINARY),
         &path,
         &saved,
         "work",
-        "short".into(),
-        None,
+        logins("short", None),
         &cancel,
     )
     .await
@@ -571,13 +572,12 @@ async fn changing_logins_preserves_other_accounts_and_rejects_stale_edits() {
     assert_eq!(saved.accounts[0].outgoing_user_name(), "old@icloud.com");
     let before = fs::read(&path).expect("saved source");
     assert!(
-        persistence::account_logins(
+        persistence::change_account(
             Path::new(BINARY),
             &path,
             &saved,
             "work",
-            String::new(),
-            None,
+            logins("", None),
             &cancel
         )
         .await

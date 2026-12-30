@@ -66,7 +66,7 @@ def deliver(box, sender, subject, text, age=0, mid=None, answers=None, html=None
     deliver.count += 1
     mid = mid or f"delivered-{deliver.count}"
     message["From"], message["To"], message["Subject"] = sender, f"{box}@example.test", subject
-    message["Date"], message["Message-ID"] = email.utils.formatdate(when), f"<{mid}@example.test>"
+    message["Date"], message["Message-ID"] = email.utils.formatdate(when), f"<{mid}>" if "@" in mid else f"<{mid}@example.test>"
     for name, value in headers:
         message[name] = value
     if answers:

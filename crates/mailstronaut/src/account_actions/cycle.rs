@@ -3,14 +3,14 @@
 use std::{
     collections::HashSet,
     num::NonZeroU32,
-    sync::PoisonError,
+    sync::{Arc, PoisonError},
     time::{Duration, Instant},
 };
 
 use mailstronaut_config::{Account, Config};
 use mailstronaut_core::{
     actions,
-    store::{flags, folders::FolderRole},
+    store::{flags, folders::FolderRole, sorting::Sorter},
     sync,
     worker::Handle,
 };
@@ -181,6 +181,7 @@ impl Access {
         let account = work.account;
         let now = chrono::Utc::now().timestamp();
         let earliest = history_floor(config, now);
+        let sorter = Arc::new(Sorter::of(account));
         let folders = turns(account.inbox(), kept, rounds.open.as_deref());
         let arrived = || report(Report::Arrived);
         // Those that are left out of this cycle.
@@ -198,6 +199,7 @@ impl Access {
                 let is_inbox = *turn == Turn::Inbox;
                 let mut request = folder_request(&account.id, context, folder, is_inbox, earliest);
                 request.unreadable = self.unreadable(&key);
+                request.sorter = sorter.clone();
                 if !history {
                     request.arrived = &arrived;
                 }
@@ -405,6 +407,8 @@ impl Work<'_> {
             pages += 1;
             cycle.downloaded += page.downloaded;
             cycle.refreshed += page.refreshed;
+            // What the rules sorted goes to its folder with the next cycle.
+            cycle.unfinished |= page.sorted > 0;
             request.before = page.next_before;
             match page.next_before {
                 Some(position) if !page.joined => {
@@ -473,7 +477,7 @@ struct FolderPass<'a> {
     report: Reporter<'a>,
 }
 
-const fn folder_request<'a>(
+fn folder_request<'a>(
     account: &'a str,
     context: &'a str,
     folder: &'a str,
@@ -490,6 +494,7 @@ const fn folder_request<'a>(
         max_original: imap::MAX_ORIGINAL,
         unreadable: Vec::new(),
         suspect: None,
+        sorter: Arc::default(),
         arrived: &|| {},
     }
 }

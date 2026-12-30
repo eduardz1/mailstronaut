@@ -2,15 +2,15 @@
 
 use crate::mailbox::{Priority, Row, dates::tomorrow};
 use gpui::{Context, Window};
-use mailstronaut_config::Config;
 use mailstronaut_core::{
     store::{
         analysis::PriorityItem,
         browse::{PAGE, PageRequest, Scope},
+        moves::Source,
     },
     worker::Handle,
 };
-use std::time::Duration;
+use std::{collections::HashSet, time::Duration};
 
 use super::Workspace;
 
@@ -37,22 +37,30 @@ pub(super) async fn priority_rows(
     }
     let mut items = all.clone();
     let more = crate::mailbox::cut_group(&mut items, MAX_PRIORITY_ROWS, show_all);
+    let place = |id: i64| items.iter().position(|item| item.id == id);
     let mut rows = Vec::with_capacity(items.len());
-    for page in items.chunks(PAGE as usize) {
-        let ids = page.iter().map(|item| item.id).collect();
-        let summaries = store
-            .conversation_page(PageRequest {
-                hits: Some(ids),
-                ..PageRequest::newest(accounts.clone(), Scope::Inbox)
-            })
-            .await?;
-        rows.extend(summaries.into_iter().map(|row| {
-            let mut row = Row::from(row);
-            if let Some(item) = items.iter().find(|item| item.id == row.id) {
-                row.expires_at = Some(item.expires_at);
-            }
-            row
-        }));
+    // What a rule put into another folder needs attention as well.
+    for scope in [Scope::Inbox, Scope::Kept] {
+        let found: HashSet<i64> = rows.iter().map(|row: &Row| row.id).collect();
+        let rest = items.iter().map(|item| item.id);
+        let rest: Vec<_> = rest.filter(|id| !found.contains(id)).collect();
+        for page in rest.chunks(PAGE as usize) {
+            let summaries = store
+                .conversation_page(PageRequest {
+                    hits: Some(page.to_vec()),
+                    ..PageRequest::newest(accounts.clone(), scope.clone())
+                })
+                .await?;
+            let source = (scope != Scope::Inbox).then_some(Source::Anywhere);
+            rows.extend(summaries.into_iter().map(|row| Row {
+                source,
+                ..Row::from(row)
+            }));
+        }
+    }
+    rows.sort_by_key(|row| place(row.id));
+    for row in &mut rows {
+        row.expires_at = place(row.id).map(|place| items[place].expires_at);
     }
     Ok(Priority {
         rows,
@@ -94,7 +102,7 @@ impl Workspace {
 
     /// The group belongs at the top of the unified view, never in searches.
     pub(super) fn shows_priority(&self) -> bool {
-        self.priority.is_some()
+        self.judges
             && self.scope == Scope::Inbox
             && self.query.trim().is_empty()
             && self.filter.is_empty()
@@ -134,35 +142,6 @@ impl Workspace {
                     cx.notify();
                 }
             });
-        })
-        .detach();
-    }
-
-    pub(super) fn start_priority(&mut self, config: &Config, window: &Window, cx: &Context<Self>) {
-        self.priority = None;
-        let Some(store) = self.handle().filter(|_| config.priority.enabled) else {
-            return;
-        };
-        let (engine, mut changed) = crate::mail_priority::PriorityEngine::start(
-            &self.runtime,
-            store,
-            config,
-            self.local_model(),
-            self.account_lifetime.child_token(),
-        );
-        self.priority = Some(engine);
-        let revision = self.declaration.revision();
-        cx.spawn_in(window, async move |this, cx| {
-            while changed.recv().await.is_some() {
-                let applied = this.update_in(cx, |this, window, cx| {
-                    if revision == this.declaration.revision() {
-                        this.refresh_rows(window, cx);
-                    }
-                });
-                if applied.is_err() {
-                    return;
-                }
-            }
         })
         .detach();
     }

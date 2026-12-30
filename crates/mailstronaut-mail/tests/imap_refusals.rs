@@ -177,6 +177,7 @@ async fn a_message_whose_description_is_refused_keeps_no_other_from_arriving() {
         max_original: 1024,
         unreadable: Vec::new(),
         suspect: None,
+        sorter: std::sync::Arc::default(),
         arrived: &|| {},
     };
     let refused = sync::page(&store, &mut connection, &request, &cancel).await;

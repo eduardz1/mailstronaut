@@ -44,6 +44,7 @@ mod portal_fixture;
 mod preferences;
 mod read_gate;
 mod reminders;
+mod rules;
 mod scene;
 mod search_filters;
 mod translation;

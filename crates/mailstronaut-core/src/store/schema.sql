@@ -18,6 +18,8 @@ CREATE TABLE folders (
  uidvalidity INTEGER,
  is_inbox INTEGER NOT NULL DEFAULT 0,
  role TEXT CHECK(role IN ('sent','drafts','trash','archive','junk')),
+ -- The first UID of an inbox that is new mail, and so sorted by the rules.
+ sorted_from INTEGER,
  UNIQUE(account_id,name),
  UNIQUE(account_id,id)
 );
@@ -43,11 +45,27 @@ CREATE TABLE messages (
  omitted TEXT,
  -- Whether it has files. NULL until it was looked at, also for the event it is about.
  files INTEGER CHECK(files IN (0,1)),
+ -- New in the inbox, and not looked at by the rules yet.
+ unsorted INTEGER NOT NULL DEFAULT 0 CHECK(unsorted IN (0,1)),
+ -- Whether it needs attention, where a rule says so.
+ attention INTEGER CHECK(attention IN (0,1)),
  UNIQUE(account_id,id)
 );
 CREATE INDEX exact_message_copy ON messages(account_id,message_id,blob_hash);
 CREATE INDEX inbox_order ON messages(received_at DESC,id DESC);
 CREATE INDEX files_unknown ON messages(received_at) WHERE files IS NULL;
+CREATE INDEX unsorted_mail ON messages(account_id) WHERE unsorted=1;
+CREATE INDEX mail_of_sender ON messages(account_id,sender,received_at);
+CREATE INDEX message_answers ON messages(account_id,thread_parent) WHERE thread_parent IS NOT NULL;
+
+-- What each rule did, by what it looks for and where it moves mail to.
+CREATE TABLE rules_used (
+ account_id TEXT NOT NULL REFERENCES accounts(id),
+ rule TEXT NOT NULL,
+ messages INTEGER NOT NULL DEFAULT 0,
+ last INTEGER NOT NULL,
+ PRIMARY KEY(account_id,rule)
+);
 
 -- The event that a message invites to or cancels.
 CREATE TABLE events (

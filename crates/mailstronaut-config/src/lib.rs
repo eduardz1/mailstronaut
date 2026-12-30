@@ -5,6 +5,7 @@ pub mod helper;
 pub mod native;
 pub mod persistence;
 pub mod process;
+mod rule;
 pub mod source;
 pub mod theme;
 mod validate;
@@ -12,6 +13,7 @@ mod validate;
 pub use account::{
     Account, Auth, ClientSecret, Endpoint, Folders, OAuthProvider, Provider, Sasl, Security, Tls,
 };
+pub use rule::{Attention, Condition, Rule, Test};
 pub use validate::ValidationError;
 
 use serde::{Deserialize, Deserializer, Serialize};

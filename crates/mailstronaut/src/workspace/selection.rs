@@ -23,7 +23,10 @@ use mailstronaut_mail::imap::FlagChange;
 
 use self::all::grouped;
 use super::{View, Workspace};
-use crate::mailbox::{Row, RowAction};
+use crate::{
+    mailbox::{Row, RowAction},
+    rules::editor::Start,
+};
 
 /// How much of a conversation a mark is for.
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -277,6 +280,10 @@ impl Workspace {
             }
             RowAction::Move(role) => self.move_to_role(rows, role, window, cx),
             RowAction::Judge => self.judge(rows, window, cx),
+            RowAction::Sort => {
+                let start = Start::Message(row.id, None);
+                self.edit_rule(&row.account, start, window, cx);
+            }
         }
     }
 

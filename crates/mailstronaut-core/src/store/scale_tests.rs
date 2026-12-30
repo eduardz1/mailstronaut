@@ -233,6 +233,9 @@ fn scale_measurement() {
         account: "a".into(),
         folder: inbox,
     };
+    let readers = (accounts.iter())
+        .map(|account| (account.clone(), super::personal::Reader::default()))
+        .collect();
     let report: [(&str, f64); 9] = [
         (
             "first page, unified inbox",
@@ -298,9 +301,7 @@ fn scale_measurement() {
         (
             "analysis queue",
             median_ms(|| {
-                store
-                    .analysis_pending(&accounts, 1, 0, 64)
-                    .expect("pending");
+                store.analysis_pending(&readers, 1, 0, 64).expect("pending");
             }),
         ),
     ];

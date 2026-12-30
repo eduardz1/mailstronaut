@@ -3,10 +3,11 @@
 mod folders;
 mod history;
 
-pub use folders::{Discovered, Kept, discover};
+pub use folders::{Discovered, Kept, create, discover};
 pub use history::{Progress, REWALK_SECONDS, Step, backfill_step};
 
 use core::{error::Error as StdError, fmt, num::NonZeroU32};
+use std::sync::Arc;
 
 use mailstronaut_mail::imap::{self, Connection, Metadata};
 use sha2::{Digest as _, Sha256};
@@ -15,6 +16,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     store::folders::Folder,
     store::mailbox::{Flags, GmailId, Membership, UidSnapshot},
+    store::sorting::Sorter,
     worker,
 };
 
@@ -72,6 +74,8 @@ pub struct Request<'a> {
     /// A message whose reading failed. It is asked for on its own, so that a second failure
     /// can only be its own fault.
     pub suspect: Option<NonZeroU32>,
+    /// The rules that sort new mail of the inbox.
+    pub sorter: Arc<Sorter>,
     /// Called after mail was committed, so that a window can show it while more arrives.
     pub arrived: &'a (dyn Fn() + Sync),
 }
@@ -94,6 +98,8 @@ pub struct Page {
     /// What is below this page is already known or is left to the walk through history, so
     /// nothing is missing between it and the newest message.
     pub joined: bool,
+    /// Messages that the rules sent to another folder, where they are yet to be moved.
+    pub sorted: u32,
 }
 
 /// Redacted transport/storage errors; no credentials, bodies or server diagnostics.
@@ -307,6 +313,7 @@ async fn window(
                     )
                     .await?,
                 );
+                sort(store, request, &mut page).await?;
             } else {
                 wanted.push(observed);
             }
@@ -452,6 +459,7 @@ async fn cache_originals(
         }
     }
     if page.downloaded > kept {
+        sort(store, request, page).await?;
         (request.arrived)();
     }
     match (result, stopped) {
@@ -466,6 +474,15 @@ async fn cache_originals(
         (Err(error), Some(uid)) => Err(while_reading(uid, error)),
         (Err(error), None) => Err(error.into()),
     }
+}
+
+/// Sort what just arrived in the inbox, before anybody sees it there.
+async fn sort(store: &worker::Handle, request: &Request<'_>, page: &mut Page) -> Result<(), Error> {
+    if request.inbox {
+        let (account, context) = (request.account.into(), request.context.into());
+        page.sorted += store.sort(account, request.sorter.clone(), context).await?;
+    }
+    Ok(())
 }
 
 /// Returns whether a reduced copy was stored. An expunged message or one whose headers
@@ -543,6 +560,9 @@ async fn select_folder(
     store
         .select_folder(request.account.into(), folder.id, validity)
         .await?;
+    if request.inbox {
+        store.sort_from(folder.id, next).await?;
+    }
     Ok(Selected {
         folder,
         validity,

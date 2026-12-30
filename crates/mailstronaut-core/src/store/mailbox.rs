@@ -356,8 +356,9 @@ impl Store {
         let id: i64 = tx.query_row(
             "INSERT INTO messages(id,account_id,message_id,subject,preview,blob_hash,received_at,
                 sender,metadata,read_cleared,thread_references,thread_parent,thread_routing_valid,
-                omitted,files)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)
+                omitted,files,unsorted)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,
+                EXISTS(SELECT 1 FROM folders WHERE id=?16 AND is_inbox=1 AND ?17>=sorted_from))
              ON CONFLICT(id) DO UPDATE SET message_id=excluded.message_id,subject=excluded.subject,
                 preview=excluded.preview,blob_hash=excluded.blob_hash,sender=excluded.sender,
                 metadata=excluded.metadata,read_cleared=MAX(read_cleared,excluded.read_cleared),
@@ -381,6 +382,8 @@ impl Store {
                 valid,
                 omitted,
                 files,
+                membership.folder,
+                membership.uid.get(),
             ],
             |row| row.get(0),
         )?;

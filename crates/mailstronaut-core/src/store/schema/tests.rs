@@ -11,6 +11,9 @@ fn version_18() -> (tempfile::TempDir, Connection) {
     database
         .execute_batch(
             "PRAGMA wal_autocheckpoint=0; PRAGMA foreign_keys=OFF;
+             DROP TABLE rules_used; DROP INDEX unsorted_mail; DROP INDEX mail_of_sender; DROP INDEX message_answers;
+             ALTER TABLE messages DROP COLUMN unsorted; ALTER TABLE messages DROP COLUMN attention;
+             ALTER TABLE folders DROP COLUMN sorted_from;
              DROP INDEX flags_to_send;
              CREATE UNIQUE INDEX one_flag_attempt ON pending_operations(account_id) WHERE kind IS NOT NULL AND state='submitted';
              DROP TABLE image_sources;

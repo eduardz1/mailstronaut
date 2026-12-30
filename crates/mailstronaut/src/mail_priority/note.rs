@@ -65,16 +65,20 @@ pub fn note(
         };
         due_on(verb, deadline.date, deadline.time, today)
     } else if analysis.priority {
-        if because(Reason::ActionRequested) {
-            "Asks you for something"
-        } else if because(Reason::Problem) {
-            "Something may need fixing"
-        } else if because(Reason::Urgent) {
-            "Says it is urgent"
-        } else {
-            "Needs attention"
-        }
-        .to_owned()
+        let said = analysis.reasons.iter().find_map(|reason| {
+            Some(match reason {
+                Reason::Assigned => "Assigned to you",
+                Reason::ReviewAsked => "Asks for your review",
+                Reason::Mentioned => "Mentions you",
+                Reason::Answered => "Answers you",
+                Reason::Addressed => "Sent to you, and not only to the list",
+                Reason::Unusual | Reason::Problem => "Something may need fixing",
+                Reason::ActionRequested => "Asks you for something",
+                Reason::Urgent => "Says it is urgent",
+                _ => return None,
+            })
+        });
+        said.unwrap_or("Needs attention").to_owned()
     } else {
         // An uncertain date is quoted for the reader to judge, and decides nothing.
         let unsure = analysis.deadlines.first()?;
@@ -121,7 +125,16 @@ fn why(analysis: &Analysis) -> Option<String> {
             Reason::Problem => Some("something may need fixing"),
             Reason::Urgent => Some("says it is urgent"),
             Reason::Deadline => Some("states a deadline"),
-            Reason::NoActionNeeded | Reason::BulkMail | Reason::AlreadyExpired => None,
+            Reason::Rule => Some("one of your rules says so"),
+            Reason::Assigned => Some("assigned to you"),
+            Reason::ReviewAsked => Some("asks for your review"),
+            Reason::Mentioned => Some("mentions you"),
+            Reason::Answered => Some("answers what you wrote or what is yours"),
+            Reason::Addressed => Some("sent to you and to a list"),
+            Reason::Unusual => Some("nothing like it came from this sender for a while"),
+            Reason::NoActionNeeded | Reason::BulkMail | Reason::AlreadyExpired | Reason::Usual => {
+                None
+            }
         })
         .collect();
     (!reasons.is_empty()).then(|| format!("Needs attention: {}.", reasons.join(", ")))

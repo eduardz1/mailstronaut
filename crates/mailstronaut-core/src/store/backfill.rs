@@ -85,6 +85,14 @@ impl Store {
     /// # Errors
     /// Returns an error if SQLite cannot save the cursor, including for an unknown folder.
     pub fn save_backfill(&self, account: &str, folder: i64, pass: &Pass) -> Result<(), Error> {
+        let fetched = || {
+            self.connection.query_row(
+                "SELECT COALESCE(MAX(fetched),0) FROM backfill WHERE account_id=?1 AND folder_id=?2",
+                params![account, folder],
+                |row| row.get::<_, bool>(0),
+            )
+        };
+        let before = fetched()?;
         self.connection.execute(
             "INSERT INTO backfill (account_id,folder_id,uidvalidity,context,cap_days,next_before,total,reviewed,finished_at,covered,fetched)
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?9 IS NOT NULL)
@@ -105,6 +113,21 @@ impl Store {
                 pass.finished_at,
                 pass.covered,
             ],
+        )?;
+        if !before && fetched()? {
+            self.judge_again(account, folder)?;
+        }
+        Ok(())
+    }
+
+    /// Mail that arrived before the history of its account was judged without it. What was sent
+    /// tells whom the reader knows, and the inbox tells what is ordinary.
+    fn judge_again(&self, account: &str, folder: i64) -> Result<(), Error> {
+        self.connection.execute(
+            "UPDATE analysis SET policy=0 WHERE message_id IN (SELECT id FROM messages WHERE account_id=?1 AND read_cleared=0)
+              AND (EXISTS(SELECT 1 FROM folders WHERE id=?2 AND (is_inbox=1 OR role='sent'))
+               OR NOT EXISTS(SELECT 1 FROM backfill WHERE account_id=?1 AND fetched=0))",
+            params![account, folder],
         )?;
         Ok(())
     }

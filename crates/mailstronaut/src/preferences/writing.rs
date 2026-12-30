@@ -1,8 +1,8 @@
 //! Saving the page to the configuration.
 
 use gpui::{Context, Window};
-use mailstronaut_config::{Account, Config, persistence};
-use serde_json::Value;
+use mailstronaut_config::{Account, Config, Rule, persistence};
+use serde_json::{Map, Value};
 use std::{path::PathBuf, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
@@ -19,10 +19,10 @@ pub(super) enum Operation {
 pub(super) enum WriteRequest {
     Preferences(Value),
     Account(Box<Account>),
-    Logins {
+    /// Keys of one account; null removes one.
+    Change {
         id: String,
-        incoming: String,
-        outgoing: Option<String>,
+        changes: Map<String, Value>,
     },
 }
 
@@ -44,21 +44,11 @@ impl WriteRequest {
         let expected = expected.ok_or(persistence::Error::Task)?;
         match self {
             Self::Account(_) => Ok(()),
-            Self::Logins {
-                id,
-                incoming,
-                outgoing,
-            } => persistence::account_logins(
-                &executable,
-                &path,
-                expected,
-                &id,
-                incoming,
-                outgoing,
-                &cancel,
-            )
-            .await
-            .map(drop),
+            Self::Change { id, changes } => {
+                persistence::change_account(&executable, &path, expected, &id, changes, &cancel)
+                    .await
+                    .map(drop)
+            }
             Self::Preferences(changes) => {
                 persistence::preferences(&executable, &path, expected, changes, &cancel)
                     .await
@@ -69,28 +59,46 @@ impl WriteRequest {
 }
 
 impl Preferences {
-    pub fn save_logins(
+    /// Set these keys of an account; null removes one.
+    pub fn change_account(
         &mut self,
         id: String,
-        incoming: String,
-        outgoing: Option<String>,
+        changes: Map<String, Value>,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        if self.dirty() {
-            self.error = Some("Save or discard your other changes first.".into());
+        // Whoever asked waits for an answer.
+        let refused = if self.dirty() {
+            Some("Save or discard your other changes first.")
+        } else if self.busy() {
+            Some("The configuration is being read or saved. Try again in a moment.")
+        } else if !self.editable() {
+            Some("Mailstronaut may not change this configuration.")
+        } else {
+            None
+        };
+        if let Some(refused) = refused {
+            self.error = Some(refused.into());
             cx.emit(Event::Changed);
             return;
         }
-        self.submit(
-            WriteRequest::Logins {
-                id,
-                incoming,
-                outgoing,
-            },
-            window,
-            cx,
-        );
+        self.submit(WriteRequest::Change { id, changes }, window, cx);
+    }
+
+    /// Put these in the place of the rules of an account.
+    pub fn save_rules(
+        &mut self,
+        id: String,
+        rules: &[Rule],
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let rules = serde_json::to_value(rules).ok();
+        let mut changes = Map::new();
+        // Without any, the file does not mention them.
+        let rules = rules.filter(|rules| rules != &serde_json::json!([]));
+        changes.insert("rules".into(), rules.unwrap_or_default());
+        self.change_account(id, changes, window, cx);
     }
 
     pub(super) fn save(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -129,12 +137,12 @@ impl Preferences {
         let expected = self.snapshot.config.clone();
         let preferred = match &request {
             WriteRequest::Account(account) => Some(account.id.clone()),
-            WriteRequest::Logins { id, .. } => Some(id.clone()),
+            WriteRequest::Change { id, .. } => Some(id.clone()),
             WriteRequest::Preferences(_) => None,
         };
         self.operation = match &request {
             WriteRequest::Account(_) => Operation::AddingAccount,
-            WriteRequest::Logins { .. } | WriteRequest::Preferences(_) => Operation::Saving,
+            WriteRequest::Change { .. } | WriteRequest::Preferences(_) => Operation::Saving,
         };
         let work = self.lifetime.child_token();
         self.work = Some(work.clone());

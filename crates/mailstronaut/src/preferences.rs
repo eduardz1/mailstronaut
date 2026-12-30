@@ -233,6 +233,11 @@ impl Preferences {
         self.operation != Operation::Idle
     }
 
+    /// Why the file could not be read or changed.
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
     pub fn editable(&self) -> bool {
         self.snapshot.error.is_none()
             && self.snapshot.ownership == Ownership::AppOwned

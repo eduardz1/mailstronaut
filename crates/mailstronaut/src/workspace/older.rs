@@ -95,7 +95,7 @@ impl Workspace {
                 let notice = match result {
                     Ok((progress, downloaded, failure)) => {
                         this.older_reached.extend(progress);
-                        this.wake_cache_indexes();
+                        this.wake_cache_indexes(cx);
                         failure.unwrap_or_else(|| match downloaded {
                             0 => "There is no older mail on the server.".to_owned(),
                             1 => "Fetched 1 older message.".to_owned(),

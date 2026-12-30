@@ -44,6 +44,7 @@ fn result(body: &str, direct: bool) -> Analysis {
         direct,
         automated: false,
         known_sender: false,
+        standing: mailstronaut_priority::Standing::Open,
         judged: None,
         authored: Some(written),
         received_at: written,

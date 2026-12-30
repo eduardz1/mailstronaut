@@ -54,7 +54,7 @@ impl Workspace {
             }
             Update::Arrived => {
                 // Mail can be searched while a new account still fetches the rest.
-                self.wake_cache_indexes();
+                self.wake_cache_indexes(cx);
                 self.show_arrivals(window, cx);
                 return;
             }
@@ -69,7 +69,7 @@ impl Workspace {
             }
             Update::Cancelled(account) => {
                 self.sync.history.remove(&account);
-                self.finish_sync(&account);
+                self.finish_sync(&account, cx);
                 self.refresh_rows(window, cx);
             }
             Update::Finished(account, result) => {
@@ -102,16 +102,16 @@ impl Workspace {
                         self.refresh_rows(window, cx);
                     }
                 }
-                self.finish_sync(&account);
+                self.finish_sync(&account, cx);
             }
         }
         cx.notify();
     }
 
-    fn finish_sync(&mut self, account: &str) {
+    fn finish_sync(&mut self, account: &str, cx: &Context<Self>) {
         self.sync.running.remove(account);
         self.sync.requested &= !self.sync.running.is_empty();
-        self.wake_cache_indexes();
+        self.wake_cache_indexes(cx);
     }
 
     /// Whether mail of the place that is shown has never been fetched, and whether it is on its

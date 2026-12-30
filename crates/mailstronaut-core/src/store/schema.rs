@@ -9,7 +9,7 @@ use super::{Error, mailbox};
 /// Everything a new database needs.
 const SCHEMA: &str = include_str!("schema.sql");
 /// The version `SCHEMA` creates, kept in the database's `user_version`.
-pub(super) const VERSION: u32 = 25;
+pub(super) const VERSION: u32 = 26;
 /// The oldest version that can still be brought up to date.
 const OLDEST: u32 = 18;
 
@@ -17,7 +17,7 @@ const _: () = assert!(OLDEST as usize + STEPS.len() == VERSION as usize);
 
 type Step = fn(&Transaction<'_>) -> rusqlite::Result<()>;
 /// Step `n` turns version `OLDEST + n` into the next one.
-const STEPS: [Step; 7] = [
+const STEPS: [Step; 8] = [
     // Previews no longer begin with the message being answered.
     mailbox::renew_previews,
     // Whether a message has files.
@@ -61,6 +61,26 @@ const STEPS: [Step; 7] = [
              CREATE INDEX flags_to_send ON pending_operations(account_id,state,attempted) WHERE kind IS NOT NULL;
              ALTER TABLE backfill ADD COLUMN fetched INTEGER NOT NULL DEFAULT 0;
              UPDATE backfill SET fetched=1;",
+        )
+    },
+    // Rules that sort new mail, and what it is compared with. What is there already is not new.
+    |tx| {
+        tx.execute_batch(
+            "ALTER TABLE folders ADD COLUMN sorted_from INTEGER;
+             UPDATE folders SET sorted_from=(SELECT MAX(s.uid)+1 FROM memberships s
+              WHERE s.folder_id=folders.id AND s.uidvalidity=folders.uidvalidity) WHERE is_inbox=1;
+             ALTER TABLE messages ADD COLUMN unsorted INTEGER NOT NULL DEFAULT 0 CHECK(unsorted IN (0,1));
+             ALTER TABLE messages ADD COLUMN attention INTEGER CHECK(attention IN (0,1));
+             CREATE INDEX unsorted_mail ON messages(account_id) WHERE unsorted=1;
+             CREATE INDEX mail_of_sender ON messages(account_id,sender,received_at);
+             CREATE INDEX message_answers ON messages(account_id,thread_parent) WHERE thread_parent IS NOT NULL;
+             CREATE TABLE rules_used (
+              account_id TEXT NOT NULL REFERENCES accounts(id),
+              rule TEXT NOT NULL,
+              messages INTEGER NOT NULL DEFAULT 0,
+              last INTEGER NOT NULL,
+              PRIMARY KEY(account_id,rule)
+             );",
         )
     },
 ];

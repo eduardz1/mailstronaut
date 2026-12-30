@@ -13,7 +13,7 @@ checks=(
   compose/{actions:full,actions:no-move,actions:neither,attachments,delivery,discard,failures,forward,gui,identity,safe,sent-copy}
   mailbox/{aim,backlog,parts,reading,recovery,tiles} package/{portals,sandbox}
   priority/gui reminders/choose settings/{motion,settings,themes} reader/{files,hostile,meeting,page,privacy,speed,unsubscribe} search/{filters,gui}
-  sync/{archive,faults,folders,gui,history,idle,step,multi-progress,notify:private,notify:preview,notify:disabled,older}
+  sync/{archive,faults,folders,sorting,gui,history,idle,step,multi-progress,notify:private,notify:preview,notify:disabled,older}
 )
 # This one also needs the model, and a program built for speed.
 if [[ -n ${MAILSTRONAUT_TEST_MODEL_DIR:-} && -n ${APP:-} ]]; then checks+=(search/meaning); fi

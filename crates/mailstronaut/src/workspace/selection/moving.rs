@@ -2,8 +2,16 @@
 
 use crate::mailbox::Row;
 use gpui::assets::IconName as AssetIcon;
-use gpui::component::{WindowExt as _, button::Button, notification::NotificationType};
-use gpui::{Context, Window};
+use gpui::component::{
+    Sizable as _, WindowExt as _,
+    button::{Button, ButtonVariants as _},
+    h_flex,
+    notification::NotificationType,
+};
+use gpui::{
+    AnyElement, Context, IntoElement as _, ParentElement as _, Styled as _, WeakEntity, Window,
+    prelude::FluentBuilder as _,
+};
 use mailstronaut_core::{
     store::{self, browse::Scope, folders::FolderRole, moves::Source},
     worker::Error,
@@ -11,7 +19,39 @@ use mailstronaut_core::{
 
 use super::super::{UNDO_GRACE, View, Workspace};
 use super::conversations;
-use crate::notices::{notice, say};
+use crate::{
+    notices::{notice, say, words},
+    rules::editor::Start,
+};
+
+/// A move that a rule could make for all mail like it.
+#[derive(Clone)]
+pub(in crate::workspace) struct Always {
+    account: String,
+    message: i64,
+    folder: String,
+}
+
+/// What became of the mail, and a rule for the next.
+fn offer(message: &str, always: &Always, workspace: &WeakEntity<Workspace>) -> AnyElement {
+    let (always, workspace) = (always.clone(), workspace.clone());
+    h_flex()
+        .gap_3()
+        .child(words(message.to_owned().into()))
+        .child(
+            Button::new("always-move")
+                .small()
+                .ghost()
+                .label("Always do this…")
+                .on_click(move |_, window, cx| {
+                    let start = Start::Message(always.message, Some(always.folder.clone()));
+                    _ = workspace.update(cx, |this, cx| {
+                        this.edit_rule(&always.account, start, window, cx);
+                    });
+                }),
+        )
+        .into_any_element()
+}
 
 impl Workspace {
     /// Whether all mail that is shown lies in Junk.
@@ -124,13 +164,14 @@ impl Workspace {
             .into_iter()
             .filter_map(|(row, folder)| {
                 let context = self.mail_context(&row.account)?;
-                let source = source(&row);
+                let source = row.source.unwrap_or_else(|| source(&row));
                 Some((row, source, folder, context))
             })
             .collect();
         if requests.is_empty() {
             return;
         }
+        let always = self.sortable(&requests);
         let revision = self.declaration.revision();
         let generation = self.open.generation;
         // The list can be read again, and then without them, before all are on their way.
@@ -183,7 +224,7 @@ impl Workspace {
                 );
                 if !moved.is_empty() {
                     this.leave_moved(&moved, next, current, window, cx);
-                    this.after_move(&moved, &label, window, cx);
+                    this.after_move(&moved, &label, always, window, cx);
                 }
                 if let Some(failure) = failure {
                     say(failure, window, cx);
@@ -193,6 +234,25 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// The message and the folder for a rule that does this by itself, after a move from the inbox to
+    /// a folder of the user's own.
+    fn sortable(&self, requests: &[(Row, Source, String, String)]) -> Option<Always> {
+        let (row, _, name, _) = requests.first()?;
+        let from_inbox = match &self.scope {
+            Scope::Inbox | Scope::Account(_) => true,
+            Scope::Folder { .. } => self.shown_folder().is_some_and(|folder| folder.inbox),
+            Scope::Junk | Scope::Kept => false,
+        };
+        let mut folders = self.account_folders(&row.account);
+        let folder = folders.find(|folder| folder.name == *name)?;
+        let own = from_inbox && folder.role.is_none() && !folder.inbox;
+        own.then(|| Always {
+            account: row.account.clone(),
+            message: row.id,
+            folder: name.clone(),
+        })
     }
 
     /// Go on to the next conversation when the open or highlighted one leaves the list, so
@@ -238,6 +298,7 @@ impl Workspace {
         &mut self,
         moved: &[Row],
         label: &str,
+        always: Option<Always>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -261,10 +322,15 @@ impl Workspace {
             .map(|row| (row.account.clone(), row.id))
             .collect();
         let workspace = cx.entity().downgrade();
+        let undoing = workspace.clone();
         window.push_notification(
-            notice(NotificationType::Info, message)
+            notice(NotificationType::Info, message.clone())
+                .when_some(always, |notice, always| {
+                    let workspace = workspace.clone();
+                    notice.content(move |_, _, _| offer(&message, &always, &workspace))
+                })
                 .action(move |_, _, cx| {
-                    let (workspace, undo) = (workspace.clone(), undo.clone());
+                    let (workspace, undo) = (undoing.clone(), undo.clone());
                     Button::new("undo-move").label("Undo").on_click(cx.listener(
                         move |notification, _, window, cx| {
                             _ = workspace.update(cx, |this, cx| {

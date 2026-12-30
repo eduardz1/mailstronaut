@@ -3,7 +3,7 @@
 use core::fmt;
 use std::path::Path;
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -180,56 +180,55 @@ pub async fn add_account(
     candidate(executable, edit, raw, serde_json::json!({}), mode, cancel).await
 }
 
-/// Update login names in one account while retaining the remaining raw declaration.
+/// Set keys of one account and keep the rest of its declaration. Null removes a key.
 ///
 /// # Errors
-/// Rejects stale or unowned configuration and invalid login names.
-pub async fn account_logins(
+/// Rejects stale or unowned configuration and invalid values.
+pub async fn change_account(
     executable: &Path,
     path: &Path,
     expected: &Config,
     id: &str,
-    incoming: String,
-    outgoing: Option<String>,
+    changes: Map<String, Value>,
     cancel: &CancellationToken,
 ) -> Result<Config, Error> {
-    let (edit, mut current) = checked_edit(executable, path, expected, cancel).await?;
-    let account = current
-        .accounts
-        .iter_mut()
-        .find(|account| account.id == id)
-        .ok_or(Error::Shape)?;
-    account.user_name.clone_from(&incoming);
-    account.smtp_user_name.clone_from(&outgoing);
-    validate(&current)?;
+    let (edit, current) = checked_edit(executable, path, expected, cancel).await?;
+    let mut typed = serde_json::to_value(&current).map_err(|_| Error::Task)?;
+    set_in_account(&mut typed, id, &changes)?;
+    validate(&serde_json::from_value(typed).map_err(|_| Error::Shape)?)?;
     let text = edit.current().ok_or(Error::Source(source::Error::Read))?;
     let mut raw = process::evaluate_raw(executable, text, cancel)
         .await
         .map_err(Error::Evaluation)?;
-    let accounts = raw
-        .get_mut("accounts")
-        .and_then(Value::as_array_mut)
-        .ok_or(Error::Shape)?;
-    let account = accounts
-        .iter_mut()
-        .find(|account| account.get("id").and_then(Value::as_str) == Some(id))
-        .and_then(Value::as_object_mut)
-        .ok_or(Error::Shape)?;
-    account.insert("userName".into(), Value::String(incoming));
-    if let Some(outgoing) = outgoing {
-        account.insert("smtpUserName".into(), Value::String(outgoing));
-    } else {
-        account.remove("smtpUserName");
-    }
+    set_in_account(&mut raw, id, &changes)?;
+    let nothing = serde_json::json!({});
     candidate(
         executable,
         edit,
         raw,
-        serde_json::json!({}),
+        nothing,
         WriteMode::Application,
         cancel,
     )
     .await
+}
+
+fn set_in_account(config: &mut Value, id: &str, changes: &Map<String, Value>) -> Result<(), Error> {
+    let accounts = config.get_mut("accounts").and_then(Value::as_array_mut);
+    let account = accounts
+        .ok_or(Error::Shape)?
+        .iter_mut()
+        .find(|account| account.get("id").and_then(Value::as_str) == Some(id))
+        .and_then(Value::as_object_mut)
+        .ok_or(Error::Shape)?;
+    for (key, value) in changes {
+        if value.is_null() {
+            account.remove(key);
+        } else {
+            account.insert(key.clone(), value.clone());
+        }
+    }
+    Ok(())
 }
 
 fn validate(config: &Config) -> Result<(), Error> {

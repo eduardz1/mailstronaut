@@ -1,4 +1,4 @@
-//! Finds the unread inbox mail that needs attention, in the background: the local model judges
+//! Finds the mail that needs attention, in the background: the local model judges
 //! what a message wants, and the priority rules decide.
 //!
 //! Nothing here opens a message or sets Seen, and nothing leaves the machine. The store
@@ -15,11 +15,17 @@ use std::{
 use chrono_tz::Tz;
 use mailstronaut_config::Config;
 use mailstronaut_core::{
-    mime::prose,
-    store::analysis::{AnalysisInput, AnalysisResult},
+    mime::{notice::Personal, prose},
+    store::{
+        analysis::{self, AnalysisInput, AnalysisResult},
+        history::History,
+        personal::Reader,
+    },
     worker::Handle,
 };
-use mailstronaut_priority::{Input, Judged, POLICY_VERSION, analyze, authored};
+use mailstronaut_priority::{
+    Input, Judged, POLICY_VERSION, Reason, Standing, analyze, authored, states_deadline,
+};
 use mailstronaut_search::semantic::{ATTENTION_REVISION, Encoder, Judgement};
 use tokio::{
     runtime::Runtime,
@@ -36,33 +42,29 @@ const READ_BYTES: usize = 2048;
 const BATCH: u32 = 16;
 const BETWEEN_BATCHES: Duration = Duration::from_millis(20);
 const AFTER_FAILURE: Duration = Duration::from_mins(1);
-/// Older unread mail is backlog, which analysis does not go looking through.
-const LOOKBACK_SECONDS: i64 = 30 * 24 * 3600;
+/// Mail that is older is not looked at.
+const LOOKBACK_SECONDS: i64 = 366 * 24 * 3600;
+/// Mail that is older can only want something if it states a day, as nothing else lasts so long.
+const CURRENT_SECONDS: i64 = 30 * 24 * 3600;
 
 /// What the rules need from the configuration.
 struct Rules {
     accounts: Vec<String>,
-    own: HashMap<String, HashSet<String>>,
+    readers: Arc<HashMap<String, Reader>>,
     zone: Tz,
     max_ttl_hours: u32,
 }
 
 impl Rules {
     fn new(config: &Config) -> Self {
-        let own = config
-            .accounts
-            .iter()
-            .map(|account| {
-                let addresses = std::iter::once(&account.address)
-                    .chain(&account.aliases)
-                    .map(|address| address.to_lowercase())
-                    .collect();
-                (account.id.clone(), addresses)
-            })
-            .collect();
+        let readers = config.accounts.iter();
         Self {
             accounts: config.account_ids(),
-            own,
+            readers: Arc::new(
+                readers
+                    .map(|account| (account.id.clone(), Reader::of(account)))
+                    .collect(),
+            ),
             zone: crate::mailbox::dates::local_zone(config.time_zone.as_deref())
                 .parse()
                 .unwrap_or(chrono_tz::UTC),
@@ -75,33 +77,38 @@ impl Rules {
         input: &AnalysisInput,
         correspondents: &HashSet<String>,
         encoder: Option<&Encoder>,
-        policy: u32,
+        (now, policy): (i64, u32),
     ) -> Option<AnalysisResult> {
-        let direct = self.own.get(&input.account).is_some_and(|own| {
-            input
-                .to
-                .iter()
-                .any(|address| own.contains(&address.to_lowercase()))
-        });
+        let direct = (self.readers.get(&input.account))
+            .is_some_and(|reader| input.to.iter().any(|to| reader.is(Some(to))));
         let known_sender = input
             .from
             .as_ref()
             .is_some_and(|from| correspondents.contains(&from.to_lowercase()));
-        let judged = encoder
-            .zip(input.body.as_deref())
-            .and_then(|(encoder, body)| judge(encoder, &authored(&input.subject, body)));
-        let analysis = analyze(&Input {
+        let mut asked = Input {
             subject: &input.subject,
             body: input.body.as_deref(),
             direct,
             automated: input.automated,
             known_sender,
-            judged,
+            standing: standing(input.standing),
+            judged: None,
             authored: input.authored,
             received_at: input.received_at,
             zone: self.zone,
             max_ttl_hours: self.max_ttl_hours,
-        });
+        };
+        // The model is slow, and it is not needed where only a day still ahead could matter
+        // and there is none.
+        let current = !input.read && input.received_at >= now - CURRENT_SECONDS;
+        if current || states_deadline(&asked, now) {
+            asked.judged = encoder
+                .zip(input.body.as_deref())
+                .and_then(|(encoder, body)| judge(encoder, &authored(&input.subject, body)));
+        } else {
+            asked.standing = Standing::Unwanted;
+        }
+        let analysis = analyze(&asked);
         Some(AnalysisResult {
             id: input.id,
             policy,
@@ -109,6 +116,30 @@ impl Rules {
             due: due(&analysis),
             data: serde_json::to_string(&analysis).ok()?,
         })
+    }
+}
+
+/// What the rules make of what is known about a message.
+const fn standing(known: analysis::Standing) -> Standing {
+    match known {
+        analysis::Standing::Own
+        | analysis::Standing::Rule(false)
+        | analysis::Standing::Conversation(None) => Standing::Unwanted,
+        analysis::Standing::Rule(true) => Standing::Wanted(Reason::Rule),
+        analysis::Standing::Conversation(Some(personal)) => Standing::Wanted(match personal {
+            Personal::Assigned => Reason::Assigned,
+            Personal::ReviewAsked => Reason::ReviewAsked,
+            Personal::Mentioned => Reason::Mentioned,
+            Personal::Answered => Reason::Answered,
+            Personal::Addressed => Reason::Addressed,
+        }),
+        analysis::Standing::Event(History::Unusual { bad, mailing }) => {
+            Standing::Unusual { bad, mailing }
+        }
+        analysis::Standing::Event(History::Usual) => Standing::Usual,
+        analysis::Standing::Event(History::Unknown) | analysis::Standing::Ordinary => {
+            Standing::Open
+        }
     }
 }
 
@@ -136,16 +167,16 @@ pub struct PriorityEngine {
 }
 
 impl PriorityEngine {
-    /// The receiver hears whenever the priority group may have changed.
+    /// The receiver hears of messages that were found to need attention.
     pub fn start(
         runtime: &Runtime,
         store: Handle,
         config: &Config,
         model: Option<Arc<LocalModel>>,
         cancel: CancellationToken,
-    ) -> (Self, mpsc::Receiver<()>) {
+    ) -> (Self, mpsc::Receiver<Vec<i64>>) {
         let wake: Arc<Notify> = Arc::default();
-        let (changed, receiver) = mpsc::channel(1);
+        let (changed, receiver) = mpsc::channel(4);
         runtime.spawn(run(
             Arc::new(Rules::new(config)),
             model,
@@ -174,7 +205,7 @@ async fn run(
     model: Option<Arc<LocalModel>>,
     store: Handle,
     wake: Arc<Notify>,
-    changed: mpsc::Sender<()>,
+    changed: mpsc::Sender<Vec<i64>>,
     cancel: CancellationToken,
 ) {
     loop {
@@ -186,10 +217,11 @@ async fn run(
         };
         let wait = match result {
             Ok(None) => None,
-            Ok(Some(has_priority)) => {
-                if has_priority {
-                    // A full channel already says the same thing.
-                    _ = changed.try_send(());
+            Ok(Some(found)) => {
+                if !found.is_empty()
+                    && !crate::cancellable_send::send(&changed, found, &cancel).await
+                {
+                    return;
                 }
                 Some(BETWEEN_BATCHES)
             }
@@ -203,22 +235,17 @@ async fn run(
     }
 }
 
-/// None means the queue is empty. An ordinary-only batch still advances the queue.
+/// What needs attention in the next few messages. None means that there are no more.
 async fn batch(
     rules: &Arc<Rules>,
     model: Option<&Arc<LocalModel>>,
     store: &Handle,
     cancel: &CancellationToken,
-) -> Result<Option<bool>, ()> {
+) -> Result<Option<Vec<i64>>, ()> {
     let now = chrono::Utc::now().timestamp();
     let policy = policy(model.is_some());
     let inputs = store
-        .analysis_pending(
-            rules.accounts.clone(),
-            policy,
-            now - LOOKBACK_SECONDS,
-            BATCH,
-        )
+        .analysis_pending(rules.readers.clone(), policy, now - LOOKBACK_SECONDS, BATCH)
         .await
         .map_err(|_| ())?;
     if inputs.is_empty() {
@@ -235,7 +262,9 @@ async fn batch(
         inputs
             .iter()
             .take_while(|_| !stop.is_cancelled())
-            .filter_map(|input| rules.result(input, &correspondents, encoder.as_deref(), policy))
+            .filter_map(|input| {
+                rules.result(input, &correspondents, encoder.as_deref(), (now, policy))
+            })
             .collect()
     })
     .await
@@ -243,12 +272,15 @@ async fn batch(
     if results.is_empty() {
         return Err(());
     }
-    let has_priority = results.iter().any(|result| result.expires_at.is_some());
+    let found = (results.iter())
+        .filter(|result| result.expires_at.is_some_and(|ends| ends > now))
+        .map(|result| result.id)
+        .collect();
     store
         .store_analysis(results, cancel.clone())
         .await
         .map_err(|_| ())?;
-    Ok(Some(has_priority))
+    Ok(Some(found))
 }
 
 #[cfg(test)]

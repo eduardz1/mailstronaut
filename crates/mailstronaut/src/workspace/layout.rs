@@ -341,6 +341,7 @@ impl Workspace {
             .flex_col()
             .child(self.sync_alert(cx))
             .child(self.permanent_move_alert(cx))
+            .child(self.missing_folder_alert(cx))
             .child(
                 div()
                     .flex_1()

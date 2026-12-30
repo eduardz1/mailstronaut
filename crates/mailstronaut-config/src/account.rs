@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::Rule;
+
 /// A configured mailbox; credentials are referenced, never embedded.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -38,6 +40,9 @@ pub struct Account {
     /// Optional mailbox overrides.
     #[serde(default)]
     pub folders: Folders,
+    /// What sorts new mail, in this order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<Rule>,
 }
 
 impl Account {

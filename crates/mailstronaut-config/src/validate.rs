@@ -76,6 +76,11 @@ fn validate_accounts(
                 "manual accounts require endpoints",
             );
         }
+        check(
+            account.rules.iter().all(super::Rule::is_valid),
+            "accounts.rules",
+            "every rule needs conditions with values, and something to do",
+        );
         for endpoint in [&account.imap, &account.smtp].into_iter().flatten() {
             check(
                 valid_host(&endpoint.host) && endpoint.port != 0,
@@ -212,7 +217,7 @@ fn valid_signature(value: &str) -> bool {
             .all(|character| !character.is_control() || matches!(character, '\n' | '\t'))
 }
 
-fn valid_text(value: &str) -> bool {
+pub fn valid_text(value: &str) -> bool {
     !value.trim().is_empty() && !value.chars().any(char::is_control)
 }
 
