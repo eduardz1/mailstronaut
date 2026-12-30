@@ -140,7 +140,7 @@ impl Layout {
 
     /// Whether the top of a message has room for the ways to answer, which are below it as well.
     pub fn answers_above(self) -> bool {
-        self.reader >= px(480.)
+        self.reader >= px(516.)
     }
 
     /// The space around a message. In a narrow window mail needs the width more.
@@ -201,6 +201,7 @@ impl Workspace {
         match &self.scope {
             Scope::Inbox | Scope::Kept => "Inbox".into(),
             Scope::Account(id) => self.account_name(id),
+            Scope::Junk => "Junk".into(),
             Scope::Folder { account, folder } => {
                 let folders = self.folders.iter();
                 let folder = folders.clone().find(|other| other.id == *folder);

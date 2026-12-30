@@ -235,12 +235,14 @@ impl Workspace {
                             Button::new("search-filters")
                                 .ghost()
                                 .icon(AssetIcon::ListFilter)
-                                .selected(!self.filter.is_empty())
+                                .selected(self.is_filtered())
                                 .tooltip("Search filters")
                                 .accessibility_label("Search filters"),
                         )
                         .content(move |_, _, _| filters.clone()),
                 )
+                .child(self.list_menu(cx))
+                .children(self.unread_only(cx))
                 .when(!self.found.is_empty(), |row| {
                     row.child(
                         Label::new(self.found.clone())

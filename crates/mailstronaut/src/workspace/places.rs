@@ -112,12 +112,18 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Unread mail worth a badge: mail in Sent, Drafts, Trash or Junk asks for nothing.
+    /// Unread mail worth a badge: mail in Sent, Drafts or Trash asks for nothing.
     fn unread_badge(&self, folder: &Folder) -> usize {
         match folder.role {
-            Some(FolderRole::Sent | FolderRole::Drafts | FolderRole::Trash | FolderRole::Junk) => 0,
+            Some(FolderRole::Sent | FolderRole::Drafts | FolderRole::Trash) => 0,
             _ => self.unread.get(&folder.id).copied().unwrap_or_default(),
         }
+    }
+
+    /// Where the accounts keep what they take for spam.
+    pub(super) fn junk(&self) -> impl Iterator<Item = &Folder> {
+        let folders = self.folders.iter();
+        folders.filter(|folder| folder.role == Some(FolderRole::Junk))
     }
 
     fn unread_in(&self, account: Option<&str>) -> usize {
@@ -135,6 +141,7 @@ impl Workspace {
         match (&self.view, &self.scope) {
             (View::Mail, Scope::Inbox | Scope::Kept) => self.unread_in(None),
             (View::Mail, Scope::Account(account)) => self.unread_in(Some(account)),
+            (View::Mail, Scope::Junk) => self.junk().map(|folder| self.unread_badge(folder)).sum(),
             (View::Mail, Scope::Folder { folder, .. }) => self
                 .folders
                 .iter()
@@ -163,15 +170,27 @@ impl Workspace {
     }
 
     /// The views of all accounts, each with what waits there.
-    /// Each with its number, and whether that asks for something. Drafts can wait.
+    /// Each with its number, and whether that asks for something. Drafts and spam can wait.
     fn mail_routes(
         &self,
         attention: usize,
         cx: &Context<Self>,
-    ) -> [(SidebarMenuItem, usize, bool); 3] {
+    ) -> Vec<(SidebarMenuItem, usize, bool)> {
         let overdue = self.reminders.read(cx).overdue(cx);
         let unread = self.unread_in(None);
-        [
+        let spam: usize = self.junk().map(|folder| self.unread_badge(folder)).sum();
+        let junk = self.junk().next().map(|_| {
+            let item = SidebarMenuItem::new("Junk")
+                .icon(AssetIcon::Ban)
+                .active(self.view == View::Mail && self.scope == Scope::Junk)
+                .suffix(move |window, cx| Self::count_label("junk", spam, window, cx))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    Self::hide_places(window, cx);
+                    this.go_to(Scope::Junk, window, cx);
+                }));
+            (item, spam, false)
+        });
+        let mut routes = vec![
             (
                 SidebarMenuItem::new("Inbox")
                     .icon(IconName::Inbox)
@@ -208,7 +227,9 @@ impl Workspace {
                 overdue,
                 true,
             ),
-        ]
+        ];
+        routes.extend(junk);
+        routes
     }
 
     pub(super) fn account_label(&self, account: &Account) -> String {

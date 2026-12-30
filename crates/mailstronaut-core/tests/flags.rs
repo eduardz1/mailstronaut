@@ -5,6 +5,7 @@ use core::num::NonZeroU32;
 use mailstronaut_core::store::{
     Error, Store,
     browse::{PageRequest, Scope},
+    flags::{Attempt, Confirmed},
     mailbox::{Flags, Membership, Summary},
 };
 use mailstronaut_mail::imap::{FlagChange, Metadata};
@@ -75,6 +76,13 @@ fn observation(uid: u32, seen: bool, starred: bool) -> Metadata {
         starred,
         gmail_id: None,
     }
+}
+/// What the server says about the messages of an attempt.
+fn shown(attempt: &Attempt, seen: bool, starred: bool) -> Vec<Metadata> {
+    let uids = attempt.uids();
+    uids.iter()
+        .map(|uid| observation(uid.get(), seen, starred))
+        .collect()
 }
 #[test]
 #[expect(
@@ -162,11 +170,12 @@ fn explicit_read_targets_current_copies_and_sent_original_without_marking_siblin
             .seen
     );
     let mut targets = Vec::new();
-    while let Some(attempt) = store.begin_flag("a", CONTEXT).expect("claim") {
-        targets.push((attempt.folder.clone(), attempt.uid.get()));
+    while let Some(attempt) = store.begin_flags("a", CONTEXT).expect("claim") {
+        let uids = attempt.uids();
+        targets.extend(uids.iter().map(|uid| (attempt.folder.clone(), uid.get())));
         assert_eq!(attempt.validity, nz(42));
         store
-            .confirm_flag(&attempt, &observation(attempt.uid.get(), true, false))
+            .confirm_flags(&attempt, &shown(&attempt, true, false))
             .expect("exact namespace acknowledgement");
     }
     targets.sort();
@@ -216,88 +225,142 @@ fn opposite_edit_while_submitted_survives_old_ack_and_stale_callback_cannot_comp
         .set_flag("a", message, FlagChange::Seen, true, CONTEXT)
         .expect("read");
     let first = store
-        .begin_flag("a", CONTEXT)
+        .begin_flags("a", CONTEXT)
         .expect("claim")
         .expect("first");
     assert!(matches!(
-        store.begin_flag("a", CONTEXT),
+        store.begin_flags("a", CONTEXT),
         Err(Error::OperationConflict)
     ));
     store
         .set_flag("a", message, FlagChange::Seen, false, CONTEXT)
         .expect("newer unread");
     store
-        .confirm_flag(&first, &observation(first.uid.get(), true, true))
+        .confirm_flags(&first, &shown(&first, true, true))
         .expect("old ack");
     assert!(!inbox_rows(&store, &["a"])[0].seen);
     let newer = store
-        .begin_flag("a", CONTEXT)
+        .begin_flags("a", CONTEXT)
         .expect("claim newer")
         .expect("newer");
     assert!(!newer.desired);
     assert!(matches!(
-        store.confirm_flag(&first, &observation(first.uid.get(), true, true)),
+        store.confirm_flags(&first, &shown(&first, true, true)),
         Err(Error::OperationConflict)
     ));
     store
-        .confirm_flag(&newer, &observation(newer.uid.get(), false, true))
+        .confirm_flags(&newer, &shown(&newer, false, true))
         .expect("new ack");
     let second = store
-        .begin_flag("a", CONTEXT)
+        .begin_flags("a", CONTEXT)
         .expect("claim remaining copy")
         .expect("second");
     store
-        .confirm_flag(&second, &observation(second.uid.get(), false, false))
+        .confirm_flags(&second, &shown(&second, false, false))
         .expect("copy ack");
-    assert!(store.begin_flag("a", CONTEXT).expect("drained").is_none());
+    assert!(store.begin_flags("a", CONTEXT).expect("drained").is_none());
     let row = &inbox_rows(&store, &["a"])[0];
     assert!(!row.seen && row.starred);
 }
 #[test]
-fn failure_requires_explicit_retry_and_unknown_confirmation_is_not_success() {
+fn a_mark_that_fails_once_waits_for_the_next_pass_and_then_goes_alone() {
     let (root, mut store, message, _) = setup();
     store
         .set_flag("a", message, FlagChange::Seen, true, CONTEXT)
         .expect("read");
-    let first = store
-        .begin_flag("a", CONTEXT)
+    let both = store
+        .begin_flags("a", CONTEXT)
         .expect("claim")
-        .expect("first");
-    assert!(matches!(
-        store.confirm_flag(&first, &observation(first.uid.get(), false, false)),
-        Err(Error::InvalidInput)
-    ));
-    store.fail_flag(&first, false).expect("failed");
+        .expect("both copies");
+    assert_eq!(both.uids(), [nz(11), nz(12)]);
+    // An answer that shows the old value is no success.
+    let mixed = [observation(11, false, false), observation(12, true, false)];
+    assert_eq!(
+        store.confirm_flags(&both, &mixed).expect("answer"),
+        Confirmed {
+            done: 1,
+            refused: 1
+        }
+    );
     assert_eq!(changes(&root, "a", "failed"), 1);
-    // The other copy may proceed, but the failed one is never silently retried.
-    let other = store
-        .begin_flag("a", CONTEXT)
-        .expect("other claim")
-        .expect("other");
-    assert_ne!(first.uid, other.uid);
-    store
-        .confirm_flag(&other, &observation(other.uid.get(), true, false))
-        .expect("other ack");
     assert!(
         store
-            .begin_flag("a", CONTEXT)
-            .expect("no automatic retry")
+            .begin_flags("a", CONTEXT)
+            .expect("nothing is tried twice in one pass")
             .is_none()
     );
-    store.retry_flags("a", CONTEXT).expect("explicit retry");
-    let retry = store
-        .begin_flag("a", CONTEXT)
-        .expect("retry claim")
-        .expect("retry");
-    assert_eq!(retry.uid, first.uid);
+    // Another mark is not held up by it, nor sent with it.
+    store.retry_flags("a", CONTEXT).expect("next pass");
+    store
+        .set_flag("a", message, FlagChange::Starred, true, CONTEXT)
+        .expect("star");
+    let stars = store.begin_flags("a", CONTEXT).expect("claim");
+    let stars = stars.expect("stars");
+    assert_eq!((stars.flag, stars.uids().len()), (FlagChange::Starred, 2));
+    store.fail_flags(&stars, false).expect("failed");
+    let retry = store.begin_flags("a", CONTEXT).expect("claim");
+    let retry = retry.expect("the failed one");
+    assert_eq!((retry.flag, retry.uids()), (FlagChange::Seen, vec![nz(11)]));
     assert!(matches!(
-        store.fail_flag(&first, false),
+        store.fail_flags(&both, false),
         Err(Error::OperationConflict)
     ));
     // The answer to an attempt can get lost here too, when the database is busy.
     store.retry_flags("a", CONTEXT).expect("next pass");
-    let again = store.begin_flag("a", CONTEXT).expect("claim");
-    assert_eq!(again.expect("taken up again").uid, first.uid);
+    let again = store.begin_flags("a", CONTEXT).expect("claim");
+    assert_eq!(again.expect("taken up again").uids().len(), 1);
+}
+#[test]
+fn marking_a_place_as_read_takes_the_copies_of_its_mail_along_and_nothing_else() {
+    let (root, mut store, _, _) = setup();
+    let mut add = |name: &str, uid: u32, id: &str| {
+        let folder = store
+            .ensure_folder("a", name, name == "INBOX")
+            .expect("folder")
+            .id;
+        store.select_folder("a", folder, nz(42)).expect("select");
+        let place = Membership {
+            folder,
+            uid_validity: nz(42),
+            uid: nz(uid),
+            flags: Flags::default(),
+        };
+        let raw = format!("Message-ID: <{id}@example.test>\r\n\r\nWords.");
+        store
+            .cache_message("a", place, 100, None, raw.as_bytes())
+            .expect("message");
+        folder
+    };
+    let lists = add("Lists", 1, "both");
+    add("INBOX", 13, "both");
+    add("Lists", 2, "list only");
+    let accounts = ["a".to_owned()];
+    let place = Scope::Folder {
+        account: "a".into(),
+        folder: lists,
+    };
+    let unread = |store: &Store, scope: &Scope| store.unread_in(&accounts, scope).expect("count");
+    assert_eq!(
+        (unread(&store, &place), unread(&store, &Scope::Inbox)),
+        (2, 2)
+    );
+    assert!(store.mark_all_read("b", &place, CONTEXT).is_err());
+    let marked = store.mark_all_read("a", &place, CONTEXT).expect("read");
+    assert_eq!(marked, 2);
+    assert_eq!(
+        (unread(&store, &place), unread(&store, &Scope::Inbox)),
+        (0, 1)
+    );
+    assert_eq!(changes(&root, "a", "pending"), 3, "one is in two folders");
+    let mut commands = 0;
+    while let Some(attempt) = store.begin_flags("a", CONTEXT).expect("claim") {
+        store
+            .confirm_flags(&attempt, &shown(&attempt, true, false))
+            .expect("answer");
+        commands += 1;
+    }
+    assert_eq!(commands, 2, "one for each folder");
+    assert_eq!(store.mark_all_read("a", &place, CONTEXT).expect("again"), 0);
 }
 #[test]
 fn changed_server_or_uid_namespace_retires_old_work_without_rebinding_identical_uid_numbers() {
@@ -306,7 +369,7 @@ fn changed_server_or_uid_namespace_retires_old_work_without_rebinding_identical_
         .set_flag("a", message, FlagChange::Seen, true, CONTEXT)
         .expect("read");
     let first = store
-        .begin_flag("a", CONTEXT)
+        .begin_flags("a", CONTEXT)
         .expect("claim")
         .expect("first");
     assert!(
@@ -318,12 +381,12 @@ fn changed_server_or_uid_namespace_retires_old_work_without_rebinding_identical_
         .select_folder("a", folder, nz(42))
         .expect("same numeric namespace on different server");
     assert!(matches!(
-        store.confirm_flag(&first, &observation(first.uid.get(), true, false)),
+        store.confirm_flags(&first, &shown(&first, true, false)),
         Err(Error::OperationConflict)
     ));
     assert!(
         store
-            .begin_flag("a", OTHER)
+            .begin_flags("a", OTHER)
             .expect("no old UID replay")
             .is_none()
     );
@@ -343,10 +406,13 @@ async fn only_the_exclusive_owner_recovers_interrupted_idempotent_flags() {
     store
         .set_flag("a", message, FlagChange::Starred, true, CONTEXT)
         .expect("star");
-    let old = store.begin_flag("a", CONTEXT).expect("claim").expect("old");
+    let old = store
+        .begin_flags("a", CONTEXT)
+        .expect("claim")
+        .expect("old");
     let mut independent = Store::open(root.path()).expect("independent integrity reader");
     assert!(matches!(
-        independent.begin_flag("a", CONTEXT),
+        independent.begin_flags("a", CONTEXT),
         Err(Error::OperationConflict)
     ));
     drop(independent);
@@ -356,15 +422,16 @@ async fn only_the_exclusive_owner_recovers_interrupted_idempotent_flags() {
         .expect("exclusive recovery");
     let handle = owner.handle();
     let claim = async || {
-        let claimed = handle.begin_flag("a".into(), CONTEXT.into()).await;
+        let claimed = handle.begin_flags("a".into(), CONTEXT.into()).await;
         claimed.expect("claim").expect("a star")
     };
-    // The other copy goes first, as the interrupted one may be what ended the program.
-    let other = claim().await;
-    assert_ne!(other.uid, old.uid);
-    handle.fail_flag(other, false).await.expect("refused");
-    let again = claim().await;
-    assert_eq!((again.uid, again.flag), (old.uid, FlagChange::Starred));
+    // One at a time, as one of them may be what ended the program.
+    let first = claim().await;
+    assert_eq!(first.uids(), old.uids()[..1]);
+    handle.fail_flags(first, false).await.expect("refused");
+    let second = claim().await;
+    assert_eq!(second.uids(), old.uids()[1..]);
+    assert_eq!(second.flag, FlagChange::Starred);
     owner.shutdown().await.expect("shutdown");
 }
 

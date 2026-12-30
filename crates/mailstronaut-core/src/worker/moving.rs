@@ -1,7 +1,11 @@
 //! Moves and marks waiting for the server.
 
-use crate::store::flags::Attempt;
-use crate::store::{self, moves::MoveAttempt};
+use crate::store::{
+    self,
+    browse::Scope,
+    flags::{Attempt, Confirmed},
+    moves::MoveAttempt,
+};
 use mailstronaut_mail::imap::{FlagChange, Metadata};
 
 use super::{Error, Handle};
@@ -142,38 +146,55 @@ impl Handle {
             .await
     }
 
-    /// Commit and claim one exact UID flag assignment.
+    /// Mark everything unread in a place as read, also while offline.
+    /// # Errors
+    /// Rejects stale server identities, foreign places and storage failures.
+    pub async fn mark_all_read(
+        &self,
+        account: String,
+        scope: Scope,
+        context: String,
+    ) -> Result<usize, Error> {
+        self.commit(move |store| store.mark_all_read(&account, &scope, &context))
+            .await
+    }
+
+    /// Commit and claim changes that one command can make.
     /// # Errors
     /// Rejects concurrent claims, invalid context and storage failures.
-    pub async fn begin_flag(
+    pub async fn begin_flags(
         &self,
         account: String,
         context: String,
     ) -> Result<Option<Attempt>, Error> {
         self.claim(
-            move |store| store.begin_flag(&account, &context),
+            move |store| store.begin_flags(&account, &context),
             |store, attempt| {
                 if let Some(attempt) = attempt {
-                    let _failed = store.fail_flag(&attempt, false);
+                    let _failed = store.fail_flags(&attempt, false);
                 }
             },
         )
         .await
     }
 
-    /// Persist a fresh server confirmation for the exact attempt token.
+    /// Persist what the server shows after the exact attempt.
     /// # Errors
-    /// Rejects stale/mismatched confirmations and storage failures.
-    pub async fn confirm_flag(&self, attempt: Attempt, observed: Metadata) -> Result<(), Error> {
-        self.commit(move |store| store.confirm_flag(&attempt, &observed))
+    /// Rejects stale attempts and storage failures.
+    pub async fn confirm_flags(
+        &self,
+        attempt: Attempt,
+        observed: Vec<Metadata>,
+    ) -> Result<Confirmed, Error> {
+        self.commit(move |store| store.confirm_flags(&attempt, &observed))
             .await
     }
 
-    /// Keep a failed or outdated flag change without retrying it.
+    /// Keep failed or outdated flag changes without retrying them.
     /// # Errors
     /// Rejects stale callbacks and storage failures.
-    pub async fn fail_flag(&self, attempt: Attempt, conflict: bool) -> Result<(), Error> {
-        self.commit(move |store| store.fail_flag(&attempt, conflict))
+    pub async fn fail_flags(&self, attempt: Attempt, conflict: bool) -> Result<(), Error> {
+        self.commit(move |store| store.fail_flags(&attempt, conflict))
             .await
     }
 

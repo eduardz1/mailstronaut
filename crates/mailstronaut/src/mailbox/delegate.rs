@@ -10,10 +10,12 @@ use gpui::component::{
     empty::{Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle},
     label::Label,
     list::{ListDelegate, ListItem, ListState},
+    skeleton::Skeleton,
 };
 use gpui::{
-    AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    Animation, AnimationExt as _, AnyElement, App, Context, InteractiveElement as _, IntoElement,
+    ParentElement as _, Role, StatefulInteractiveElement as _, Styled, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 
 use super::{
@@ -25,7 +27,7 @@ use super::{
 };
 use crate::{
     countdown::{self, Nearness},
-    scene::Scene,
+    scene::{Scene, Waiting},
 };
 
 fn show_all_button(show_all: super::ShowAll) -> Button {
@@ -236,7 +238,21 @@ impl ListDelegate for Rows {
     }
 
     fn loading(&self, _: &App) -> bool {
-        self.loading && self.items.is_empty()
+        // What an empty place says stays until something else is known.
+        self.loading && !self.seen && self.items.is_empty()
+    }
+
+    /// Most places are read within a frame or two, and grey lines for so short a time only flicker.
+    fn render_loading(
+        &mut self,
+        _: &mut Window,
+        _: &mut Context<ListState<Self>>,
+    ) -> impl IntoElement {
+        let line = |width: f32| Skeleton::new().h_4().w(gpui::relative(width)).max_w_full();
+        let lines = (0..3).map(|_| div().v_flex().gap_2().child(line(0.4)).child(line(0.7)));
+        let late = Animation::new(crate::motion::LONG).with_easing(|time| time.powi(4));
+        let lines = div().v_flex().p_4().gap_6().children(lines);
+        lines.with_animation("reading", late, Styled::opacity)
     }
 
     fn render_empty(
@@ -244,42 +260,36 @@ impl ListDelegate for Rows {
         _: &mut Window,
         _: &mut Context<ListState<Self>>,
     ) -> impl IntoElement {
-        let relating = self.searching && self.relating;
-        let incomplete = self.searching && self.indexing_words;
-        let scene = if self.searching {
-            Scene::Search
-        } else if self.has_accounts && !self.fetching {
-            Scene::Clear
+        let none = format!("No matches in {}", self.place);
+        let still = Waiting(Scene::Search).into_any_element();
+        let (scene, title, words) = if self.searching && self.relating {
+            let words = "No mail with these words. Looking for related mail…";
+            (still, "Still searching", words)
+        } else if self.searching && self.indexing_words {
+            let words = "More results may appear while your mail is being indexed.";
+            (still, "Still searching", words)
+        } else if self.searching {
+            let words = "Try other words. Mail that has not been downloaded yet is not searched.";
+            (Scene::Search.into_any_element(), none.as_str(), words)
+        } else if self.fetching {
+            let words = "The newest messages arrive first.";
+            let scene = Waiting(Scene::Launch).into_any_element();
+            (scene, "Getting your mail…", words)
+        } else if self.only_unread {
+            let words = "All mail in this place has been read.";
+            (Scene::Clear.into_any_element(), "Nothing unread", words)
+        } else if self.has_accounts {
+            let words = "New messages will appear here.";
+            (Scene::Clear.into_any_element(), "No mail here", words)
         } else {
-            Scene::Launch
+            let words = "Open Settings to add an account.";
+            (Scene::Launch.into_any_element(), "No mail here", words)
         };
         Empty::new().header(
             EmptyHeader::new()
                 .media(EmptyMedia::new().child(scene))
-                .title(EmptyTitle::new().child(if relating || incomplete {
-                    "Still searching".to_owned()
-                } else if self.searching {
-                    format!("No matches in {}", self.place)
-                } else if self.fetching && self.has_accounts {
-                    "Getting your mail…".to_owned()
-                } else {
-                    "No mail here".to_owned()
-                }))
-                .description(EmptyDescription::new().child(if relating {
-                    "No mail with these words. Looking for related mail…"
-                } else if incomplete {
-                    "More results may appear while your mail is being indexed."
-                } else if self.searching {
-                    "Try other words. Mail that has not been downloaded yet is not searched."
-                } else if self.has_accounts {
-                    if self.fetching {
-                        "The newest messages arrive first."
-                    } else {
-                        "New messages will appear here."
-                    }
-                } else {
-                    "Open Settings to add an account."
-                })),
+                .title(EmptyTitle::new().child(Label::new(title.to_owned())))
+                .description(EmptyDescription::new().child(Label::new(words))),
         )
     }
 }

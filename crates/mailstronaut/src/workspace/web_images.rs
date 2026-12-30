@@ -19,10 +19,7 @@ use gpui::{
     AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
-use mailstronaut_core::{
-    mime::{Mailbox, visible},
-    store::folders::FolderRole,
-};
+use mailstronaut_core::mime::{Mailbox, visible};
 use mailstronaut_mail::web_images::{load, website};
 use tokio_util::sync::CancellationToken;
 
@@ -79,16 +76,11 @@ impl Workspace {
         sender(&self.open.message.as_ref()?.headers.from)
     }
 
-    /// Where mail is often not from whom it says.
-    fn in_junk(&self) -> bool {
-        self.shown_folder()
-            .is_some_and(|folder| folder.role == Some(FolderRole::Junk))
-    }
-
     /// The images of the open message that nobody asked for yet, and that are allowed or not.
     fn unasked_images(&self, wanted: bool, cx: &Context<Self>) -> Vec<String> {
         let sender = self.image_sender();
-        let junk = self.in_junk();
+        // Mail there is often not from whom it says.
+        let junk = self.shows_junk();
         let mut images = self.html_reader.read(cx).web_images().to_vec();
         images.retain(|image| {
             !self.open.web_images.asked.contains(image)
@@ -171,7 +163,7 @@ impl Workspace {
             .map(|website| (format!("From {website}, in all mail"), website));
         let mut choices = sender.into_iter().chain(websites).peekable();
         // Whoever it says it is from.
-        if self.in_junk() {
+        if self.shows_junk() {
             menu = menu
                 .label("Images in Junk never load by themselves")
                 .separator();

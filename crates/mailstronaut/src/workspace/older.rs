@@ -2,7 +2,7 @@
 
 use gpui::{Context, Window};
 use mailstronaut_config::Account;
-use mailstronaut_core::store::browse::Scope;
+use mailstronaut_core::store::{browse::Scope, folders::Folder};
 
 use super::{View, Workspace};
 
@@ -13,17 +13,20 @@ impl Workspace {
         let Some(config) = self.declaration.active() else {
             return Vec::new();
         };
+        let folder_of = |folder: &Folder| {
+            let account = config.account(&folder.account)?;
+            Some((account.clone(), folder.name.clone(), folder.inbox))
+        };
         let inbox_of = |account: &Account| (account.clone(), account.inbox().to_owned(), true);
         let targets: Vec<_> = match &self.scope {
             Scope::Inbox | Scope::Kept => config.accounts.iter().map(inbox_of).collect(),
             Scope::Account(id) => config.account(id).map(inbox_of).into_iter().collect(),
-            Scope::Folder { account, folder } => {
-                let found = self.folders.iter().find(|row| &row.id == folder);
-                let of = config.account(account).zip(found);
-                of.map(|(account, found)| (account.clone(), found.name.clone(), found.inbox))
-                    .into_iter()
-                    .collect()
-            }
+            Scope::Folder { .. } => self
+                .shown_folder()
+                .and_then(folder_of)
+                .into_iter()
+                .collect(),
+            Scope::Junk => self.junk().filter_map(folder_of).collect(),
         };
         targets
             .into_iter()

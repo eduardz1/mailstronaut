@@ -3,8 +3,8 @@
 mod folders;
 mod history;
 
-pub use folders::{Discovered, discover};
-pub use history::{Progress, Step, backfill_step};
+pub use folders::{Discovered, Kept, discover};
+pub use history::{Progress, REWALK_SECONDS, Step, backfill_step};
 
 use core::{error::Error as StdError, fmt, num::NonZeroU32};
 
@@ -288,7 +288,11 @@ async fn window(
             }
             let binding = membership(folder.id, validity, &observed);
             if store
-                .observe_membership(request.account.into(), binding)
+                .observe_membership(
+                    request.account.into(),
+                    binding,
+                    observed.gmail_id.map(GmailId),
+                )
                 .await?
             {
                 page.refreshed += 1;

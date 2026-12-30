@@ -137,6 +137,12 @@ gpui::actions!(
         /// Move the open conversation to the account's trash.
         Trash,
         #[derive(Eq)]
+        /// Move the open conversation to Junk, or out of it.
+        Spam,
+        #[derive(Eq)]
+        /// Choose every conversation of the list.
+        SelectAll,
+        #[derive(Eq)]
         /// Show scheduled and overdue reminders.
         ShowReminders,
         #[derive(Eq)]
@@ -440,7 +446,11 @@ impl Workspace {
             }),
             cx.subscribe_in(&self.filters, window, |this, _, event, window, cx| {
                 let crate::search_filters::Event::Applied(filter) = event;
-                this.filter = filter.clone();
+                let unread = this.filter.unread;
+                this.filter = SearchFilter {
+                    unread,
+                    ..filter.clone()
+                };
                 this.browse = crate::mailbox::Browse::default();
                 this.clear_page(window, cx);
                 this.refresh(window, cx);

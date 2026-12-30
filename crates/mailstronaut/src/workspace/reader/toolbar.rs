@@ -93,6 +93,45 @@ impl Workspace {
             .child(self.star_control(row.starred, cx))
     }
 
+    fn move_controls(&self, cx: &Context<Self>) -> ToolbarGroup {
+        let relocate = |role: FolderRole| {
+            move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                let rows = this.open.row.clone().into_iter().collect();
+                this.move_to_role(rows, role, window, cx);
+            }
+        };
+        let judge = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            this.judge(this.open.row.clone().into_iter().collect(), window, cx);
+        };
+        let (spam, name) = self.verdict();
+        let hint = if self.shows_junk() {
+            "Not spam: move the conversation to the inbox · Alt+J"
+        } else {
+            "Spam: move the conversation to Junk · Alt+J"
+        };
+        ToolbarGroup::new("message-move")
+            .label("Move")
+            .with_size(gpui::component::Size::Medium)
+            .child(self.command(
+                "archive",
+                AssetIcon::Archive,
+                "Archive",
+                "Archive the conversation · Alt+E",
+                relocate(FolderRole::Archive),
+                cx,
+            ))
+            .child(self.command(
+                "trash",
+                AssetIcon::Trash,
+                "Trash",
+                "Move the conversation to Trash · Alt+D",
+                relocate(FolderRole::Trash),
+                cx,
+            ))
+            .child(self.command("spam", spam, name, hint, judge, cx))
+            .content(div().flex_none().child(self.move_picker_control(false)))
+    }
+
     pub(super) fn reader_toolbar(
         &self,
         row: &Row,
@@ -104,12 +143,6 @@ impl Workspace {
         let respond = |kind: Kind| {
             move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
                 this.respond(kind, window, cx);
-            }
-        };
-        let relocate = |role: FolderRole| {
-            move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                let rows = this.open.row.clone().into_iter().collect();
-                this.move_to_role(rows, role, window, cx);
             }
         };
         let roomy = layout.answers_above();
@@ -167,28 +200,7 @@ impl Workspace {
             })
             .map(line)
             .when_some(respond, |bar, respond| bar.content(respond).map(line))
-            .content(
-                ToolbarGroup::new("message-move")
-                    .label("Move")
-                    .with_size(gpui::component::Size::Medium)
-                    .child(self.command(
-                        "archive",
-                        AssetIcon::Archive,
-                        "Archive",
-                        "Archive the conversation · Alt+E",
-                        relocate(FolderRole::Archive),
-                        cx,
-                    ))
-                    .child(self.command(
-                        "trash",
-                        AssetIcon::Trash,
-                        "Trash",
-                        "Move the conversation to Trash · Alt+D",
-                        relocate(FolderRole::Trash),
-                        cx,
-                    ))
-                    .content(div().flex_none().child(self.move_picker_control(false))),
-            )
+            .content(self.move_controls(cx))
             .map(line)
             .content(self.state_controls(row, cx))
             .content(div().flex_1())

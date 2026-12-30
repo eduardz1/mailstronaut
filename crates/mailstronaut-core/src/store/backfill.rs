@@ -29,82 +29,25 @@ pub struct Pass {
     pub covered: u32,
 }
 
-/// How much of one folder's history is cached, as its pass last recorded it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Coverage {
-    /// No pass has started for this folder.
-    NotStarted,
-    /// A pass is still walking the folder.
-    Partial {
-        /// Messages examined so far.
-        reviewed: u32,
-        /// Messages the folder held when the pass began; None when the server did not say.
-        total: Option<u32>,
-    },
-    /// The pass reached the beginning of the folder, within the age cap it was given, if any.
-    Complete {
-        /// The declared age limit in days, or None for the complete history.
-        cap_days: Option<u32>,
-    },
-}
-
-/// The coverage of one discovered folder.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct FolderCoverage {
-    /// Stable local folder identity.
-    pub id: i64,
-    /// The configured account identifier.
-    pub account: String,
-    /// The folder's server name, as stored.
-    pub folder: String,
-    /// Whether this folder participates in the unified inbox.
-    pub inbox: bool,
-    /// What the folder's pass has cached so far.
-    pub coverage: Coverage,
-}
-
 impl Store {
-    /// The history coverage of every folder of these accounts, by account and folder name.
+    /// The folders of these accounts which were never fetched to their beginning. Those that are
+    /// walked again are not among them, nor those that had no mail when their walk began.
     ///
     /// # Errors
     /// Rejects too many accounts and reports storage failures.
-    pub fn coverage(&self, accounts: &[String]) -> Result<Vec<FolderCoverage>, Error> {
+    pub fn unfetched(&self, accounts: &[String]) -> Result<Vec<i64>, Error> {
         if accounts.len() > 256 {
             return Err(Error::InvalidInput);
         }
-        let selected = serde_json::to_string(accounts)?;
         let mut statement = self.connection.prepare_cached(
-            "SELECT f.account_id, f.name, b.reviewed, b.total, b.finished_at, b.cap_days,
-                    b.account_id IS NOT NULL, f.id, f.is_inbox
-             FROM folders f LEFT JOIN backfill b ON b.account_id=f.account_id AND b.folder_id=f.id
+            "SELECT f.id FROM folders f
+             LEFT JOIN backfill b ON b.account_id=f.account_id AND b.folder_id=f.id
              WHERE f.account_id IN (SELECT value FROM json_each(?1))
-             ORDER BY f.account_id, f.name",
+              AND NOT COALESCE(b.fetched OR b.total=0, 0)
+             ORDER BY f.id",
         )?;
-        let rows = statement
-            .query_map(params![selected], |row| {
-                let started: bool = row.get(6)?;
-                let coverage = if !started {
-                    Coverage::NotStarted
-                } else if row.get::<_, Option<i64>>(4)?.is_some() {
-                    Coverage::Complete {
-                        cap_days: row.get(5)?,
-                    }
-                } else {
-                    Coverage::Partial {
-                        reviewed: row.get(2)?,
-                        total: row.get(3)?,
-                    }
-                };
-                Ok(FolderCoverage {
-                    id: row.get(7)?,
-                    account: row.get(0)?,
-                    folder: row.get(1)?,
-                    inbox: row.get(8)?,
-                    coverage,
-                })
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(rows)
+        let folders = statement.query_map([serde_json::to_string(accounts)?], |row| row.get(0))?;
+        Ok(folders.collect::<Result<_, _>>()?)
     }
 
     /// The stored pass of one folder, if one was started.
@@ -143,9 +86,10 @@ impl Store {
     /// Returns an error if SQLite cannot save the cursor, including for an unknown folder.
     pub fn save_backfill(&self, account: &str, folder: i64, pass: &Pass) -> Result<(), Error> {
         self.connection.execute(
-            "INSERT INTO backfill (account_id,folder_id,uidvalidity,context,cap_days,next_before,total,reviewed,finished_at,covered)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
+            "INSERT INTO backfill (account_id,folder_id,uidvalidity,context,cap_days,next_before,total,reviewed,finished_at,covered,fetched)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?9 IS NOT NULL)
              ON CONFLICT(account_id,folder_id) DO UPDATE SET
+              fetched=excluded.fetched OR (fetched AND uidvalidity=excluded.uidvalidity),
               uidvalidity=excluded.uidvalidity, context=excluded.context, cap_days=excluded.cap_days,
               next_before=excluded.next_before, total=excluded.total, reviewed=excluded.reviewed,
               finished_at=excluded.finished_at, covered=excluded.covered",

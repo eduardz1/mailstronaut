@@ -1009,7 +1009,7 @@ async fn durable_uid_flag_batches_confirm_refuse_retire_and_explicitly_recover_l
         if validity != 42 {
             assert!(
                 store
-                    .begin_flag("synthetic".into(), CONTEXT.into())
+                    .begin_flags("synthetic".into(), CONTEXT.into())
                     .await
                     .expect("queue")
                     .is_none(),
@@ -1069,7 +1069,7 @@ async fn durable_uid_flag_batches_confirm_refuse_retire_and_explicitly_recover_l
             assert!(rows[0].latest.seen && rows[0].latest.starred);
             assert!(
                 store
-                    .begin_flag("synthetic".into(), CONTEXT.into())
+                    .begin_flags("synthetic".into(), CONTEXT.into())
                     .await
                     .expect("queue")
                     .is_none(),

@@ -1,6 +1,7 @@
 //! Tells the server what was done here: marks, moves and copies of sent mail.
 
-use core::num::NonZeroU32;
+use core::{num::NonZeroU32, time::Duration};
+use std::time::Instant;
 
 use mailstronaut_mail::imap::{self, Connection};
 use tokio_util::sync::CancellationToken;
@@ -19,8 +20,8 @@ pub struct Request<'a> {
     pub context: &'a str,
 }
 
-/// How many changes one pass sends before it looks for new mail.
-const BATCH: u32 = 20;
+/// How long one pass sends changes of a kind before it looks for new mail.
+const PATIENCE: Duration = Duration::from_secs(15);
 
 /// What a batch did. A change that failed is reported here rather than as an error, because it
 /// must not stop the account's mail from arriving. The connection may be gone then.
@@ -28,14 +29,14 @@ const BATCH: u32 = 20;
 pub struct Applied {
     /// Changes the server confirmed.
     pub done: u32,
-    /// The batch was full and more changes wait.
+    /// There was no time left and more changes wait.
     pub more: bool,
     /// Why a change was not made.
     pub failure: Option<imap::Error>,
 }
 
-/// Send one batch of read and star marks. Every target is selected again and its UIDVALIDITY
-/// checked before STORE.
+/// Send read and star marks, many messages at once. Every folder is selected again and its
+/// UIDVALIDITY checked before STORE.
 ///
 /// A mark whose message is gone, or which this server cannot keep, is given up. One that was
 /// refused is tried again by a later pass, after those that were not tried yet.
@@ -52,26 +53,30 @@ pub async fn apply(
         .retry_flags(request.account.into(), request.context.into())
         .await?;
     let mut applied = Applied::default();
-    for _ in 0..BATCH {
+    let begun = Instant::now();
+    while begun.elapsed() < PATIENCE {
         if cancel.is_cancelled() {
             return Err(imap::Error::Cancelled.into());
         }
         let Some(attempt) = store
-            .begin_flag(request.account.into(), request.context.into())
+            .begin_flags(request.account.into(), request.context.into())
             .await?
         else {
             return Ok(applied);
         };
         match perform(connection, &attempt, cancel).await {
             Ok(Some(observed)) => {
-                store.confirm_flag(attempt, observed).await?;
-                applied.done += 1;
+                let confirmed = store.confirm_flags(attempt, observed).await?;
+                applied.done += confirmed.done;
+                if confirmed.refused > 0 {
+                    applied.failure = Some(imap::Error::Refused);
+                }
             }
             Ok(None) | Err(imap::Error::FlagUnavailable) => {
-                store.fail_flag(attempt, true).await?;
+                store.fail_flags(attempt, true).await?;
             }
             Err(error) => {
-                store.fail_flag(attempt, false).await?;
+                store.fail_flags(attempt, false).await?;
                 if error == imap::Error::Cancelled {
                     return Err(error.into());
                 }
@@ -86,7 +91,7 @@ pub async fn apply(
     Ok(applied)
 }
 
-/// Send one batch of moves.
+/// Move messages, one after another.
 ///
 /// A move that failed leaves its message visible in its folder and is tried again by a later
 /// pass, after those that were not tried yet. It is given up if this server can never do it,
@@ -102,7 +107,8 @@ pub async fn apply_moves(
 ) -> Result<Applied, Error> {
     store.retry_moves(request.account.into()).await?;
     let mut applied = Applied::default();
-    for _ in 0..BATCH {
+    let begun = Instant::now();
+    while begun.elapsed() < PATIENCE {
         if cancel.is_cancelled() {
             return Err(imap::Error::Cancelled.into());
         }
@@ -209,13 +215,13 @@ async fn perform(
     connection: &mut Connection,
     attempt: &Attempt,
     cancel: &CancellationToken,
-) -> Result<Option<imap::Metadata>, imap::Error> {
+) -> Result<Option<Vec<imap::Metadata>>, imap::Error> {
     if !select(connection, &attempt.folder, attempt.validity, cancel).await? {
         return Ok(None);
     }
-    connection
-        .set_flag(attempt.uid, attempt.flag, attempt.desired, cancel)
-        .await
+    let uids = attempt.uids();
+    let marked = connection.set_flags(&uids, attempt.flag, attempt.desired, cancel);
+    marked.await.map(Some)
 }
 
 /// Select a folder, and say whether it still numbers its messages as it did.

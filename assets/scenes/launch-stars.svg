@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200" viewBox="0 0 320 200" stroke-linecap="round" stroke-linejoin="round">
+  <defs/>
+  <g class="star"><circle cx="52" cy="46" r="2"/><circle cx="96" cy="24" r="1.4"/><circle cx="232" cy="26" r="1.6"/><path d="M276 64Q276.7 69.3 282 70Q276.7 70.7 276 76Q275.3 70.7 270 70Q275.3 69.3 276 64Z"/><circle cx="34" cy="104" r="1.4"/><circle cx="300" cy="122" r="1.6"/><path d="M74 79Q74.6 83.4 79 84Q74.6 84.6 74 89Q73.4 84.6 69 84Q73.4 83.4 74 79Z"/><circle cx="214" cy="58" r="1.2"/></g>
+</svg>

@@ -82,14 +82,14 @@ impl Handle {
     /// The account's newest message, and unread inbox mail after a given one.
     /// # Errors
     /// Rejects an empty limit and reports storage failures.
-    pub async fn new_inbox_mail(
+    pub async fn new_mail(
         &self,
         account: String,
         after: Option<i64>,
         since: i64,
         limit: u32,
     ) -> Result<(i64, Vec<store::analysis::NewMail>), Error> {
-        self.ask(move |store| store.new_inbox_mail(&account, after, since, limit))
+        self.ask(move |store| store.new_mail(&account, after, since, limit))
             .await
     }
 
@@ -98,6 +98,18 @@ impl Handle {
     /// Rejects excessive account lists and storage failures.
     pub async fn unread_counts(&self, accounts: Vec<String>) -> Result<Vec<(i64, u32)>, Error> {
         self.ask(move |store| store.unread_counts(&accounts)).await
+    }
+
+    /// How many messages are unread in a place.
+    /// # Errors
+    /// Rejects foreign places and storage failures.
+    pub async fn unread_in(
+        &self,
+        accounts: Vec<String>,
+        scope: store::browse::Scope,
+    ) -> Result<u32, Error> {
+        self.ask(move |store| store.unread_in(&accounts, &scope))
+            .await
     }
 
     /// Read cached conversation members, including Sent/Archive ancestry.

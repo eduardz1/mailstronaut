@@ -41,12 +41,16 @@ async fn refreshing_a_loaded_prefix_keeps_its_old_boundary_after_new_mail() {
     }
     let cancel = CancellationToken::new();
     let page = PageRequest::newest(vec!["a".to_owned()], Scope::Inbox);
-    let first = conversation_prefix(&store, None, page.clone(), None, &cancel)
+    let first = conversation_prefix(&store, None, page.clone(), Until::default(), &cancel)
         .await
         .expect("initial prefix");
     assert_eq!(first.len(), 100);
     let last = first.last().expect("boundary");
     let boundary = last.latest.cursor();
+    let until = Until {
+        boundary: Some(boundary),
+        all: false,
+    };
     store
         .cache_message(
             "a".into(),
@@ -62,7 +66,7 @@ async fn refreshing_a_loaded_prefix_keeps_its_old_boundary_after_new_mail() {
         )
         .await
         .expect("new mail");
-    let refreshed = conversation_prefix(&store, None, page.clone(), Some(boundary), &cancel)
+    let refreshed = conversation_prefix(&store, None, page.clone(), until, &cancel)
         .await
         .expect("refresh");
     assert_eq!(refreshed.len(), 200);
@@ -75,7 +79,7 @@ async fn refreshing_a_loaded_prefix_keeps_its_old_boundary_after_new_mail() {
     assert!(refreshed.iter().all(|row| !row.latest.seen));
     cancel.cancel();
     assert!(
-        conversation_prefix(&store, None, page.clone(), Some(boundary), &cancel)
+        conversation_prefix(&store, None, page.clone(), until, &cancel)
             .await
             .is_err()
     );

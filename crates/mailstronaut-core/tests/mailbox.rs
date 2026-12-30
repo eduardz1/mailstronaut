@@ -41,12 +41,12 @@ fn reconciliation_updates_flags_and_removes_only_searched_expunges() {
         .expect("another membership");
     assert!(
         store
-            .observe_membership("a", membership(&inbox, 10, true))
+            .observe_membership("a", membership(&inbox, 10, true), None)
             .expect("observe")
     );
     assert!(
         !store
-            .observe_membership("a", membership(&inbox, 11, true))
+            .observe_membership("a", membership(&inbox, 11, true), None)
             .expect("uncached")
     );
     assert!(
@@ -146,12 +146,12 @@ fn a_server_read_observation_survives_later_unread_and_store_restart() {
         .expect("cache");
     assert!(
         store
-            .observe_membership("a", membership(&inbox, 10, true))
+            .observe_membership("a", membership(&inbox, 10, true), None)
             .expect("read elsewhere")
     );
     assert!(
         store
-            .observe_membership("a", membership(&inbox, 10, false))
+            .observe_membership("a", membership(&inbox, 10, false), None)
             .expect("later unread")
     );
     drop(store);
@@ -356,6 +356,41 @@ fn gmail_ids_win_over_header_duplicates_and_share_label_copies() {
         .expect("provider ID scoped to account");
     assert_ne!(one, other);
     assert_eq!(inbox_rows(&store, &["a"]).len(), 2);
+}
+
+#[test]
+fn a_known_gmail_message_is_recorded_under_another_label_without_its_original() {
+    let root = tempfile::tempdir().expect("fixture");
+    let mut store = Store::open(root.path()).expect("open");
+    let inbox = folder(&mut store, "a", "INBOX", true);
+    let label = folder(&mut store, "a", "Label", false);
+    let bytes = original("same", "Body.");
+    let id = store
+        .cache_message(
+            "a",
+            membership(&inbox, 1, false),
+            10,
+            Some(gmail(7)),
+            &bytes,
+        )
+        .expect("in the inbox");
+    let mut seen = |uid, known| {
+        let place = membership(&label, uid, false);
+        store.observe_membership("a", place, known).expect("look")
+    };
+    assert!(!seen(20, None), "nothing says which message this is");
+    assert!(!seen(21, Some(gmail(8))), "it was never fetched");
+    assert!(seen(20, Some(gmail(7))));
+    let page = PageRequest::newest(
+        vec!["a".into()],
+        Scope::Folder {
+            account: "a".into(),
+            folder: label.id,
+        },
+    );
+    let rows = store.conversation_page(&page).expect("label");
+    let rows: Vec<_> = rows.iter().map(|row| row.latest.id).collect();
+    assert_eq!(rows, [id]);
 }
 
 #[test]

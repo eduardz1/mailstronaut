@@ -2,9 +2,11 @@
 
 mod cycle;
 mod fetching;
+mod rounds;
 mod sending;
 
 pub use cycle::{Cycle, Report};
+pub use rounds::Rounds;
 
 use std::{collections::HashMap, num::NonZeroU32, sync::Arc, time::Duration};
 

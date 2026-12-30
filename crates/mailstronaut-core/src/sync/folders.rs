@@ -143,11 +143,57 @@ pub fn archive_name(
     })
 }
 
+/// A folder whose mail is kept up to date.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Kept {
+    /// Exact server wire name.
+    pub name: String,
+    /// It is neither the inbox nor one that every account has, or it is Junk.
+    pub own: bool,
+}
+
+/// The folders to keep up to date besides the inbox, the most important first.
+///
+/// Trash is only read while it is open. Gmail's Important and Starred, and an All Mail that is not
+/// the archive, only repeat what the others have.
+#[must_use]
+pub fn kept(folders: &[imap::Folder], roles: &[(String, FolderRole)], inbox: &str) -> Vec<Kept> {
+    let is_inbox = |name: &str| {
+        let standard = |name: &str| name.eq_ignore_ascii_case("INBOX");
+        name == inbox || standard(name) && standard(inbox)
+    };
+    let role = |name: &str| roles.iter().find(|(known, _)| known == name);
+    let repeats = |folder: &imap::Folder| {
+        folder.attributes.iter().any(|value| {
+            ["\\all", "\\flagged", "\\important"].contains(&value.to_lowercase().as_str())
+        })
+    };
+    let mut kept: Vec<_> = folders
+        .iter()
+        .filter(|folder| folder.selectable && !is_inbox(&folder.wire_name))
+        .filter_map(|folder| {
+            let own = match role(&folder.wire_name) {
+                Some((_, FolderRole::Trash)) => return None,
+                Some((_, FolderRole::Junk)) => true,
+                Some(_) => false,
+                None if repeats(folder) => return None,
+                None => true,
+            };
+            let name = folder.wire_name.clone();
+            Some(Kept { name, own })
+        })
+        .collect();
+    kept.sort_by_key(|folder| folder.own);
+    kept
+}
+
 /// An account's folders, as the server lists them.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Discovered {
     /// The folders with a standard purpose.
     pub roles: Vec<(String, FolderRole)>,
+    /// The folders to keep up to date besides the inbox.
+    pub kept: Vec<Kept>,
     /// A message was archived, but there is no Archive folder and the server refused one.
     pub archive_refused: bool,
     /// Moves were given up because the folder they lead to is gone.
@@ -189,6 +235,7 @@ pub async fn discover(
         folders = connection.folders(cancel).await?;
         roles = folder_roles(&folders, overrides);
     }
+    let kept = kept(&folders, &roles, inbox);
     let names = folders
         .into_iter()
         .filter(|folder| folder.selectable)
@@ -207,6 +254,7 @@ pub async fn discover(
     }
     Ok(Discovered {
         roles,
+        kept,
         archive_refused,
         destination_gone: given_up > 0,
     })

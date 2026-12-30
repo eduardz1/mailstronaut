@@ -184,6 +184,8 @@ pub struct Browse {
     pub pending: bool,
     /// The open message, while the list is read as far as to its row.
     pub reach: Option<Row>,
+    /// All is to be chosen as soon as it is read.
+    pub all: bool,
 }
 
 pub type Dismiss = Rc<dyn Fn(i64, &mut Window, &mut App)>;
@@ -195,6 +197,8 @@ pub enum RowAction {
     Open,
     Flag(FlagChange, bool),
     Move(FolderRole),
+    /// It is spam, or in Junk that it is not.
+    Judge,
 }
 
 pub type Open = Rc<dyn Fn(&Row, &mut Window, &mut App)>;
@@ -239,9 +243,15 @@ pub struct Rows {
     pub searching: bool,
     /// The name of the mailbox whose mail this is.
     pub place: String,
+    /// Conversations without unread mail are left out.
+    pub only_unread: bool,
+    /// All that is listed lies in Junk.
+    pub junk: bool,
     pub indexing_words: bool,
-    /// Mail is being fetched, so an empty list is probably only empty for now.
+    /// Mail of this place has never been fetched and is on its way.
     pub fetching: bool,
+    /// What is in this place has been read, even if that is nothing.
+    pub seen: bool,
     pub has_accounts: bool,
     /// Account labels by ID, while mail of several accounts is listed together.
     pub account_names: HashMap<String, String>,
@@ -311,6 +321,14 @@ impl Rows {
             here.checked_sub(1)
         }?;
         rows().nth(there)
+    }
+
+    /// Every row but those which only have to do with a search.
+    pub fn all(&self) -> Vec<IndexPath> {
+        let related = self.related_section();
+        self.places()
+            .filter(|place| place.section < related)
+            .collect()
     }
 
     /// The row as it is now. Its conversation may have got another message.
@@ -562,7 +580,9 @@ pub fn replace(
     window: &mut Window,
     cx: &mut Context<ListState<Rows>>,
 ) {
+    let seen = !rows.is_empty();
     replace_with_priority(list, rows, Priority::default(), &HashMap::new(), window, cx);
+    list.delegate_mut().seen = seen;
 }
 
 /// Like [`replace`], with a priority group. A conversation in the group is not repeated
@@ -601,6 +621,7 @@ pub fn replace_with_priority(
     list.delegate_mut().relate(related);
     list.delegate_mut().priority = priority;
     list.delegate_mut().loading = false;
+    list.delegate_mut().seen = true;
     list.delegate_mut().more = false;
     let selected: Vec<_> = old
         .into_iter()

@@ -21,6 +21,8 @@ use crate::{
 pub(super) struct ListPage {
     pub folders: Vec<Folder>,
     pub unread: Vec<(i64, u32)>,
+    /// Folders which were never fetched to their beginning.
+    pub unfetched: Vec<i64>,
     /// Accounts with moves that failed, and which configuration of the account that was.
     pub warnings: Vec<(String, String)>,
     pub rows: Vec<Summary>,
@@ -59,12 +61,25 @@ async fn merged_row_aliases(
     Ok(aliases)
 }
 
-/// Read again everything that is in the list: `page` after page, until `boundary`.
+/// The most conversations that are chosen at once. Doing something with each of them takes a
+/// moment.
+pub(in crate::workspace) const ALL: usize = 1000;
+
+/// How far a list is read.
+#[derive(Clone, Copy, Default)]
+pub(in crate::workspace) struct Until {
+    /// The last conversation in the list, or only the first page.
+    pub boundary: Option<Cursor>,
+    /// All of it, or the first [`ALL`].
+    pub all: bool,
+}
+
+/// Read again everything that is in the list: `page` after page, as far as this says.
 pub(in crate::workspace) async fn conversation_prefix(
     handle: &Handle,
     words: Option<&MailSearch>,
     mut page: PageRequest,
-    boundary: Option<Cursor>,
+    until: Until,
     cancel: &CancellationToken,
 ) -> Result<Vec<Summary>, String> {
     let mut rows: Vec<Summary> = Vec::new();
@@ -84,7 +99,7 @@ pub(in crate::workspace) async fn conversation_prefix(
         page.after = batch.last().map(|row| row.latest.cursor());
         let more = batch.len() == PAGE as usize;
         rows.extend(batch);
-        let reached = boundary.is_none_or(|old| {
+        let reached = until.boundary.is_none_or(|old| {
             if ranked {
                 // Word-match tiers are not chronological. Seek the actual original; a
                 // vanished boundary is bounded by the existing lexical cap.
@@ -96,7 +111,7 @@ pub(in crate::workspace) async fn conversation_prefix(
                 })
             }
         });
-        if !more || reached {
+        if !more || reached && (!until.all || rows.len() >= ALL) {
             break;
         }
     }
@@ -108,8 +123,7 @@ pub(super) struct Request {
     pub handle: Handle,
     pub words: Option<MailSearch>,
     pub page: PageRequest,
-    /// The last conversation in the list.
-    pub boundary: Option<Cursor>,
+    pub until: Until,
     /// Whether the priority group is showing, where priority is enabled at all.
     pub priority: Option<bool>,
     pub show_all: bool,
@@ -125,7 +139,7 @@ impl Request {
             handle,
             words,
             page,
-            boundary,
+            until,
             priority,
             show_all,
             previous,
@@ -134,6 +148,7 @@ impl Request {
         let accounts = page.accounts.clone();
         let folders = handle.folders(accounts.clone()).await.map_err(text)?;
         let unread = handle.unread_counts(accounts.clone()).await.map_err(text)?;
+        let unfetched = handle.unfetched(accounts.clone()).await.map_err(text)?;
         let warnings = handle.move_warnings(accounts.clone()).await.map_err(text)?;
         let group = if let Some(shown) = priority {
             priority_rows(&handle, accounts.clone(), shown, show_all)
@@ -142,12 +157,13 @@ impl Request {
         } else {
             Priority::default()
         };
-        let rows = conversation_prefix(&handle, words.as_ref(), page, boundary, &cancel).await?;
+        let rows = conversation_prefix(&handle, words.as_ref(), page, until, &cancel).await?;
         let aliases =
             merged_row_aliases(&handle, &accounts, previous, &rows, &group, &cancel).await?;
         Ok(ListPage {
             folders,
             unread,
+            unfetched,
             warnings,
             rows,
             priority: group,

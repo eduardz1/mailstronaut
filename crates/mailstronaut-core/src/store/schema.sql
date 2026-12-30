@@ -96,6 +96,8 @@ CREATE TABLE backfill (
  finished_at INTEGER,
  -- Every UID below this was looked at, or will have been when the pass is finished.
  covered INTEGER NOT NULL DEFAULT 0,
+ -- A pass reached the beginning of the folder once.
+ fetched INTEGER NOT NULL DEFAULT 0,
  PRIMARY KEY(account_id,folder_id),
  FOREIGN KEY(account_id,folder_id) REFERENCES folders(account_id,id) ON DELETE CASCADE
 );
@@ -120,7 +122,7 @@ CREATE TABLE pending_operations (
  attempted INTEGER NOT NULL DEFAULT 0 CHECK(attempted IN (0,1))
 );
 CREATE UNIQUE INDEX one_flag_intent ON pending_operations(account_id,folder_id,uidvalidity,uid,kind);
-CREATE UNIQUE INDEX one_flag_attempt ON pending_operations(account_id) WHERE kind IS NOT NULL AND state='submitted';
+CREATE INDEX flags_to_send ON pending_operations(account_id,state,attempted) WHERE kind IS NOT NULL;
 CREATE INDEX message_flag_intents ON pending_operations(account_id,message_id,state);
 
 CREATE TABLE pending_moves (

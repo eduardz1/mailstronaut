@@ -119,7 +119,7 @@ pub async fn conversation_rows(
     {
         // The number of hits is bounded, so other accounts must not use them up.
         let searched = match &page.scope {
-            Scope::Inbox | Scope::Kept => page.accounts.clone(),
+            Scope::Inbox | Scope::Kept | Scope::Junk => page.accounts.clone(),
             Scope::Account(account) | Scope::Folder { account, .. } => vec![account.clone()],
         };
         let originals = store

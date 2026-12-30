@@ -10,7 +10,7 @@ pub enum Scope {
     /// Configured inbox memberships across enabled accounts.
     #[default]
     Inbox,
-    /// All currently cached folder memberships in this account.
+    /// Every folder of this account, without Junk and Trash.
     Account(String),
     /// One account-bound opaque server mailbox identity.
     Folder {
@@ -21,12 +21,23 @@ pub enum Scope {
     },
     /// Every folder of every enabled account, without Junk and Trash.
     Kept,
+    /// The Junk folders of all enabled accounts.
+    Junk,
 }
 impl Scope {
+    /// The one account this is about.
+    #[must_use]
+    pub fn account(&self) -> Option<&str> {
+        match self {
+            Self::Account(account) | Self::Folder { account, .. } => Some(account),
+            Self::Inbox | Self::Kept | Self::Junk => None,
+        }
+    }
+
     /// What a folder `f` must be, for the last of [`Scope::parts`] as this parameter.
     pub(super) fn wanted(parameter: &str) -> String {
         format!(
-            "CASE {parameter} WHEN 0 THEN 1 WHEN 1 THEN f.is_inbox=1 ELSE COALESCE(f.role,'') NOT IN ('junk','trash') END"
+            "CASE {parameter} WHEN 0 THEN 1 WHEN 1 THEN f.is_inbox=1 WHEN 3 THEN COALESCE(f.role,'')='junk' ELSE COALESCE(f.role,'') NOT IN ('junk','trash') END"
         )
     }
 
@@ -36,12 +47,13 @@ impl Scope {
     ) -> Result<(Option<&'a str>, Option<i64>, u8), Error> {
         let (account, folder, wanted) = match self {
             Self::Inbox => (None, None, 1),
-            Self::Account(account) => (Some(account.as_str()), None, 0),
+            Self::Account(account) => (Some(account.as_str()), None, 2),
             Self::Folder { account, folder } if *folder > 0 => {
                 (Some(account.as_str()), Some(*folder), 0)
             }
             Self::Folder { .. } => return Err(Error::InvalidInput),
             Self::Kept => (None, None, 2),
+            Self::Junk => (None, None, 3),
         };
         if account.is_some_and(|account| !accounts.iter().any(|enabled| enabled == account)) {
             return Err(Error::InvalidInput);
@@ -59,6 +71,8 @@ pub struct SearchFilter {
     pub received_before: Option<i64>,
     /// Literal substring of parsed From names/addresses; ASCII case-insensitive.
     pub sender: String,
+    /// Only conversations with unread mail in the scope.
+    pub unread: bool,
 }
 
 impl SearchFilter {
@@ -99,6 +113,8 @@ pub struct PageRequest {
     pub sources: Option<BTreeMap<i64, String>>,
     /// Original-level metadata restrictions.
     pub filter: SearchFilter,
+    /// A message whose conversation counts as unread, because the reader is just reading it.
+    pub reading: Option<i64>,
     /// Last returned original from the previous batch.
     pub after: Option<Cursor>,
     /// How many, at most [`PAGE`].
@@ -116,6 +132,7 @@ impl PageRequest {
             hits: None,
             sources: None,
             filter: SearchFilter::default(),
+            reading: None,
             after: None,
             limit: PAGE,
         }
@@ -183,20 +200,41 @@ fn scoped_copies(message: &str, account: &str) -> String {
 /// Walking messages newest first stops as soon as the page is full, where the complete
 /// query has to rank a whole mailbox first. `page_without_a_search_agrees_with_the_complete_query`
 /// holds the two together.
-fn browse_page() -> String {
+///
+/// With `unread`, it passes over the conversations without unread mail. Those that have some are
+/// looked up at once, as there may be a long way between two of them.
+fn browse_page(unread: bool) -> String {
     let scoped = scoped_copies("m.id", "m.account_id");
     let newer = scoped_copies("newer.id", "newer.account_id");
     let own = scoped_copies("p.id", "p.account_id");
     let member = scoped_copies("g.id", "p.account_id");
     let members = "(SELECT other.message_id AS id FROM conversation_members other WHERE other.account_id=p.account_id AND other.conversation_id=p.conversation UNION ALL SELECT p.id WHERE p.conversation IS NULL) g";
+    let (waiting, only) = if unread {
+        let wanted = Scope::wanted("?8");
+        (
+            format!("waiting(account_id,id) AS MATERIALIZED (
+ SELECT DISTINCT s.account_id,s.message_id FROM effective_memberships s
+ JOIN folders f ON f.id=s.folder_id AND f.account_id=s.account_id AND f.uidvalidity=s.uidvalidity
+ WHERE s.seen=0 AND s.account_id IN (SELECT value FROM json_each(?1)) AND (?5 IS NULL OR s.account_id=?5) AND (?6 IS NULL OR f.id=?6) AND {wanted}
+ UNION SELECT account_id,id FROM messages WHERE id=?13
+),
+together(id) AS MATERIALIZED (
+ SELECT DISTINCT cm.conversation_id FROM waiting w CROSS JOIN conversation_members cm ON cm.account_id=w.account_id AND cm.message_id=w.id
+),
+"),
+            "?12=1 AND CASE WHEN cm.conversation_id IS NULL THEN m.id IN (SELECT id FROM waiting) ELSE cm.conversation_id IN (SELECT id FROM together) END",
+        )
+    } else {
+        (String::new(), "?12=0 AND ?13 IS NULL")
+    };
     format!("
-WITH page AS (
+WITH {waiting}page AS (
  SELECT m.id,m.account_id,m.subject,m.sender,m.preview,m.received_at,
  cm.conversation_id AS conversation
  FROM messages m INDEXED BY inbox_order
  LEFT JOIN conversation_members cm ON cm.account_id=m.account_id AND cm.message_id=m.id
  WHERE m.account_id IN (SELECT value FROM json_each(?1)) AND (?5 IS NULL OR m.account_id=?5)
- AND ?9 IS NULL AND ?10 IS NULL AND ?11=''
+ AND ?9 IS NULL AND ?10 IS NULL AND ?11='' AND {only}
  AND (?2 IS NULL OR m.received_at<?2 OR (m.received_at=?2 AND m.id<?3))
  AND EXISTS(SELECT 1 FROM {scoped})
  AND NOT EXISTS(
@@ -275,6 +313,7 @@ WITH {hits}inbox AS (
  MAX(starred) OVER(PARTITION BY account_id,group_key) AS thread_starred,
  COALESCE(MAX(files) OVER(PARTITION BY account_id,group_key),0) AS thread_files,
  MAX(matches) OVER(PARTITION BY account_id,group_key) AS any_match,
+ MAX(id IS ?13) OVER(PARTITION BY account_id,group_key) AS reading,
  ROW_NUMBER() OVER(PARTITION BY account_id,group_key ORDER BY matches DESC,{member_order}received_at DESC,id DESC) AS position FROM tagged
 )
 SELECT id,account_id,subject,sender,preview,received_at,seen,starred,conversation,
@@ -282,7 +321,7 @@ SELECT id,account_id,subject,sender,preview,received_at,seen,starred,conversatio
  SELECT COUNT(*) FROM conversation_members cm WHERE cm.account_id=r.account_id AND cm.conversation_id=r.conversation
  AND EXISTS(SELECT 1 FROM memberships s JOIN folders f ON f.id=s.folder_id AND f.account_id=s.account_id AND f.uidvalidity=s.uidvalidity WHERE s.account_id=cm.account_id AND s.message_id=cm.message_id)) END,
  unread_count,thread_starred,inbox,thread_files FROM ranked r
-WHERE position=1 AND any_match=1 AND {after}
+WHERE position=1 AND any_match=1 AND (?12=0 OR unread_count>0 OR reading) AND {after}
 ORDER BY {order} LIMIT ?4",
             hits = self.hits,
             source = self.source,
@@ -431,8 +470,13 @@ impl Store {
             Some(hits) => (RANKED_PAGE.sql(), Some(request.ranked(hits)?)),
             None => {
                 let search = search_expression(&request.query)?;
-                if search.is_none() && request.filter.is_empty() {
-                    (browse_page(), None)
+                let unread = request.filter.unread;
+                let others = SearchFilter {
+                    unread: false,
+                    ..request.filter.clone()
+                };
+                if search.is_none() && others.is_empty() {
+                    (browse_page(unread), None)
                 } else {
                     (LITERAL_PAGE.sql(), search)
                 }
@@ -451,6 +495,7 @@ impl Store {
             accounts,
             scope,
             filter,
+            reading,
             after,
             limit,
             ..
@@ -484,7 +529,9 @@ impl Store {
                     inbox_only,
                     filter.received_from,
                     filter.received_before,
-                    filter.sender
+                    filter.sender,
+                    filter.unread,
+                    reading.filter(|_| filter.unread)
                 ],
                 |row| {
                     Ok(super::conversations::Summary {

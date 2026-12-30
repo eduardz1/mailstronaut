@@ -138,8 +138,9 @@ impl Handle {
         &self,
         account: String,
         membership: Membership,
+        gmail: Option<GmailId>,
     ) -> Result<bool, Error> {
-        self.ask(move |store| store.observe_membership(&account, membership))
+        self.ask(move |store| store.observe_membership(&account, membership, gmail))
             .await
     }
 
@@ -205,15 +206,12 @@ impl Handle {
             .await
     }
 
-    /// How much of each folder's history is cached, for the accounts asked about.
+    /// The folders of these accounts which were never fetched to their beginning.
     ///
     /// # Errors
     /// Returns a redacted worker or storage error.
-    pub async fn coverage(
-        &self,
-        accounts: Vec<String>,
-    ) -> Result<Vec<store::backfill::FolderCoverage>, Error> {
-        self.ask(move |store| store.coverage(&accounts)).await
+    pub async fn unfetched(&self, accounts: Vec<String>) -> Result<Vec<i64>, Error> {
+        self.ask(move |store| store.unfetched(&accounts)).await
     }
 
     /// Store a history pass once the window it describes has committed.

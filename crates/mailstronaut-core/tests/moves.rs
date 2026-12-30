@@ -664,10 +664,10 @@ fn a_move_waits_for_its_marks_and_a_failed_one_holds_up_no_other() {
 
     let mark = f
         .store
-        .begin_flag("a", CONTEXT)
+        .begin_flags("a", CONTEXT)
         .expect("claim")
         .expect("star");
-    f.store.fail_flag(&mark, false).expect("tried");
+    f.store.fail_flags(&mark, false).expect("tried");
     f.store.retry_moves("a").expect("next pass");
     let attempt = f.store.begin_move("a", CONTEXT).expect("claim");
     assert_eq!(attempt.expect("a new one goes first").uid.get(), 12);

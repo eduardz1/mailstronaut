@@ -1,5 +1,6 @@
 //! Acting on conversations of the list: one, or several chosen together.
 
+mod all;
 mod moving;
 
 use gpui::assets::IconName as AssetIcon;
@@ -227,16 +228,20 @@ impl Workspace {
                         crate::notices::complain(text, window, cx);
                     }
                 }
-                this.refresh_rows(window, cx);
-                this.open
-                    .conversation
-                    .update(cx, |conversation, cx| conversation.refresh(window, cx));
-                // Changes reach the server on the account's next cycle.
-                this.sync_session.read(cx).wake_all();
-                cx.notify();
+                this.after_marks(window, cx);
             });
         })
         .detach();
+    }
+
+    fn after_marks(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.refresh_rows(window, cx);
+        self.open
+            .conversation
+            .update(cx, |conversation, cx| conversation.refresh(window, cx));
+        // Changes reach the server on the account's next cycle.
+        self.sync_session.read(cx).wake_all();
+        cx.notify();
     }
 
     fn mail_context(&self, account: &str) -> Option<String> {
@@ -270,6 +275,7 @@ impl Workspace {
                 self.mark_rows(rows, Extent::Conversation, flag, desired, window, cx);
             }
             RowAction::Move(role) => self.move_to_role(rows, role, window, cx),
+            RowAction::Judge => self.judge(rows, window, cx),
         }
     }
 
@@ -286,8 +292,9 @@ impl Workspace {
         true
     }
 
-    /// What can be done with several chosen rows: archive, trash, read and star, in this order.
-    fn choice_buttons(rows: &[Row], cx: &Context<Self>) -> [AnyElement; 4] {
+    /// What can be done with several chosen rows: archive, trash, spam, read and star, in this
+    /// order.
+    fn choice_buttons(&self, rows: &[Row], cx: &Context<Self>) -> [AnyElement; 5] {
         let button = |id: &'static str, icon: AssetIcon, name: &'static str, keys: &str| {
             Button::new(id)
                 .ghost()
@@ -312,6 +319,7 @@ impl Workspace {
         } else {
             ("Mark unread", AssetIcon::Mail)
         };
+        let (spam, verdict) = self.verdict();
         let starred = rows.iter().all(|row| row.starred);
         let star = if starred { "Remove star" } else { "Star" };
         [
@@ -326,6 +334,11 @@ impl Workspace {
             )
             .on_click(relocate(FolderRole::Trash))
             .into_any_element(),
+            button("choice-spam", spam, verdict, " · Alt+J")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.judge(this.chosen(cx), window, cx);
+                }))
+                .into_any_element(),
             button("choice-read", read_icon, read, " · Alt+U")
                 .on_click(toggle(FlagChange::Seen))
                 .into_any_element(),
@@ -342,7 +355,7 @@ impl Workspace {
         if rows.len() < 2 {
             return None;
         }
-        let [archive, trash, read, star] = Self::choice_buttons(&rows, cx);
+        let [archive, trash, spam, read, star] = self.choice_buttons(&rows, cx);
         Some(
             Toolbar::new("choice-actions")
                 .flex_none()
@@ -363,6 +376,7 @@ impl Workspace {
                 )
                 .content(archive)
                 .content(trash)
+                .content(spam)
                 // Its trigger would take all the free width by itself.
                 .content(div().flex_none().child(self.move_picker_control(false)))
                 .content(read)
