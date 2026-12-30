@@ -265,6 +265,9 @@ CREATE TABLE deadline_corrections (
  priority_until INTEGER
 );
 
+-- Senders, by their address, and websites whose images are loaded without asking.
+CREATE TABLE image_sources (source TEXT PRIMARY KEY NOT NULL);
+
 -- Text to search, and what the indexes of words and of meaning have yet to take from it. Whoever
 -- queues a message for the first also queues it for the second.
 CREATE VIRTUAL TABLE message_search USING fts5(subject,addresses,body);

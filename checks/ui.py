@@ -59,7 +59,7 @@ def unread():
     return {subject for (subject,) in rows}
 
 
-def deliver(box, sender, subject, text, age=0, mid=None, answers=None, html=None, files=(), pictures=()):
+def deliver(box, sender, subject, text, age=0, mid=None, answers=None, html=None, files=(), pictures=(), headers=()):
     """A new message on the server, `age` hours old."""
     message = email.message.EmailMessage(policy=email.policy.SMTP)
     when = time.time() - age * 3600
@@ -67,6 +67,8 @@ def deliver(box, sender, subject, text, age=0, mid=None, answers=None, html=None
     mid = mid or f"delivered-{deliver.count}"
     message["From"], message["To"], message["Subject"] = sender, f"{box}@example.test", subject
     message["Date"], message["Message-ID"] = email.utils.formatdate(when), f"<{mid}@example.test>"
+    for name, value in headers:
+        message[name] = value
     if answers:
         message["References"] = message["In-Reply-To"] = f"<{answers}@example.test>"
     message.set_content(text)

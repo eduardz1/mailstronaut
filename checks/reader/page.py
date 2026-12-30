@@ -5,7 +5,7 @@ import pathlib
 import threading
 import time
 
-from ui import BUTTON, ROW, App, Portal, colour, copied, deliver, folder, key, pointer, run, say, settings, wait, write
+from ui import BUTTON, ROW, App, Portal, colour, copied, deliver, folder, key, pointer, query, run, say, settings, wait, write
 
 GREEN, BLUE, TAIL, YELLOW, PINK, DARK, NIGHT = (51, 170, 102), (51, 85, 170), (0, 255, 255), (221, 221, 102), (204, 136, 170), (32, 36, 43), (0, 90, 44)
 STRIPES = (255, 0, 0), (0, 255, 0), (0, 0, 255)
@@ -169,6 +169,22 @@ with App(watch) as app:
     app.click("Load images", BUTTON)
     app.find("Load images", BUTTON)
     app.picture("images")
+
+    # A sender can be allowed for good. Then its images are asked for when a message is opened.
+    app.click("More choices for images", BUTTON)
+    app.picture("choices")
+    assert not app.has(", in all mail"), "an address without a name cannot be allowed"
+    app.click("In all mail from alpha@example.test")
+    wait("the sender to be allowed", lambda: query("SELECT source FROM image_sources") == [("alpha@example.test",)])
+    # Nothing arrived, so they are still offered.
+    app.click("More choices for images", BUTTON)
+    app.find("Allowed senders and websites…")
+    assert not app.has("In all mail from") and not app.has("Always load images"), "nothing is left to allow"
+    app.click("Allowed senders and websites…")
+    app.click("Remove alpha@example.test", BUTTON)
+    app.find("No sender or website is allowed yet.")
+    wait("nobody to be allowed", lambda: not query("SELECT source FROM image_sources"))
+    say("a sender is allowed from the menu, and no longer from Settings")
 
 server.shutdown()
 calls = "\n".join(path.read_text() for path in folder.glob("trace.*"))

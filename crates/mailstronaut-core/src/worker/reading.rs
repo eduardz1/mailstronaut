@@ -133,4 +133,19 @@ impl Handle {
     pub async fn message(&self, account: String, id: i64) -> Result<Projection, Error> {
         self.ask(move |store| store.message(&account, id)).await
     }
+
+    /// The senders and websites whose images are loaded without asking.
+    /// # Errors
+    /// Reports storage failures.
+    pub async fn image_sources(&self) -> Result<std::collections::BTreeSet<String>, Error> {
+        self.ask(|store| store.image_sources()).await
+    }
+
+    /// Allow the images of a sender or a website, or no longer.
+    /// # Errors
+    /// Rejects what can be neither, and reports storage failures.
+    pub async fn allow_images(&self, source: String, allowed: bool) -> Result<(), Error> {
+        self.commit(move |store| store.allow_images(&source, allowed))
+            .await
+    }
 }

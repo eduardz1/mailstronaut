@@ -83,11 +83,18 @@ pub struct Looks {
     dark: Look,
     /// How opaque the window is.
     opacity: f32,
+    /// Whether it is opaque anyway while it fills the screen.
+    solid_when_full: bool,
     /// Why one that was asked for is not among them.
     pub problem: Option<String>,
 }
 
 impl Global for Looks {}
+
+/// Whether the window fills the screen. Then there is no desktop behind it, only other windows.
+struct Full(bool);
+
+impl Global for Full {}
 
 /// How light a colour is to the eye.
 fn brightness(color: Hsla) -> f32 {
@@ -239,7 +246,12 @@ fn look(cx: &App) -> &Look {
 }
 
 fn opacity(cx: &App) -> f32 {
-    cx.global::<Looks>().opacity
+    let looks = cx.global::<Looks>();
+    if looks.solid_when_full && cx.global::<Full>().0 {
+        1.
+    } else {
+        looks.opacity
+    }
 }
 
 /// Let as much show through this window as is set. Below everything lies either [`sky`] or
@@ -443,17 +455,32 @@ pub fn init(cx: &mut App) {
             Rc::make_mut(theme).font_family = font.then(|| FONT.into());
         }
     });
+    cx.set_global(Full(false));
     put_on(themes::built_in(), cx);
 }
 
 /// Take these colours. They are seen once the mode is set again.
 fn put_on(looks: Looks, cx: &mut App) {
-    Theme::update(cx, |theme| {
-        let glass = looks.opacity < 1.;
-        theme.light_theme = looks.light.apply(&theme.light_theme, glass);
-        theme.dark_theme = looks.dark.apply(&theme.dark_theme, glass);
-    });
     cx.set_global(looks);
+    let (looks, glass, theme) = (cx.global::<Looks>(), is_glass(cx), cx.theme());
+    let light = looks.light.apply(&theme.light_theme, glass);
+    let dark = looks.dark.apply(&theme.dark_theme, glass);
+    Theme::update(cx, |theme| {
+        theme.light_theme = light;
+        theme.dark_theme = dark;
+    });
+}
+
+/// Follow whether the window fills the screen.
+pub fn fit(window: &mut Window, cx: &mut App) {
+    let full = window.is_maximized() || window.is_fullscreen();
+    let glass = is_glass(cx);
+    cx.set_global(Full(full));
+    if glass != is_glass(cx) {
+        let looks = cx.remove_global::<Looks>();
+        put_on(looks, cx);
+        Theme::change(cx.theme().mode, Some(window), cx);
+    }
 }
 
 /// Change to these colours if they are others. Whether they are.

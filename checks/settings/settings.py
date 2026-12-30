@@ -72,6 +72,7 @@ with App() as app:
     app.click("Window opacity", SLIDER)
     key("Left")
     opacity = app.find("%").name
+    switch(app, "Opaque when maximised or full screen")
     number(app, "Poll interval", "120")
     number(app, "History limit", "30")
     show(app, "appearance")
@@ -84,6 +85,7 @@ with App() as app:
     saved = settings()
     assert saved["animations"] == "off"
     assert opacity == f"{saved['theme']['opacity']:.0%}" and 0.3 < saved["theme"]["opacity"] < 0.6, (opacity, saved["theme"])
+    assert not saved["theme"]["opaqueWhenMaximized"]
     assert saved["appearance"] == "dark" and saved["timeZone"] == "Europe/Rome"
     assert saved["reminders"] == {"morning": "10:30", "evening": "19:15"}, saved["reminders"]
     assert saved["notifications"] == {"enabled": False, "showPreview": True}, saved["notifications"]

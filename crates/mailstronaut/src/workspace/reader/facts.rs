@@ -4,7 +4,7 @@
 
 use gpui::base::StyledExt as _;
 use gpui::component::{
-    ActiveTheme as _, Disableable as _, IconName, Sizable as _,
+    ActiveTheme as _, IconName, Sizable as _,
     button::{Button, ButtonVariants as _},
     description_list::DescriptionList,
     label::Label,
@@ -16,7 +16,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use mailstronaut_core::{
-    mime::{Mailbox, Projection},
+    mime::{Headers, Mailbox, visible},
     store::mailbox::Summary,
 };
 
@@ -27,6 +27,11 @@ use crate::{
     mailbox::{Row, dates},
 };
 
+/// So many recipients are named beside the sender.
+const SHOWN: usize = 3;
+/// Mail that took longer than this many seconds says when it was sent.
+const LATE: u64 = 600;
+
 /// Who a message went to, in the few words that fit beside its sender.
 pub(super) fn recipients(to: &[Mailbox], cc: &[Mailbox]) -> String {
     let mut people = to.iter().chain(cc).filter_map(|mailbox| {
@@ -36,14 +41,65 @@ pub(super) fn recipients(to: &[Mailbox], cc: &[Mailbox]) -> String {
             .filter(|name| !name.trim().is_empty())
             .or(mailbox.address.as_deref())
     });
-    let shown: Vec<_> = people.by_ref().take(3).collect();
+    let shown: Vec<_> = people.by_ref().take(SHOWN).collect();
     let rest = people.count();
     match (shown.is_empty(), rest) {
-        (true, _) => String::new(),
+        (true, _) => "to undisclosed recipients".into(),
         (false, 0) => format!("to {}", shown.join(", ")),
         (false, 1) => format!("to {} and 1 other", shown.join(", ")),
         (false, rest) => format!("to {} and {rest} others", shown.join(", ")),
     }
+}
+
+/// The name of somebody, unless a program wrote the address in its place.
+fn name(person: &Mailbox) -> Option<&str> {
+    let name = person.name.as_deref()?.trim();
+    let address = person.address.as_deref().unwrap_or_default();
+    (!name.is_empty() && !name.eq_ignore_ascii_case(address)).then_some(name)
+}
+
+/// Names with their addresses.
+fn addresses(people: &[Mailbox]) -> Vec<String> {
+    let people = people
+        .iter()
+        .map(|person| match (name(person), &person.address) {
+            (Some(name), Some(address)) => visible(&format!("{name} <{address}>")),
+            (Some(name), None) => visible(name),
+            (None, Some(address)) => visible(address),
+            (None, None) => "—".into(),
+        });
+    people.collect()
+}
+
+/// What the lines beside the sender leave out: addresses behind names, who got only a copy, and
+/// anything out of the ordinary. Most letters have nothing of the kind.
+fn details(headers: &Headers, received: i64, zone: &str) -> Vec<(&'static str, Vec<String>)> {
+    let named = |mailbox: &Mailbox| mailbox.address.is_some() && name(mailbox).is_some();
+    let place = |mailboxes: &[Mailbox]| -> Vec<_> {
+        let addresses = mailboxes
+            .iter()
+            .filter_map(|mailbox| mailbox.address.as_deref());
+        addresses.map(str::to_lowercase).collect()
+    };
+    let Headers { to, cc, .. } = headers;
+    let mut details = Vec::new();
+    if headers.from.len() > 1 {
+        details.push(("From", addresses(&headers.from)));
+    }
+    if !to.is_empty() && (!cc.is_empty() || to.len() > SHOWN || to.iter().any(named)) {
+        details.push(("To", addresses(to)));
+    }
+    if !cc.is_empty() {
+        details.push(("Cc", addresses(cc)));
+    }
+    if !headers.reply_to.is_empty() && place(&headers.reply_to) != place(&headers.from) {
+        details.push(("Reply to", addresses(&headers.reply_to)));
+    }
+    let late = |sent: &i64| received.abs_diff(*sent) > LATE;
+    if let Some(sent) = headers.date.filter(late) {
+        details.push(("Sent", vec![dates::long_date(sent, zone)]));
+    }
+    details
 }
 
 impl Workspace {
@@ -154,7 +210,7 @@ impl Workspace {
             || headers.map(|_| "no address".to_owned()),
             |from| {
                 let address = from.address.as_deref();
-                Some(address.map_or_else(|| "no address".into(), mailstronaut_core::mime::visible))
+                Some(address.map_or_else(|| "no address".into(), visible))
             },
         );
         let address = address.filter(|address| *address != row.sender);
@@ -164,7 +220,10 @@ impl Workspace {
             more => format!("{} and {} others", row.sender, more - 1),
         };
         let recipients = headers.map(|headers| recipients(&headers.to, &headers.cc));
-        let quiet = |text: String| Label::new(text).text_sm().text_color(muted).truncate();
+        let details =
+            headers.map_or_else(Vec::new, |headers| details(headers, row.received_at, zone));
+        // Addresses are never cut off: the end of one can be what tells who wrote.
+        let quiet = |text: String| Label::new(text).text_sm().text_color(muted);
         let date = quiet(dates::long_date(row.received_at, zone)).id("message-date");
         let (below, beside) = if narrow {
             (Some(date), None)
@@ -184,14 +243,14 @@ impl Workspace {
             .children(address.map(|address| quiet(address).id("address").min_w_0()));
         let to = div()
             .flex()
-            .items_center()
+            .items_end()
             .gap_1()
             .child(
                 quiet(recipients.unwrap_or_default())
                     .id("recipients")
                     .min_w_0(),
             )
-            .child(self.details_button(cx));
+            .children((!details.is_empty()).then(|| self.details_button(cx)));
         div()
             .flex_none()
             .child(
@@ -216,56 +275,44 @@ impl Workspace {
                     )
                     .children(beside),
             )
-            .when_some(
-                self.open.message.as_ref().filter(|_| self.open.headers),
-                |view, message| view.child(Self::message_details(message, row, zone)),
-            )
+            .when(self.open.headers && !details.is_empty(), |view| {
+                let list = DescriptionList::new()
+                    .columns(1)
+                    .bordered(false)
+                    .small()
+                    .label_width(px(76.));
+                let list = details.into_iter().fold(list, |list, (name, values)| {
+                    let values = values.into_iter().enumerate();
+                    let values = values.map(|(line, value)| Label::new(value).id((name, line)));
+                    let values = div().pt(px(2.)).pb_1p5().flex().flex_col().children(values);
+                    list.item(name, values.into_any_element(), 1)
+                });
+                view.child(
+                    div()
+                        .id("message-details-list")
+                        .mt_3()
+                        .text_sm()
+                        .child(list),
+                )
+            })
     }
 
     fn details_button(&self, cx: &Context<Self>) -> Button {
+        let (icon, words) = if self.open.headers {
+            (IconName::ChevronUp, "Hide details")
+        } else {
+            (IconName::ChevronDown, "Show details")
+        };
         Button::new("message-details")
             .ghost()
             .xsmall()
-            .icon(if self.open.headers {
-                IconName::ChevronUp
-            } else {
-                IconName::ChevronDown
-            })
-            .accessibility_label("Message details")
-            .tooltip("Message details")
-            .disabled(self.open.message.is_none())
+            .icon(icon)
+            .accessibility_label(words)
+            .tooltip(words)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.open.headers = !this.open.headers;
                 cx.notify();
             }))
-    }
-
-    fn message_details(message: &Projection, row: &Row, zone: &str) -> impl IntoElement {
-        let headers = &message.headers;
-        let mut details = DescriptionList::new()
-            .columns(1)
-            .bordered(false)
-            .item("From", crate::mailbox::addresses(&headers.from), 1)
-            .item("To", crate::mailbox::addresses(&headers.to), 1);
-        if !headers.cc.is_empty() {
-            details = details.item("Cc", crate::mailbox::addresses(&headers.cc), 1);
-        }
-        if !headers.reply_to.is_empty() && headers.reply_to != headers.from {
-            details = details.item("Reply to", crate::mailbox::addresses(&headers.reply_to), 1);
-        }
-        if let Some(date) = headers.date {
-            details = details.item("Sent", dates::date(date, zone), 1);
-        }
-        div()
-            .id("message-details-scroll")
-            .max_h(px(180.))
-            .overflow_y_scroll()
-            .mt_3()
-            .child(
-                details
-                    .item("Received", dates::date(row.received_at, zone), 1)
-                    .item("Account", row.account.clone(), 1),
-            )
     }
 
     /// Another message of the conversation. Choosing it opens it in place of this one.
@@ -487,7 +534,7 @@ fn member_name(member: &Summary) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::recipients;
+    use super::{details, recipients};
 
     #[test]
     fn a_long_recipient_list_becomes_a_few_names_and_a_count() {
@@ -498,6 +545,27 @@ mod tests {
             "to Ada, bob@example.test, Cy and 2 others"
         );
         assert_eq!(recipients(&headers.to[..1], &[]), "to Ada");
-        assert_eq!(recipients(&[], &[]), "");
+        assert_eq!(recipients(&[], &[]), "to undisclosed recipients");
+    }
+
+    #[test]
+    fn details_only_say_what_is_not_there_already() {
+        let of = |lines: &str, received: i64| {
+            let raw = format!("From: Ada <ada@example.test>\r\n{lines}\r\n\r\nHi");
+            let message = mailstronaut_core::mime::project(raw.as_bytes()).expect("mail");
+            details(&message.headers, received, "UTC")
+        };
+        let date = "Date: Thu, 1 Jan 1970 01:00:00 +0000";
+        let plain = "To: \"Me@example.test\" <me@example.test>\r\nReply-To: ADA@example.test";
+        assert_eq!(of(&format!("{date}\r\n{plain}"), 3630), []);
+        let late = of(&format!("{date}\r\n{plain}"), 9000);
+        assert_eq!(late, [("Sent", vec!["Thu 1 Jan 1970, 01:00".to_owned()])]);
+        let names = |lines| of(lines, 0).into_iter().map(|(name, _)| name);
+        assert!(names("To: Me <me@example.test>").eq(["To"]));
+        assert!(names("To: a@b.test, c@b.test, d@b.test, e@b.test").eq(["To"]));
+        assert!(
+            names("To: a@b.test\r\nCc: c@b.test\r\nReply-To: list@b.test")
+                .eq(["To", "Cc", "Reply to"])
+        );
     }
 }

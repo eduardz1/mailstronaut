@@ -32,6 +32,8 @@ pub(super) struct Values {
     pub(super) animations: String,
     /// Of the window, in percent.
     pub(super) opacity: f64,
+    /// Opaque anyway while it is maximized.
+    pub(super) solid: bool,
     pub(super) automatic: bool,
     pub(super) background: bool,
     pub(super) poll_seconds: f64,
@@ -67,6 +69,7 @@ impl Values {
             }
             .into(),
             opacity: (100. * config.theme.opacity).round(),
+            solid: config.theme.opaque_when_maximized,
             automatic: config.sync.automatic,
             background: config.background.enabled,
             poll_seconds: f64::from(config.sync.poll_seconds),
@@ -90,26 +93,37 @@ impl Values {
         reason = "Compare staged widget values exactly; a tolerance could hide an unsaved edit"
     )]
     pub(super) fn patch(&self, baseline: &Self) -> Result<Value, &'static str> {
+        let filled = |text: &str| (!text.trim().is_empty()).then(|| text.trim().to_owned());
         let mut patch = json!({});
-        if self.appearance != baseline.appearance {
-            native::merge(&mut patch, json!({"appearance": self.appearance}));
-        }
-        if self.animations != baseline.animations {
-            native::merge(&mut patch, json!({"animations": self.animations}));
-        }
-        if self.opacity != baseline.opacity {
-            let opacity = self.opacity / 100.;
-            native::merge(&mut patch, json!({"theme": {"opacity": opacity}}));
-        }
-        if self.automatic != baseline.automatic {
-            native::merge(&mut patch, json!({"sync": {"automatic": self.automatic}}));
-        }
-        if self.background != baseline.background {
-            native::merge(
-                &mut patch,
-                json!({"background": {"enabled": self.background}}),
-            );
-        }
+        let mut set = |changed: bool, value: Value| {
+            if changed {
+                native::merge(&mut patch, value);
+            }
+        };
+        set(
+            self.appearance != baseline.appearance,
+            json!({"appearance": self.appearance}),
+        );
+        set(
+            self.animations != baseline.animations,
+            json!({"animations": self.animations}),
+        );
+        set(
+            self.opacity != baseline.opacity,
+            json!({"theme": {"opacity": self.opacity / 100.}}),
+        );
+        set(
+            self.solid != baseline.solid,
+            json!({"theme": {"opaqueWhenMaximized": self.solid}}),
+        );
+        set(
+            self.automatic != baseline.automatic,
+            json!({"sync": {"automatic": self.automatic}}),
+        );
+        set(
+            self.background != baseline.background,
+            json!({"background": {"enabled": self.background}}),
+        );
         if self.poll_seconds != baseline.poll_seconds {
             // Kit supplies f64; standard parsing accepts only a whole, nonnegative
             // u32 without a lossy numeric cast. The schema sets bounds.
@@ -118,7 +132,7 @@ impl Values {
                 .to_string()
                 .parse::<u32>()
                 .map_err(|_| "sync.pollSeconds requires a whole number of seconds.")?;
-            native::merge(&mut patch, json!({"sync": {"pollSeconds": seconds}}));
+            set(true, json!({"sync": {"pollSeconds": seconds}}));
         }
         if self.initial_days != baseline.initial_days {
             let days = self
@@ -126,67 +140,53 @@ impl Values {
                 .to_string()
                 .parse::<u32>()
                 .map_err(|_| "sync.initialDays requires a whole number of days.")?;
-            native::merge(
-                &mut patch,
-                json!({"sync": {"initialDays": if days == 0 { None } else { Some(days) }}}),
-            );
+            let days = (days != 0).then_some(days);
+            set(true, json!({"sync": {"initialDays": days}}));
         }
-        if self.notifications != baseline.notifications {
-            native::merge(
-                &mut patch,
-                json!({"notifications": {"enabled": self.notifications}}),
-            );
-        }
-        if self.previews != baseline.previews {
-            native::merge(
-                &mut patch,
-                json!({"notifications": {"showPreview": self.previews}}),
-            );
-        }
-        if self.zone != baseline.zone {
-            let zone = self.zone.trim();
-            native::merge(
-                &mut patch,
-                json!({"timeZone": if zone.is_empty() { None } else { Some(zone) }}),
-            );
-        }
-        if self.morning != baseline.morning {
-            native::merge(
-                &mut patch,
-                json!({"reminders": {"morning": self.morning.trim()}}),
-            );
-        }
-        if self.evening != baseline.evening {
-            native::merge(
-                &mut patch,
-                json!({"reminders": {"evening": self.evening.trim()}}),
-            );
-        }
-        if self.priority != baseline.priority {
-            native::merge(&mut patch, json!({"priority": {"enabled": self.priority}}));
-        }
-        if self.pictures != baseline.pictures {
-            native::merge(&mut patch, json!({"pictures": {"enabled": self.pictures}}));
-        }
-        if self.assistants != baseline.assistants {
-            native::merge(
-                &mut patch,
-                json!({"assistants": {"enabled": self.assistants}}),
-            );
-        }
-        if self.spelling != baseline.spelling {
-            native::merge(&mut patch, json!({"spelling": {"enabled": self.spelling}}));
-        }
-        if self.into != baseline.into {
-            let into = (!self.into.is_empty()).then_some(&self.into);
-            native::merge(&mut patch, json!({"translation": {"into": into}}));
-        }
-        if self.dictionaries != baseline.dictionaries {
-            native::merge(
-                &mut patch,
-                json!({"spelling": {"dictionaries": self.dictionaries}}),
-            );
-        }
+        set(
+            self.notifications != baseline.notifications,
+            json!({"notifications": {"enabled": self.notifications}}),
+        );
+        set(
+            self.previews != baseline.previews,
+            json!({"notifications": {"showPreview": self.previews}}),
+        );
+        set(
+            self.zone != baseline.zone,
+            json!({"timeZone": filled(&self.zone)}),
+        );
+        set(
+            self.morning != baseline.morning,
+            json!({"reminders": {"morning": self.morning.trim()}}),
+        );
+        set(
+            self.evening != baseline.evening,
+            json!({"reminders": {"evening": self.evening.trim()}}),
+        );
+        set(
+            self.priority != baseline.priority,
+            json!({"priority": {"enabled": self.priority}}),
+        );
+        set(
+            self.pictures != baseline.pictures,
+            json!({"pictures": {"enabled": self.pictures}}),
+        );
+        set(
+            self.assistants != baseline.assistants,
+            json!({"assistants": {"enabled": self.assistants}}),
+        );
+        set(
+            self.spelling != baseline.spelling,
+            json!({"spelling": {"enabled": self.spelling}}),
+        );
+        set(
+            self.into != baseline.into,
+            json!({"translation": {"into": filled(&self.into)}}),
+        );
+        set(
+            self.dictionaries != baseline.dictionaries,
+            json!({"spelling": {"dictionaries": self.dictionaries}}),
+        );
         Ok(patch)
     }
 }

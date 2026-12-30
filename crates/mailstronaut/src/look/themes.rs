@@ -57,6 +57,7 @@ pub(super) fn built_in() -> Looks {
         light: look(&Colors::default(), &lotus()),
         dark: look(&Colors::default(), &dragon()),
         opacity: 1.,
+        solid_when_full: true,
         problem: None,
     }
 }
@@ -73,6 +74,7 @@ pub async fn read(
         #[expect(clippy::cast_possible_truncation, reason = "It is from 0 to 1.")]
         let opacity = wanted.opacity as f32;
         looks.opacity = opacity;
+        looks.solid_when_full = wanted.opaque_when_maximized;
     }
     for (name, dark) in [(&wanted.light, false), (&wanted.dark, true)] {
         let Some(name) = name else { continue };

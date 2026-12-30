@@ -186,23 +186,6 @@ pub struct Browse {
     pub reach: Option<Row>,
 }
 
-pub fn addresses(addresses: &[mailstronaut_core::mime::Mailbox]) -> String {
-    if addresses.is_empty() {
-        return "—".into();
-    }
-    addresses
-        .iter()
-        .map(|mailbox| match (&mailbox.name, &mailbox.address) {
-            (Some(name), Some(address)) => format!("{name} <{address}>"),
-            (Some(name), None) => name.clone(),
-            (None, Some(address)) => address.clone(),
-            (None, None) => "—".into(),
-        })
-        .map(|shown| mailstronaut_core::mime::visible(&shown))
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
 pub type Dismiss = Rc<dyn Fn(i64, &mut Window, &mut App)>;
 
 pub type RowMenuAction = Rc<dyn Fn(&Row, RowAction, &mut Window, &mut App)>;

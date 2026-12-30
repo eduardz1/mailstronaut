@@ -8,7 +8,8 @@ use gpui::component::{
     setting::{SettingGroup, SettingItem, SettingPage, Settings},
 };
 use gpui::{
-    AppContext as _, Context, IntoElement, ParentElement as _, Styled as _, Window, div, px,
+    AppContext as _, Context, IntoElement, ParentElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use mailstronaut_config::{Animations, Appearance, Config, source};
 use mailstronaut_core::{store::browse::Scope, worker::Worker};
@@ -24,6 +25,9 @@ use crate::{
 };
 
 use super::{View, Workspace, sync_view};
+
+/// The place of `image_settings` among the groups of the General page.
+pub(super) const IMAGES_GROUP: usize = 7;
 
 /// A configuration as it was read, with the store it is for.
 struct Loaded {
@@ -136,6 +140,7 @@ impl Workspace {
         self.startup_error = None;
         self.owner = loaded.owner;
         self.start_search(window, cx);
+        self.read_image_sources(window, cx);
         if let Some(looks) = loaded.looks {
             Self::wear(looks, window, cx);
         }
@@ -381,6 +386,7 @@ impl Workspace {
             .default_selected_index(preferences.first_page())
             .sidebar_width(px(220.))
             .with_group_variant(GroupBoxVariant::Outline)
+            .when_some(self.settings_place.as_ref(), Settings::state)
             .page(self.general_settings(cx))
             .pages(
                 self.account_views
@@ -412,6 +418,7 @@ impl Workspace {
                 .group(Preferences::spelling(preferences, cx))
                 .group(Preferences::translation(preferences, cx))
                 .group(Preferences::pictures(preferences, cx))
+                .group(self.image_settings(cx))
                 .group(Preferences::assistants(preferences, cx))
                 .group(Preferences::times(preferences, cx))
         } else {

@@ -9,7 +9,7 @@ use super::{Error, mailbox};
 /// Everything a new database needs.
 const SCHEMA: &str = include_str!("schema.sql");
 /// The version `SCHEMA` creates, kept in the database's `user_version`.
-pub(super) const VERSION: u32 = 23;
+pub(super) const VERSION: u32 = 24;
 /// The oldest version that can still be brought up to date.
 const OLDEST: u32 = 18;
 
@@ -17,7 +17,7 @@ const _: () = assert!(OLDEST as usize + STEPS.len() == VERSION as usize);
 
 type Step = fn(&Transaction<'_>) -> rusqlite::Result<()>;
 /// Step `n` turns version `OLDEST + n` into the next one.
-const STEPS: [Step; 5] = [
+const STEPS: [Step; 6] = [
     // Previews no longer begin with the message being answered.
     mailbox::renew_previews,
     // Whether a message has files.
@@ -51,6 +51,8 @@ const STEPS: [Step; 5] = [
              UPDATE messages SET files=NULL WHERE files=1;",
         )
     },
+    // Whose images are loaded without asking.
+    |tx| tx.execute_batch("CREATE TABLE image_sources (source TEXT PRIMARY KEY NOT NULL);"),
 ];
 
 /// Create the tables of a new database, or bring an existing one up to date after a backup.

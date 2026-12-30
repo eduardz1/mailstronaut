@@ -5,7 +5,9 @@ import pathlib
 import subprocess
 import time
 
-from ui import BUTTON, ENTRY, NOTE, PAGE, ROW, App, key, pointer, run, say, wait, write
+from ui import BUTTON, ENTRY, NOTE, PAGE, ROW, App, deliver, key, pointer, run, say, wait, write
+
+deliver("work", "Kim <kim@example.test>", "To several people", "All of them.", age=0.5, headers=[("Cc", "Ada Rossi <ada@example.test>, noor@example.test")])
 
 with App() as app:
     app.arrived()
@@ -24,8 +26,9 @@ with App() as app:
     # What a message says, with everything around it.
     app.open("Thesis committee form due soon", "Please send your thesis committee form")
     assert "states a deadline" in app.find("Due ", NOTE).name
-    for name in ("Save committee-form.pdf", "Open committee-form.pdf", "Message details", "Archive", "Trash", "Star"):
+    for name in ("Save committee-form.pdf", "Open committee-form.pdf", "Archive", "Trash", "Star"):
         app.find(name)
+    assert not app.has("Show details"), "everything is there already"
     key("ctrl", "shift", "t")
     app.focus("Message text")
     write("this cannot be written here")
@@ -37,6 +40,12 @@ with App() as app:
     app.open("Invitation: Observing plan", "Let us go through the targets")
     for name in ("Room B204, second floor", "Accept", "Maybe", "Decline", "Open in calendar"):
         app.find(name)
+    app.open("To several people", "All of them.")
+    app.click("Show details", BUTTON)
+    for name in ("Ada Rossi <ada@example.test>", "noor@example.test"):
+        app.find(name)
+    app.click("Hide details", BUTTON)
+    app.gone("Ada Rossi <ada@example.test>")
     app.open("Lamp & Lens", "Everything for a longer night")
     app.find("Load images")
     app.open("Service des impôts", "Votre dossier est incomplet")

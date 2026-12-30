@@ -113,6 +113,8 @@ pub struct Theme {
     /// desktops that can do that.
     #[serde(deserialize_with = "number")]
     pub opacity: f64,
+    /// Whether the window is opaque anyway while it is maximized or full screen.
+    pub opaque_when_maximized: bool,
 }
 
 /// To Nix, `1` is of another kind than `0.5`.
@@ -135,6 +137,7 @@ impl Default for Theme {
             light: None,
             dark: None,
             opacity: 1.,
+            opaque_when_maximized: true,
         }
     }
 }

@@ -118,6 +118,13 @@ pub(crate) fn public(address: &str) -> Option<Url> {
     (named && plain).then_some(url)
 }
 
+/// The website that `load` would ask for an image, if it would ask any.
+#[must_use]
+pub fn website(address: &str) -> Option<String> {
+    let url = public(address)?;
+    Some(url.domain()?.trim_end_matches('.').to_owned())
+}
+
 /// Looks names up as usual, and leaves out every address that is not on the public internet.
 struct Public;
 impl Resolve for Public {
@@ -169,6 +176,11 @@ mod tests {
             public("http://news.example.com/a.png?b=1").map(String::from),
             Some("https://news.example.com/a.png?b=1".into())
         );
+        assert_eq!(
+            website("http://News.Example.com./a.png").as_deref(),
+            Some("news.example.com")
+        );
+        assert_eq!(website("https://127.0.0.1/a.png"), None);
         for refused in [
             "https://127.0.0.1/a.png",
             "https://[::1]/a.png",

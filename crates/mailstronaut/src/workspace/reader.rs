@@ -76,7 +76,7 @@ pub(super) fn notice(
                 .flex()
                 .flex_wrap()
                 .items_center()
-                .child(div().flex_1().min_w(px(150.)).child(words))
+                .child(div().flex_1().min_w(px(180.)).child(words))
                 // The names of the commands begin where the words do.
                 .child(commands.flex().flex_wrap().items_center().ml(px(-8.))),
         )

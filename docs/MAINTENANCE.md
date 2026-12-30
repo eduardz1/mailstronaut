@@ -63,7 +63,8 @@ messages to the provider. Server quota and folder retention still apply.
 
 Mailstronaut keeps cached mail on the device and does not encrypt its mailbox
 database or blob directory. Use an encrypted disk for the profile and its backup.
-The reader blocks automatic remote resources. Encrypted messages without readable
+The reader loads nothing from the web unasked, except pictures of the senders and
+websites you allowed. Encrypted messages without readable
 content stay out of local analysis. The background cache and local search only
 cover mail the device has actually fetched.
 [Rendering and privacy](RENDERING.md) · [Search](SEARCH.md)
