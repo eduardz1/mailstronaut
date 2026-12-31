@@ -17,14 +17,16 @@ bash flatpak/isolated.sh flatpak remote-add --user \
 bash flatpak/isolated.sh flatpak install --user --noninteractive \
   --no-related --no-deps flathub \
   org.freedesktop.Platform/x86_64/26.08 \
+  org.freedesktop.Platform.GL.default/x86_64/26.08 \
   org.freedesktop.Sdk/x86_64/26.08 \
   org.freedesktop.Sdk.Extension.rust-stable/x86_64/26.08 \
   org.freedesktop.Sdk.Extension.llvm22/x86_64/26.08
 bash flatpak/isolated.sh bash flatpak/preflight.sh
 ```
 
-The last command compares them with the commits in `sdk-lock.json`. If Flathub has newer ones, get the right
-one with `flatpak update --user --commit=COMMIT REF` through `isolated.sh`.
+`GL.default` has the graphics drivers, without which no window opens. It is no part of what is built, so its
+version is not pinned. The last command compares the others with the commits in `sdk-lock.json`. If Flathub
+has newer ones, get the right one with `flatpak update --user --commit=COMMIT REF` through `isolated.sh`.
 
 ## Building
 
