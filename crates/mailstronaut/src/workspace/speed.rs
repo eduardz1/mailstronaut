@@ -493,6 +493,7 @@ fn nothing_costs_more_than_it_may() {
         .run(move |cx| {
             gpui::init(cx);
             crate::look::init(cx);
+            crate::keymap::init(cx);
             cx.spawn(async move |cx| {
                 *result.borrow_mut() = visit(cx.clone(), runtime, owner, &root).await;
                 cx.update(|cx| cx.quit());

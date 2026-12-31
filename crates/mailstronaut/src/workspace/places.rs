@@ -19,9 +19,10 @@ use mailstronaut_core::{
 use std::collections::HashSet;
 
 use super::{
-    Folders, ReaderMode, View, Workspace,
+    Folders, ReaderMode, ToggleAppearance, View, Workspace,
     rail::{self, Entry},
 };
+use crate::keymap::hint;
 use crate::motion::turning;
 
 const fn folder_icon(folder: &Folder) -> AssetIcon {
@@ -405,7 +406,7 @@ impl Workspace {
                     .small()
                     .icon(AssetIcon::SunMoon)
                     .accessibility_label("Toggle light and dark appearance")
-                    .tooltip("Toggle appearance · Ctrl+Shift+D")
+                    .tooltip(hint("Toggle appearance", &ToggleAppearance, cx))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.toggle_appearance(window, cx);
                     })),

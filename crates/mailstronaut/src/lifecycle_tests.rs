@@ -326,6 +326,7 @@ fn native_headless_attach_close_detach_reopen() {
         .run(move |cx| {
             gpui::init(cx);
             crate::look::init(cx);
+            crate::keymap::init(cx);
             cx.spawn(async move |cx| {
                 scenario(cx, root, environment).await;
                 result.set(true);
@@ -381,6 +382,7 @@ fn headless_sync_with_private_dovecot() {
         .run(move |cx| {
             gpui::init(cx);
             crate::look::init(cx);
+            crate::keymap::init(cx);
             let session = cx.new(|_| crate::mail_sync::Session::new(runtime.clone()));
             session.update(cx, |session, cx| {
                 session.configure(&config, Some(handle), cx);

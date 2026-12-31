@@ -31,6 +31,12 @@ pub enum Event {
     Saved(u64),
 }
 
+#[derive(Eq, PartialEq)]
+enum Page {
+    Account(String),
+    Keyboard,
+}
+
 pub struct Preferences {
     runtime: Arc<Runtime>,
     lifetime: CancellationToken,
@@ -44,8 +50,8 @@ pub struct Preferences {
     generation: u64,
     /// The account which was added or changed last.
     pub saved_account: Option<String>,
-    /// The account whose page was asked for, and how often one was.
-    shown_account: (Option<String>, u64),
+    /// The page that was asked for, and how often one was.
+    shown: (Option<Page>, u64),
     morning: Entity<TimeFieldState>,
     evening: Entity<TimeFieldState>,
     zone: Entity<ComboboxState<SearchableVec<SharedString>>>,
@@ -139,7 +145,7 @@ impl Preferences {
             last_reload: None,
             generation: 0,
             saved_account: None,
-            shown_account: (None, 0),
+            shown: (None, 0),
             morning,
             evening,
             zone,
@@ -178,7 +184,7 @@ impl Preferences {
         }
         // The pages of Settings are kept by their place, which is another one with other accounts.
         if !snapshot.names().eq(self.snapshot.names()) {
-            self.shown_account.1 += 1;
+            self.shown.1 += 1;
         }
         self.snapshot = snapshot;
         self.reset_fields(window, cx);
@@ -274,25 +280,36 @@ impl Preferences {
 
     /// Open Settings at the page of this account.
     pub fn show_account(&mut self, id: String) {
-        self.shown_account = (Some(id), self.shown_account.1 + 1);
+        self.shown = (Some(Page::Account(id)), self.shown.1 + 1);
+    }
+
+    /// Open Settings at the shortcuts.
+    pub fn show_keyboard(&mut self) {
+        self.shown = (Some(Page::Keyboard), self.shown.1 + 1);
     }
 
     /// Changes when Settings should turn to `first_page` again.
     pub const fn times_shown(&self) -> u64 {
-        self.shown_account.1
+        self.shown.1
     }
 
     /// The page of an account which was asked for, or was just added or changed; to begin with,
     /// the one to add it.
     pub fn first_page(&self) -> SelectIndex {
-        let accounts = self.snapshot.config.as_ref().map(|config| &config.accounts);
-        let page_ix = self
-            .shown_account
-            .0
-            .as_ref()
-            .or(self.saved_account.as_ref())
-            .and_then(|id| accounts?.iter().position(|account| account.id == *id))
-            .map_or_else(|| usize::from(self.unwritten()), |index| index + 1);
+        let config = self.snapshot.config.as_ref();
+        let accounts = config.map_or(&[][..], |config| &config.accounts);
+        let account = match &self.shown.0 {
+            Some(Page::Account(id)) => Some(id),
+            _ => self.saved_account.as_ref(),
+        };
+        let page_ix = if self.shown.0 == Some(Page::Keyboard) {
+            // After General, the accounts and the one to add another.
+            accounts.len() + 2
+        } else {
+            account
+                .and_then(|id| accounts.iter().position(|account| account.id == *id))
+                .map_or_else(|| usize::from(self.unwritten()), |index| index + 1)
+        };
         SelectIndex {
             page_ix,
             group_ix: None,

@@ -19,6 +19,7 @@ that can be shown. Import everything through `gpui_kit`.
 | Search filters | `Popover` with a `Form` of `Input` and `DatePicker`. |
 | Writing | A bar on top with Send, the marks and what became of the draft. `Select` for the sender, `Input` with a list for recipients, `Textarea` with decorations for bold, italic and links. Kit has no rich text field, so `mailstronaut-mail/src/rich.rs` keeps the marks beside the text. |
 | Settings | `Settings` with its pages, fields and outlined groups; `Form`, `Combobox`, `TimeField`, `NumberInput`, `Switch`. They take the place of the folders. Save and Discard stay outside the pages, so that a search cannot hide them. |
+| Shortcuts | A page of `Settings` with a `DataTable`, `Kbd` and a `Dialog`. Kit has no field that takes keys, so `keymap/record.rs` is one. |
 | Reminders | `DropdownMenu` for the ready times, `DatePicker` with a time for others. Chrono decides what the time means, not the component. |
 | What went wrong | `Alert` while it lasts, `Notification` for what is over, `Empty` for nothing to show, `AlertDialog` before something that cannot be undone. |
 
@@ -69,6 +70,7 @@ goes where there is room to spare, and nothing stands on top of a letter where h
 - **Everything has a name for a screen reader.** An icon needs `accessibility_label`, a field
   `aria_label`. Labels made by one line of code under the same parent have the same identity: give the
   row or the label an `.id(…)`, or a debug build stops and a release build leaves one of them out.
+- **A tooltip names the keys** with `keymap::hint`, as they can be changed. No text has them written out.
 - **Both themes.** Take colours from the theme, never as numbers. `look.rs` gives the theme its
   surfaces, text, accent and corners, and is the only place with colours written out. They are those of
   Kanagawa: Dragon in the dark, and the inks of Lotus on white in the light, where a yellow paper would
@@ -167,6 +169,11 @@ of what.
   portal directly (`mail_notify.rs`).
 - A `List` with several rows selected does not report a click, so the row does. Escape clears the
   selection; the workspace catches it first and goes back to the open message.
+- A `Textarea` forgets the column that Down and Up go back to when a selection is set from outside, and
+  draws selections only while it has the focus, or the part named in `set_selection_focus` has it.
+- A `Textarea` has no way to hide its own thin cursor, so it is seen beside the block cursors of Vim and
+  Helix. It also makes one of several selections that touch; `mailstronaut-modal` remembers them.
+- `NoAction` for a key only hides what is bound to it; the key then still goes to `on_key_down`.
 - A `Combobox` which was filtered may only send `Confirm` and not `Change`: handle both.
 - After a `DropdownMenu` closed, the focus has to be given back to its button by hand.
 - The builder of a dialog runs again whenever it is drawn. Keep the state of its fields outside.

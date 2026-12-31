@@ -3,6 +3,7 @@
 use std::{
     collections::VecDeque,
     hash::{BuildHasher as _, RandomState},
+    ops::Range,
 };
 
 use gpui::assets::IconName;
@@ -13,13 +14,15 @@ use gpui::component::{
     separator::Separator,
 };
 use gpui::{
-    App, Context, FontStyle, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement,
-    KeyBinding, ParentElement as _, StrikethroughStyle, Styled as _, UnderlineStyle, Window, div,
+    Action, Context, FontStyle, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, StrikethroughStyle, Styled as _, UnderlineStyle, Window, div,
     px,
 };
 use mailstronaut_mail::rich::{self, Edits, List, MARKS, Mark, Style, Styles};
+use mailstronaut_modal::Selections;
 
 use super::Composer;
+use crate::keymap::hint;
 
 /// How many earlier states of the text keep their formatting for Undo and Redo.
 const REMEMBERED: usize = 100;
@@ -28,16 +31,22 @@ gpui::actions!(
     mailstronaut,
     [
         #[derive(Eq)]
+        /// Write in bold, or not any more.
         Bold,
         #[derive(Eq)]
+        /// Write in italics, or not any more.
         Italic,
         #[derive(Eq)]
+        /// Underline, or not any more.
         Underline,
         #[derive(Eq)]
+        /// Strike through, or not any more.
         Strikethrough,
         #[derive(Eq)]
+        /// Make the lines a list with bullets, or none again.
         BulletedList,
         #[derive(Eq)]
+        /// Make the lines a list with numbers, or none again.
         NumberedList,
         #[derive(Eq)]
         /// Go on with the list the cursor is in.
@@ -46,29 +55,13 @@ gpui::actions!(
         /// Remove the mark of the item the cursor is at the start of.
         LeaveItem,
         #[derive(Eq)]
+        /// Put the item one level further in.
         ItemInwards,
         #[derive(Eq)]
+        /// Put the item one level further out.
         ItemOutwards
     ]
 );
-
-pub(super) fn init(cx: &mut App) {
-    let text = Some("MessageBody > Input");
-    cx.bind_keys([
-        KeyBinding::new("ctrl-b", Bold, text),
-        KeyBinding::new("ctrl-i", Italic, text),
-        KeyBinding::new("ctrl-u", Underline, text),
-        KeyBinding::new("ctrl-shift-x", Strikethrough, text),
-        KeyBinding::new("ctrl-shift-8", BulletedList, text),
-        KeyBinding::new("ctrl-shift-7", NumberedList, text),
-        KeyBinding::new("enter", NextItem, text),
-        KeyBinding::new("backspace", LeaveItem, text),
-        KeyBinding::new("tab", ItemInwards, text),
-        KeyBinding::new("shift-tab", ItemOutwards, text),
-        // Kit has only Ctrl+Y.
-        KeyBinding::new("ctrl-shift-z", Redo, Some("Input")),
-    ]);
-}
 
 /// What the buttons show about the place the cursor is in.
 #[derive(Clone, Copy, Default, Eq, PartialEq)]
@@ -96,7 +89,7 @@ impl Formatting {
         styles: &Styles,
         old: &str,
         new: &str,
-        cursor: usize,
+        cursors: &[usize],
     ) -> Styles {
         let next = self.next.take();
         if std::mem::take(&mut self.restoring) {
@@ -105,15 +98,15 @@ impl Formatting {
                 return styles.clone();
             }
         }
-        let (range, length) = rich::difference(old, new, cursor);
-        let style = match next {
-            Some((at, style)) if at == range.start && range.is_empty() => style,
-            _ if range.is_empty() => styles.before(range.start),
-            _ => styles.at(range.start),
-        };
         self.remember(old, styles);
         let mut styles = styles.clone();
-        styles.replaced(&range, length, style);
+        for (range, length) in rich::differences(old, new, cursors).iter().rev() {
+            let style = match next {
+                Some((at, style)) if at == range.start && range.is_empty() => style,
+                _ => styles.typed(range),
+            };
+            styles.replaced(range, *length, style);
+        }
         self.remember(new, &styles);
         styles
     }
@@ -131,7 +124,7 @@ impl Formatting {
     }
 }
 
-fn decoration(range: std::ops::Range<usize>, style: Style) -> TextDecoration {
+fn decoration(range: Range<usize>, style: Style) -> TextDecoration {
     TextDecoration::new(
         range,
         HighlightStyle {
@@ -167,6 +160,7 @@ impl Composer {
     /// Another message is in the editor.
     pub(super) fn reset_formatting(&mut self, cx: &mut Context<Self>) {
         self.formatting = Formatting::default();
+        self.editing.reset();
         self.show_styles(cx);
     }
 
@@ -252,7 +246,7 @@ impl Composer {
     /// Let a key edit the list the cursor is in. Without a list it does what it always does.
     fn in_list(
         &mut self,
-        change: impl FnOnce(&str, &std::ops::Range<usize>) -> Option<Edits>,
+        change: impl FnOnce(&str, &Range<usize>) -> Option<Edits>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -274,26 +268,48 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let selection = self.body.read(cx).selected_range();
+        let moved = rich::moved(selection.start, edits)..rich::moved(selection.end, edits);
+        // A mark is not part of the words, so it is never emphasised.
+        let plain = |_: &Styles, _: &Range<usize>| Style::default();
+        self.replace_text(edits, vec![(moved, false)], plain, window, cx);
+    }
+
+    /// Edit the text for a mode, with the emphasis that typing there has.
+    pub(super) fn rewrite(
+        &mut self,
+        edits: &Edits,
+        selections: Selections,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.replace_text(edits, selections, Styles::typed, window, cx);
+    }
+
+    fn replace_text(
+        &mut self,
+        edits: &Edits,
+        selections: Selections,
+        style: impl Fn(&Styles, &Range<usize>) -> Style,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(draft) = &mut self.draft else { return };
         let content = &mut draft.content;
         self.formatting.remember(&content.body, &content.styles);
         let text = self.body.update(cx, |body, cx| {
-            let selection = body.selected_range();
             body.begin_undo_group();
             for (range, text) in edits.iter().rev() {
                 body.set_selected_range(range.clone(), cx);
                 body.replace(text.clone(), window, cx);
             }
-            body.set_selected_range(
-                rich::moved(selection.start, edits)..rich::moved(selection.end, edits),
-                cx,
-            );
+            body.set_selections(selections, cx);
             body.end_undo_group();
             body.value().to_string()
         });
         for (range, text) in edits.iter().rev() {
-            // A mark is not part of the words, so it is never emphasised.
-            content.styles.replaced(range, text.len(), Style::default());
+            let style = style(&content.styles, range);
+            content.styles.replaced(range, text.len(), style);
         }
         content.body = text;
         self.formatting.remember(&content.body, &content.styles);
@@ -313,8 +329,11 @@ impl Composer {
 
     pub(super) fn text_area(&self, cx: &Context<Self>) -> impl IntoElement {
         div()
-            .key_context("MessageBody")
+            .key_context(self.editing.place())
+            .relative()
             .size_full()
+            .on_key_down(cx.listener(Self::key))
+            .on_action(cx.listener(Self::run_modal))
             .capture_action(cx.listener(|this, _: &Undo, _, _| this.formatting.restoring = true))
             .capture_action(cx.listener(|this, _: &Redo, _, _| this.formatting.restoring = true))
             .on_action(cx.listener(|this, _: &Bold, window, cx| {
@@ -365,27 +384,29 @@ impl Composer {
                     .w_full()
                     .disabled(self.settled()),
             )
+            .children(self.block_caret(cx))
     }
 
     pub(super) fn format_buttons(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let (busy, look) = (self.busy(), self.formatting.look);
-        let button = |id, icon, name: &'static str, keys: &str, on| {
+        let button = |id, icon, name: &'static str, hint: SharedString, on| {
             Button::new(id)
                 .ghost()
                 .small()
                 .icon(icon)
                 .selected(on)
                 .accessibility_label(name)
-                .tooltip(format!("{name} · {keys}"))
+                .tooltip(hint)
                 .disabled(busy)
         };
-        let mark = |id, icon, name, keys, mark: Mark| {
-            button(id, icon, name, keys, look.style.has(mark)).on_click(
+        let mark = |id, icon, name, action: &dyn Action, mark: Mark| {
+            button(id, icon, name, hint(name, action, cx), look.style.has(mark)).on_click(
                 cx.listener(move |this, _, window, cx| this.toggle_mark(mark, window, cx)),
             )
         };
-        let list = |id, icon, name, keys, list: List| {
-            button(id, icon, name, keys, look.list == Some(list)).on_click(
+        let list = |id, icon, name, typed: &str, list: List| {
+            let typed = format!("{name} · {typed}").into();
+            button(id, icon, name, typed, look.list == Some(list)).on_click(
                 cx.listener(move |this, _, window, cx| this.toggle_list(list, window, cx)),
             )
         };
@@ -393,26 +414,26 @@ impl Composer {
             .flex()
             .items_center()
             .gap_0p5()
-            .child(mark("bold", IconName::Bold, "Bold", "Ctrl+B", Mark::Bold))
+            .child(mark("bold", IconName::Bold, "Bold", &Bold, Mark::Bold))
             .child(mark(
                 "italic",
                 IconName::Italic,
                 "Italic",
-                "Ctrl+I",
+                &Italic,
                 Mark::Italic,
             ))
             .child(mark(
                 "underline",
                 IconName::Underline,
                 "Underline",
-                "Ctrl+U",
+                &Underline,
                 Mark::Underline,
             ))
             .child(mark(
                 "strikethrough",
                 IconName::Strikethrough,
                 "Strikethrough",
-                "Ctrl+Shift+X",
+                &Strikethrough,
                 Mark::Strikethrough,
             ))
             .child(Separator::vertical().h_4().mx_1())

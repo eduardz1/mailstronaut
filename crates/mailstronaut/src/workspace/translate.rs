@@ -17,7 +17,8 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 
-use super::{ReaderMode, Workspace};
+use super::{ReaderMode, Translate, Workspace};
+use crate::keymap::hint;
 use crate::notices::say;
 use crate::{html_worker::Content, languages::name, translation::Translation};
 
@@ -126,7 +127,7 @@ impl Workspace {
         } else {
             Button::new("translate")
                 .label(format!("Translate to {}", name(&first)))
-                .tooltip("Alt+T")
+                .tooltip(hint("Translate", &Translate, cx))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.translate_to(&first, window, cx);
                 }))
@@ -167,7 +168,7 @@ impl Workspace {
         ))
     }
 
-    /// Alt+T: read the message in the other language, and back.
+    /// Read the message in the other language, and back.
     pub(super) fn toggle_translation(
         &mut self,
         _: &super::Translate,

@@ -10,8 +10,7 @@ use gpui::component::{
 };
 use gpui::{
     App, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
-    KeyBinding, ParentElement as _, SharedString, Styled as _, Task, Window, div,
-    prelude::FluentBuilder as _,
+    ParentElement as _, SharedString, Styled as _, Task, Window, div, prelude::FluentBuilder as _,
 };
 use mailstronaut_core::people::{self, Person};
 
@@ -26,10 +25,6 @@ gpui::actions!(
         AcceptRecipient
     ]
 );
-
-pub(super) fn init(cx: &mut App) {
-    cx.bind_keys([KeyBinding::new("tab", AcceptRecipient, Some("Recipients"))]);
-}
 
 /// The people matching one field's text. The field stays free text: this only helps type it.
 pub(super) struct Suggestions {

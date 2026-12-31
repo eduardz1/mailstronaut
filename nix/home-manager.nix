@@ -1,4 +1,4 @@
-# Optional Home Manager integration. It manages one native Nix file: `settings` is the
+# Optional Home Manager integration. It writes native Nix files: `settings` and `keymap` are the
 # same data the application reads, so no option mirrors a Rust field and no other
 # configuration format exists. docs/CONFIGURATION.md describes the ownership contract.
 self:
@@ -14,10 +14,11 @@ let
   systemdConfigPath = lib.replaceStrings [ "%" "$" ] [ "%%" "$$" ] (
     lib.escape [ "\\" "\"" ] configPath
   );
+  managedHeader = "# Managed by programs.mailstronaut\n";
   native =
     managed:
     pkgs.writeText "mailstronaut-config.nix" (
-      (if managed then "# Managed by programs.mailstronaut\n" else "")
+      lib.optionalString managed managedHeader
       # In several lines it would also break strings into indented ones, which do not keep every
       # signature as it was.
       + lib.generators.toPretty { multiline = false; } (
@@ -67,6 +68,22 @@ in
         managed link. Declared attributes are reapplied on every activation and
         undeclared values survive; whole lists replace. Removing a declaration stops
         enforcing it without changing the current value.
+      '';
+    };
+    keymap = lib.mkOption {
+      type = lib.types.nullOr (lib.types.attrsOf lib.types.anything);
+      default = null;
+      example = lib.literalExpression ''
+        {
+          mode = "helix";
+          bindings = [
+            { keys."ctrl-j" = "mailstronaut::NextConversation"; }
+          ];
+        }
+      '';
+      description = ''
+        Keyboard shortcuts, exactly as keymap.nix would contain them. Settings then shows them and
+        does not change them. Without this, keymap.nix belongs to Settings and to you.
       '';
     };
     themes = lib.mkOption {
@@ -136,6 +153,11 @@ in
       }
       (lib.mkIf (!cfg.mutableSettings) {
         xdg.configFile."mailstronaut/config.nix".source = native true;
+      })
+      (lib.mkIf (cfg.keymap != null) {
+        xdg.configFile."mailstronaut/keymap.nix".source = pkgs.writeText "mailstronaut-keymap.nix" (
+          managedHeader + lib.generators.toPretty { } cfg.keymap
+        );
       })
       (lib.mkIf cfg.mutableSettings {
         # Reconcile against the previous managed source before HM unlinks it.

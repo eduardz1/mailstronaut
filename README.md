@@ -18,6 +18,8 @@ computer. It is written in Rust with [GPUI Kit](https://crates.io/crates/gpui-ki
 - **Mail looks right in the dark theme**, and loads nothing from the web until you ask.
 - **Remind me** brings a message back when you want it.
 - **Writing** has formatting, address suggestions, and spelling in several languages at once.
+- **Shortcuts** can all be changed, in Settings or in a Nix file, and messages can be written with the
+  keys of [Vim or Helix](docs/CONFIGURATION.md#vim-and-helix).
 - **Translation** of what you read and write, on your computer.
 - **Invitations** to meetings can be answered with one click.
 - **An assistant** such as Claude Code can search your mail and draft answers in the composer, if you
@@ -57,8 +59,11 @@ A [Flatpak](flatpak/README.md) can be built from this repository. It is not publ
 
 ## Keys
 
+These are the most important ones. Settings → Keyboard has all of them and changes them.
+
 | | |
 | --- | --- |
+| F1 | show and change the shortcuts |
 | Ctrl+K, Escape | search, and leave it |
 | Ctrl+N | write a message |
 | Alt+R, Alt+A, Alt+F | reply, reply to all, forward |
@@ -94,7 +99,8 @@ nix build                    # the package
 | `mailstronaut-models` | runs the language models, and trains the classifier |
 | `mailstronaut-priority` | the rules for attention and deadlines |
 | `mailstronaut-spelling` | spelling |
-| `mailstronaut-config` | the configuration file |
+| `mailstronaut-modal` | the keys of Vim and Helix |
+| `mailstronaut-config` | the configuration file and the shortcuts |
 
 More in [ARCHITECTURE.md](docs/ARCHITECTURE.md), and on [backups and upgrades](docs/MAINTENANCE.md).
 

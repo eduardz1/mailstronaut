@@ -17,7 +17,7 @@ use gpui::{
 };
 use mailstronaut_core::store::{browse::Scope, folders::Folder};
 
-use super::{View, Workspace};
+use super::{NextConversation, PreviousConversation, View, Workspace};
 use crate::mailbox::Shape;
 
 /// The folders with their names.
@@ -326,26 +326,26 @@ impl Workspace {
     pub(super) fn step_button(&self, after: bool, cx: &Context<Self>) -> Button {
         let rows = self.list.read(cx).delegate();
         let open = self.open.row.as_ref();
-        let (id, icon, name, keys) = if after {
+        let (id, icon, name, action) = if after {
             (
                 "read-next",
                 IconName::ChevronDown,
                 "Next conversation",
-                "Alt+Down",
+                &NextConversation as &dyn gpui::Action,
             )
         } else {
             (
                 "read-previous",
                 IconName::ChevronUp,
                 "Previous conversation",
-                "Alt+Up",
+                &PreviousConversation as &dyn gpui::Action,
             )
         };
         Button::new(id)
             .ghost()
             .icon(icon)
             .accessibility_label(name)
-            .tooltip(format!("{name} · {keys}"))
+            .tooltip(crate::keymap::hint(name, action, cx))
             .disabled(
                 self.answering(cx) || open.and_then(|open| rows.beside(open, after)).is_none(),
             )

@@ -1,6 +1,6 @@
-//! Keyboard shortcuts, and what each of them does.
+//! What the commands of the window do.
 
-use gpui::{Context, InteractiveElement as _, KeyBinding, NoAction, Window};
+use gpui::{Context, InteractiveElement as _, Window};
 use mailstronaut_core::{reply::Kind, store::browse::Scope, store::folders::FolderRole};
 use mailstronaut_mail::imap::FlagChange;
 
@@ -8,56 +8,11 @@ use super::{
     Archive, ComposeMessage, ExportConfiguration, FocusLinks, FocusMessages, FocusReader,
     FocusSearch, Forward, LeaveSearch, NextConversation, PreviousConversation, ReaderMode,
     RefreshCache, ReloadConfiguration, Reply, ReplyAll, SelectAll, ShowAccounts, ShowDrafts,
-    ShowInbox, ShowReminders, Spam, ToggleAppearance, ToggleRead, ToggleStar, Translate, Trash,
+    ShowInbox, ShowReminders, ShowShortcuts, Spam, ToggleAppearance, ToggleRead, ToggleStar, Trash,
     View, Workspace,
 };
 
-/// What these do, they do to a message.
-const MESSAGE: [&str; 11] = [
-    "alt-down", "alt-up", "alt-r", "alt-a", "alt-f", "alt-u", "alt-s", "alt-t", "alt-e", "alt-d",
-    "alt-j",
-];
-
 impl Workspace {
-    pub(super) fn bind_keys(cx: &mut Context<Self>) {
-        // A menu may be about another message than the open one.
-        cx.bind_keys(MESSAGE.map(|key| KeyBinding::new(key, NoAction, Some("PopupMenu"))));
-        cx.bind_keys([
-            KeyBinding::new("ctrl-k", FocusSearch, Some("Mailstronaut")),
-            KeyBinding::new("ctrl-r", RefreshCache, Some("Mailstronaut")),
-            KeyBinding::new("ctrl-shift-d", ToggleAppearance, Some("Mailstronaut")),
-            KeyBinding::new("ctrl-shift-t", FocusReader, Some("Mailstronaut")),
-            KeyBinding::new("ctrl-shift-l", FocusLinks, Some("Mailstronaut")),
-            KeyBinding::new("ctrl-l", FocusMessages, Some("Mailstronaut")),
-            KeyBinding::new("ctrl-,", ShowAccounts, Some("Mailstronaut")),
-            KeyBinding::new("ctrl-1", ShowInbox, Some("Mailstronaut")),
-            KeyBinding::new("ctrl-shift-r", ReloadConfiguration, Some("Mailstronaut")),
-            KeyBinding::new("ctrl-shift-e", ExportConfiguration, Some("Mailstronaut")),
-            KeyBinding::new("ctrl-n", ComposeMessage, Some("Mailstronaut")),
-            KeyBinding::new("ctrl-2", ShowDrafts, Some("Mailstronaut")),
-            KeyBinding::new("ctrl-3", ShowReminders, Some("Mailstronaut")),
-            KeyBinding::new("alt-down", NextConversation, Some("Mailstronaut")),
-            KeyBinding::new("alt-up", PreviousConversation, Some("Mailstronaut")),
-            KeyBinding::new("alt-r", Reply, Some("Mailstronaut")),
-            KeyBinding::new("alt-a", ReplyAll, Some("Mailstronaut")),
-            KeyBinding::new("alt-f", Forward, Some("Mailstronaut")),
-            KeyBinding::new("alt-u", ToggleRead, Some("Mailstronaut")),
-            KeyBinding::new("alt-s", ToggleStar, Some("Mailstronaut")),
-            KeyBinding::new("alt-t", Translate, Some("Mailstronaut")),
-            KeyBinding::new("alt-e", Archive, Some("Mailstronaut")),
-            KeyBinding::new("alt-d", Trash, Some("Mailstronaut")),
-            KeyBinding::new("alt-j", Spam, Some("Mailstronaut")),
-            // Only where Delete cannot mean a character.
-            KeyBinding::new("delete", Trash, Some("MailRows > List")),
-            KeyBinding::new("ctrl-a", SelectAll, Some("MailRows > List")),
-            KeyBinding::new("delete", Trash, Some("Mailstronaut > MailHtml")),
-            KeyBinding::new("escape", LeaveSearch, Some("Mailstronaut")),
-            // The list would only forget its selection, before anything else was asked.
-            // The folders one can move mail to are a list as well, and keep their Escape.
-            KeyBinding::new("escape", LeaveSearch, Some("MailRows > List")),
-        ]);
-    }
-
     fn with_moves(root: gpui::Div, cx: &Context<Self>) -> gpui::Div {
         root.on_action(cx.listener(Self::toggle_translation))
             .on_action(cx.listener(|this, _: &Archive, window, cx| {
@@ -154,6 +109,7 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &ShowAccounts, window, cx| {
                 this.show_view(View::Settings, window, cx);
             }))
+            .on_action(cx.listener(Self::show_shortcuts))
             .on_action(cx.listener(|this, _: &ShowInbox, window, cx| {
                 this.go_to(Scope::Inbox, window, cx);
             }))
@@ -166,6 +122,13 @@ impl Workspace {
                 }
             }))
     }
+
+    fn show_shortcuts(&mut self, _: &ShowShortcuts, window: &mut Window, cx: &mut Context<Self>) {
+        self.preferences
+            .update(cx, |preferences, _| preferences.show_keyboard());
+        self.show_view(View::Settings, window, cx);
+    }
+
     /// Escape: out of the answer, the choice, the message or the search, whichever is innermost.
     fn step_back(&mut self, _: &LeaveSearch, window: &mut Window, cx: &mut Context<Self>) {
         if self.view != View::Mail {

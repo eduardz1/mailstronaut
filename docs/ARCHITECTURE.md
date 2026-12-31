@@ -25,7 +25,8 @@ changes it.
 | `mailstronaut-models` | Runs the language models on the CPU with Candle, and trains the classifier. |
 | `mailstronaut-priority` | The rules for attention and deadlines, as pure functions. |
 | `mailstronaut-spelling` | Spelling with the Hunspell dictionaries that are installed. |
-| `mailstronaut-config` | Reads, checks and writes the configuration, with Snix as the Nix evaluator. |
+| `mailstronaut-modal` | What a key means when text is edited as in Helix or Vim, with the engines of `helix-core` and `modalkit`. It knows nothing of the window. |
+| `mailstronaut-config` | Reads, checks and writes the configuration and the shortcuts, with Snix as the Nix evaluator. |
 
 `unsafe` is forbidden in all of them.
 
@@ -184,3 +185,16 @@ which could be somebody's address. Changes that wait for the server belong to an
 address, login name and server, so that they outlast every other change to it. Settings writes only to a file that Mailstronaut created, and
 only if it still says what was shown. Credentials are never in it.
 [CONFIGURATION.md](CONFIGURATION.md)
+
+## Keyboard
+
+Every shortcut is a binding of GPUI, in one table (`keymap/table.rs`) with the ones of the modes, and
+nothing else in the code names a key: tooltips ask for the keys that a command has now. `keymap.nix`
+goes over the table, and all of it is bound again when the file changes. So the list in Settings shows
+what is really bound, together with what Kit brings along.
+
+In the text of a message, Kit's text area keeps the text, the selections and Undo. While keys are
+commands, they go to `composer/modal.rs`. It hands the text and the selections to Helix or Vim and gives
+the changes back to the text area, in the same way as a list is edited, so emphasis and Undo hold for
+both. Moving by lines as they are on the screen is left to the text area, as only it knows them. In
+insert mode the text area takes the keys by itself, with spelling, lists and input methods.

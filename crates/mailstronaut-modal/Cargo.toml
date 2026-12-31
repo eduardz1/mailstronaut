@@ -1,0 +1,19 @@
+[package]
+name = "mailstronaut-modal"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Editing a message as in Vim or Helix"
+keywords.workspace = true
+categories.workspace = true
+readme.workspace = true
+
+[dependencies]
+helix-core.workspace = true
+helix-stdx.workspace = true
+modalkit.workspace = true
+
+[lints]
+workspace = true

@@ -11,7 +11,11 @@ use gpui::{
     AppContext as _, Context, IntoElement, ParentElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use mailstronaut_config::{Animations, Appearance, Config, source};
+use mailstronaut_config::{
+    Animations, Appearance, Config,
+    keymap::{self, Keymap},
+    source,
+};
 use mailstronaut_core::{store::browse::Scope, worker::Worker};
 use std::{
     path::{Path, PathBuf},
@@ -24,7 +28,8 @@ use crate::{
     preferences::{Preferences, values::Snapshot},
 };
 
-use super::{View, Workspace, sync_view};
+use super::{ExportConfiguration, View, Workspace, sync_view};
+use crate::keymap::hint;
 
 /// The place of `image_settings` among the groups of the General page.
 pub(super) const IMAGES_GROUP: usize = 7;
@@ -37,6 +42,26 @@ struct Loaded {
     ownership: source::Ownership,
     /// The colours that the configuration asks for.
     looks: Option<look::Looks>,
+    shortcuts: Option<Shortcuts>,
+}
+
+/// The keyboard shortcuts as they were read, and from where.
+struct Shortcuts {
+    path: PathBuf,
+    read: Result<Keymap, String>,
+    ownership: source::Ownership,
+}
+
+impl Shortcuts {
+    async fn read(configuration: &Path, executable: &Path, cancel: &CancellationToken) -> Self {
+        let path = configuration.with_file_name(keymap::FILE);
+        let (read, ownership) = keymap::load(&path, executable, cancel).await;
+        Self {
+            path,
+            read,
+            ownership,
+        }
+    }
 }
 
 impl Loaded {
@@ -54,6 +79,7 @@ impl Loaded {
             let path = path.clone();
             move || source::ownership(&path)
         });
+        let shortcuts = Shortcuts::read(&path, &executable, &cancel).await;
         let looks = match &config {
             Ok(Some(config)) => {
                 Some(look::read(&themes(&path), &config.theme, &executable, &cancel).await)
@@ -78,6 +104,7 @@ impl Loaded {
             config,
             ownership,
             looks,
+            shortcuts: Some(shortcuts),
         })
     }
 }
@@ -144,6 +171,9 @@ impl Workspace {
         if let Some(looks) = loaded.looks {
             Self::wear(looks, window, cx);
         }
+        if let Some(shortcuts) = loaded.shortcuts {
+            Self::take_shortcuts(shortcuts, window, cx);
+        }
         if self.declaration.apply(loaded.config) {
             self.retire_open(window, cx);
             self.list.update(cx, |list, cx| {
@@ -189,6 +219,7 @@ impl Workspace {
             config: Ok(Some(config)),
             ownership: source::Ownership::Unavailable,
             looks: None,
+            shortcuts: None,
         };
         self.adopt(loaded, window, cx);
     }
@@ -335,6 +366,40 @@ impl Workspace {
         }
     }
 
+    fn take_shortcuts(shortcuts: Shortcuts, window: &mut Window, cx: &mut Context<Self>) {
+        let Shortcuts {
+            path,
+            read,
+            ownership,
+        } = shortcuts;
+        if let Some(problem) = crate::keymap::adopt(path, read, ownership, cx) {
+            crate::notices::complain(problem, window, cx);
+        }
+    }
+
+    /// Shortcuts that were changed in an editor are there on coming back to the window.
+    pub(super) fn reread_shortcuts(&self, window: &Window, cx: &Context<Self>) {
+        let (Some(path), Ok(executable)) = (self.config_path.clone(), std::env::current_exe())
+        else {
+            return;
+        };
+        if self.demo {
+            return;
+        }
+        let cancel = self.lifetime.child_token();
+        let job = self
+            .runtime
+            .spawn(async move { Shortcuts::read(&path, &executable, &cancel).await });
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(shortcuts) = job.await {
+                _ = this.update_in(cx, |_, window, cx| {
+                    Self::take_shortcuts(shortcuts, window, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
     /// Somebody who writes a theme sees what it looks like on coming back to the window.
     pub(super) fn reread_themes(&self, window: &Window, cx: &Context<Self>) {
         let config = self.declaration.active().map(|config| config.theme.clone());
@@ -398,7 +463,8 @@ impl Workspace {
                     .iter()
                     .map(|view| crate::accounts::AccountPane::page(view, cx)),
             )
-            .page(crate::onboarding::Onboarding::page(&self.onboarding));
+            .page(crate::onboarding::Onboarding::page(&self.onboarding))
+            .page(crate::keymap::pane::Pane::page(&self.shortcuts, cx));
         div()
             .size_full()
             .flex()
@@ -493,11 +559,11 @@ impl Workspace {
                 .keywords(["reload", "configuration", "Nix", "Home Manager"]),
             )
             .item(
-                SettingItem::render(move |options, _, _| {
+                SettingItem::render(move |options, _, cx| {
                     let workspace = export_workspace.clone();
                     Button::new("export-nix")
                         .label("Export to Nix")
-                        .tooltip("Ctrl+Shift+E")
+                        .tooltip(hint("Export", &ExportConfiguration, cx))
                         .disabled(options.is_disabled() || export_disabled)
                         .on_click(move |_, window, cx| {
                             _ = workspace

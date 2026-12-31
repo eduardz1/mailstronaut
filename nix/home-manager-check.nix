@@ -40,6 +40,7 @@ let
                 ;
               dictionaries = [ pkgs.hunspellDicts.fr-moderne ];
               translations = [ "fr-en" ];
+              keymap = if mutableSettings then null else import ../examples/keymap.nix;
               themes = {
                 mine.accent = "#8ba4b0";
                 example = ../examples/theme.nix;
@@ -91,6 +92,7 @@ let
 in
 assert builtins.elem pkgs.hunspellDicts.fr-moderne managed.home.packages;
 assert lib.any (item: lib.getName item == "mailstronaut-translation-fr-en") managed.home.packages;
+assert !(first.xdg.configFile ? "mailstronaut/keymap.nix");
 assert !(managed.systemd.user.services ? mailstronaut);
 assert login.systemd.user.services.mailstronaut.Install.WantedBy == [ "graphical-session.target" ];
 pkgs.runCommand "mailstronaut-home-manager-module" { } ''
@@ -105,6 +107,17 @@ pkgs.runCommand "mailstronaut-home-manager-module" { } ''
   grep -q 'managed = true' "$file"
   grep -q 'accent = "#8ba4b0"' ${managed.xdg.configFile."mailstronaut/themes/mine.nix".source}
   cmp ${../examples/theme.nix} ${managed.xdg.configFile."mailstronaut/themes/example.nix".source}
+
+  # The shortcuts are read together with the settings beside them, and a mistake is told.
+  mkdir beside
+  cp "$file" beside/config.nix
+  cp ${managed.xdg.configFile."mailstronaut/keymap.nix".source} beside/keymap.nix
+  "$bin" config check --path beside/config.nix
+  grep -q '^# Managed by programs.mailstronaut' beside/keymap.nix
+  grep -q 'mode = "helix"' beside/keymap.nix
+  chmod u+w beside/keymap.nix
+  printf '{ mode = "emacs"; }' > beside/keymap.nix
+  if "$bin" config check --path beside/config.nix; then exit 1; fi
 
   # Mutable: the first activation creates a private regular file the app owns.
   config="$HOME/.config/mailstronaut/config.nix"

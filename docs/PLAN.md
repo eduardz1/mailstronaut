@@ -20,6 +20,8 @@ What Mailstronaut has to be, and what is still open. What is done is described i
 - **Remind me**, which also works after the window was closed, if the user wants that.
 - **Writing** with simple formatting, attachments, address suggestions, and a spelling check in several
   languages at once.
+- **Every shortcut can be seen and changed**, in Settings or in a Nix file, and messages can be written with
+  the keys of Vim or Helix.
 - **Translation** of mail and drafts, between any two languages whose models are installed.
 - **Assistants** may search, read and write drafts if the user allows it. Only the user sends.
 - **Invitations** can be answered with one click. The calendar itself is left to other programs.
@@ -72,6 +74,8 @@ Good to improve, but no reason to wait:
 
 - Everybody has to register their own client with Google to use Gmail. Shipping one registration for
   all needs a review by Google.
+- The Vim mode has no `:` commands and no objects for sentences and tags; the Helix mode has no macros and
+  no list of jumps ([CONFIGURATION.md](CONFIGURATION.md#vim-and-helix)).
 - A screen reader gets a message as one text, without its headings, tables and links.
 - Search by meaning also finds something for subjects that no mail is about ([SEARCH.md](SEARCH.md)).
 - Rules sort mail only while Mailstronaut runs, and not on the server.

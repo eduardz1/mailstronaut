@@ -103,7 +103,7 @@
           };
           # fetchCargoVendor hashes its staging output. Keep its source limited
           # to Cargo.lock so application edits do not change dependency inputs.
-          cargoHash = "sha256-hOpAIGBA9Op3DuoE3tgWE7qJLj1Ax2gNNB0R23GKEhg=";
+          cargoHash = "sha256-FqTmI+8UZoaPUWxYDmnHROhIloTu2jIrqKkGfXnYgoo=";
           cargoDeps =
             (pkgs.rustPlatform.fetchCargoVendor {
               inherit pname version;
@@ -135,6 +135,9 @@
                 buildCommand = old.buildCommand + ''
                   chmod -R u+w "$out/source-registry-0/gpui_platform_linux-0.3.0"
                   patch -d "$out/source-registry-0/gpui_platform_linux-0.3.0" -p1 < ${./third-party/gpui-keymap.patch}
+                  # Helix's loader includes this file from the top of its repository, where
+                  # vendoring leaves nothing. Without its languages no list of them is needed.
+                  touch "$(dirname "$out"/source-git-*/helix-loader-*)/languages.toml"
                   substitute "$out/.cargo/config.toml" "$out/config.toml" \
                     --subst-var-by vendor "$out"
                 '';

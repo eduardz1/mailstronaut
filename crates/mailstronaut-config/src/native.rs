@@ -39,20 +39,21 @@ pub fn to_nix(value: &Value) -> Result<String, Error> {
 /// Only the resource-limited evaluator child uses this with user source.
 ///
 /// # Errors
-/// Rejects too much source, and what is not plain data.
-pub fn raw_data(source: &str) -> Result<Value, Error> {
+/// Rejects too much source, and what is not plain data. It says why without repeating a value.
+pub fn raw_data(source: &str) -> Result<Value, String> {
     if source.len() > crate::MAX_SOURCE_BYTES {
-        return Err(Error);
+        return Err("it is too long".into());
     }
     // The pinned bridge's generic string visitor returns Nix display quotes. Its
     // typed String path is correct. Use the evaluator's standard JSON builtin
     // internally, rather than a second evaluator/deserializer or a dependency fork.
-    let json: String =
-        snix_serde::from_str(&format!("builtins.toJSON (\n{source}\n)")).map_err(|_| Error)?;
+    // The source stays on its lines, as the reason names one.
+    let json: String = snix_serde::from_str(&format!("builtins.toJSON ({source}\n)"))
+        .map_err(|error| crate::helper::reason(&error))?;
     if json.len() > crate::helper::MAX_RESPONSE_BYTES {
-        return Err(Error);
+        return Err("it is too long".into());
     }
-    serde_json::from_str(&json).map_err(|_| Error)
+    serde_json::from_str(&json).map_err(|_| "it is not plain data".into())
 }
 
 /// Merge declared data into the current configuration.

@@ -163,7 +163,7 @@ impl Preferences {
                 match result {
                     Ok(Ok(())) => {
                         this.saved_account = preferred;
-                        this.shown_account.0 = None;
+                        this.shown.0 = None;
                         cx.emit(Event::Saved(revision));
                     }
                     Ok(Err(error)) => {

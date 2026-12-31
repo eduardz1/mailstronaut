@@ -2,7 +2,8 @@
 
 Mailstronaut reads one file: `$XDG_CONFIG_HOME/mailstronaut/config.nix`, usually
 `~/.config/mailstronaut/config.nix`. It is a Nix expression, also in the Flatpak, and Nix itself
-does not have to be installed.
+does not have to be installed. Keyboard shortcuts have a file of their own beside it,
+[keymap.nix](#keyboard-shortcuts), and so has each [theme](#themes).
 
 You do not have to write it by hand. Without a file, Settings offers to create one, and from then on
 Settings writes your accounts and preferences into it. With NixOS or Home Manager you can declare it
@@ -107,7 +108,7 @@ keyring keeps them: you enter the password, or sign in, on the account's page in
 
 The file is pure data: `let`, conditionals, lists and builtins work, but not `import`, `fetchurl`,
 `getEnv` or anything else that looks outside the file. `mailstronaut config check` says whether a file is
-valid. If it is not, Mailstronaut keeps running with the last valid one and says what is wrong: the line
+valid, and `keymap.nix` beside it as well. If it is not, Mailstronaut keeps running with the last valid one and says what is wrong: the line
 of a mistake, or the setting that it does not know. A new version is read without disturbing what you are
 doing: an account that did not change keeps its page, with what you were typing or signing in to there.
 
@@ -156,6 +157,67 @@ setting for that. With `"off"` nothing moves, also no menu or dialog; only the h
 that you searched for still fades. `"on"` shows them whatever the desktop says. It is under Settings →
 Appearance too.
 
+## Keyboard shortcuts
+
+Settings → Keyboard (F1) lists every command with its keys and where they work. Search it by name, or
+press the keyboard button and then the keys, to see what they do. "Change…" gives a command other keys.
+What you change there is written to `keymap.nix`, beside the configuration, with only what differs from
+the shortcuts that are built in. You can as well write the file by hand:
+
+```nix
+{
+  mode = "helix"; # standard | vim | helix
+  bindings = [
+    {
+      context = "MailRows > List"; # where the keys work; leave it out for everywhere
+      keys = {
+        "e" = "mailstronaut::Archive";
+        "g i" = "mailstronaut::ShowInbox"; # one key after the other
+        "alt-e" = null; # does nothing any more
+      };
+    }
+  ];
+}
+```
+
+The file is read again when you come back to the window. If a command, a key or a place in it does not
+exist, a notice names it and the other shortcuts still work. If the file as a whole is no valid Nix, the
+notice names the line and the shortcuts stay as they were. A later shortcut goes before an earlier one, and yours before all that are built
+in. The dialog behind "Change…" shows the name of a command, and [examples/keymap.nix](../examples/keymap.nix)
+has more to begin with. These are the places:
+
+| `context` | Where |
+| --- | --- |
+| `Mailstronaut` | The whole window. |
+| `MailRows > List` | The list of mail. |
+| `Mailstronaut > MailHtml` | The open message. |
+| `Composer` | A message being written, with all its fields. |
+| `MessageBody > Input` | Its text. |
+| `MessageBody && mode == normal > Input` | Its text in one of the modes: `normal`, `select`, `insert` or `replace`. |
+
+Settings writes the file only if it created it. One that you wrote yourself, or that comes from Home
+Manager, is shown and not changed; "Copy as Nix" then gives you the file with the change in it. A file
+made by Settings begins with the line `# Mailstronaut editable configuration`. Remove that line to keep
+the file for yourself.
+
+### Vim and Helix
+
+With `mode = "vim"` or `"helix"`, or "Editing mode" in Settings, the text of a message is written as in
+that editor. It begins in Normal mode, where keys are commands: press `i` to type, and Escape to stop. The
+bar says which mode it is in. Escape never leaves the text; Ctrl+L goes to the list. The list and the open
+message have the keys to move as well: `j`, `k`, `g g`, `G` or `g e`, Ctrl+D and Ctrl+U, `/` to search,
+`l` to open and `h` to go back.
+
+- **Helix** has its motions, selections and many cursors, matching and surrounding, registers, the search and
+  `s`, `S`, `K`, `Alt+K` on selections. It has no macros, no list of jumps, and no objects from the syntax
+  of a language. Each of its commands is in the list as `helix::…`.
+- **Vim** has its motions, operators, counts, text objects, registers, marks, macros, `.` and the search.
+  It has no `:` commands and no objects for sentences and tags. A shortcut presses keys of Vim with
+  `[ "vim::Type" "d d" ]`.
+- **Ctrl+B and Ctrl+I** still make text bold and italic, while Ctrl+U belongs to the mode; the button for
+  underlining stays. The other fields, such as the subject, are ordinary ones.
+- **Undo** takes back what was typed at once in one step. The clipboard is the register `+`.
+
 ## Home Manager
 
 ```nix
@@ -182,6 +244,8 @@ the preferences without letting you change them. Passwords and sign-in still hap
   Settings into your declaration.
 - **`themes`** has [themes](#themes), each as a file or written out:
   `themes.mine = { accent = "#8ba4b0"; };` together with `settings.theme.dark = "mine"`.
+- **`keymap`** has the [shortcuts](#keyboard-shortcuts): `keymap = { mode = "helix"; bindings = [ … ]; };`.
+  Settings then shows them without changing them. Leave it out to change them in Settings.
 - **`startOnLogin = true`** starts Mailstronaut in the background with your session. It needs
   `settings.background.enabled = true`.
 

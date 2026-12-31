@@ -5,6 +5,7 @@ pub mod dates;
 mod delegate;
 mod glide;
 mod home;
+mod jump;
 mod shape;
 mod stage;
 
@@ -27,6 +28,7 @@ use crate::{faces::Faces, workspace::Opened};
 pub use cells::menu;
 use dates::{date_heading, mailbox_today};
 pub use home::follow_open;
+pub use jump::{Jump, jump};
 pub use shape::{Shape, reshape};
 pub use stage::{Seen, set as set_stage, stage};
 

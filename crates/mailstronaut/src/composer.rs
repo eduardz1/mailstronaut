@@ -1,10 +1,12 @@
 //! Writing a message.
 
+mod caret;
 mod draft;
 pub mod files;
 mod format;
 mod leaving;
 mod lists;
+mod modal;
 mod recipients;
 pub mod sending;
 mod spelling;
@@ -24,8 +26,8 @@ use gpui::component::{
 };
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, InteractiveElement as _,
-    IntoElement, KeyBinding, ParentElement as _, Render, SharedString, Styled as _, Subscription,
-    Window, div, prelude::FluentBuilder as _,
+    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div,
+    prelude::FluentBuilder as _,
 };
 use mailstronaut_config::{Account, Config};
 use mailstronaut_core::{
@@ -50,7 +52,10 @@ gpui::actions!(
     [
         #[derive(Eq)]
         /// Show or hide the copy recipient fields.
-        ToggleCopies
+        ToggleCopies,
+        #[derive(Eq)]
+        /// Send the message.
+        SendMessage
     ]
 );
 
@@ -131,6 +136,7 @@ pub struct Composer {
     subject: Entity<InputState>,
     body: Entity<TextareaState>,
     formatting: format::Formatting,
+    editing: modal::Editing,
     spelling: spelling::Spelling,
     draft: Option<Draft>,
     /// The draft in the editor, or the one being opened.
@@ -190,13 +196,6 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        cx.bind_keys([KeyBinding::new(
-            "ctrl-shift-b",
-            ToggleCopies,
-            Some("Composer"),
-        )]);
-        recipients::init(cx);
-        format::init(cx);
         let line = |placeholder: &'static str, window: &mut Window, cx: &mut Context<Self>| {
             cx.new(|cx| InputState::new(window, cx).placeholder(placeholder))
         };
@@ -217,24 +216,17 @@ impl Composer {
         let mut subscriptions = Vec::new();
         for field in [&to, &cc, &bcc, &subject] {
             subscriptions.push(
-                cx.subscribe_in(field, window, |this, _, event, window, cx| match event {
-                    InputEvent::Change => this.edited(window, cx),
-                    InputEvent::PressEnter {
-                        secondary: true, ..
-                    } => this.send(window, cx),
-                    _ => {}
+                cx.subscribe_in(field, window, |this, _, event, window, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        this.edited(window, cx);
+                    }
                 }),
             );
         }
         subscriptions.push(
             cx.subscribe_in(&body, window, |this, _, event, window, cx| {
-                match event {
-                    InputEvent::Change => this.edited(window, cx),
-                    // Ctrl+Enter sends from the body, matching common mail clients.
-                    InputEvent::PressEnter {
-                        secondary: true, ..
-                    } => this.send(window, cx),
-                    _ => {}
+                if matches!(event, InputEvent::Change) {
+                    this.edited(window, cx);
                 }
             }),
         );
@@ -270,6 +262,7 @@ impl Composer {
             cc,
             bcc,
             subject,
+            editing: modal::Editing::new(&body, window, cx),
             body,
             formatting: format::Formatting::default(),
             spelling: spelling::Spelling::default(),
@@ -542,6 +535,7 @@ impl Render for Composer {
             .size_full()
             .key_context("Composer")
             .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &SendMessage, window, cx| this.send(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleCopies, window, cx| {
                 this.toggle_copies(window, cx);
             }))

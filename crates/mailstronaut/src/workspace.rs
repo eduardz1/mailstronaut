@@ -80,55 +80,58 @@ gpui::actions!(
     mailstronaut,
     [
         #[derive(Eq)]
-        /// Focus the mailbox search field.
+        /// Search the mail.
         FocusSearch,
         #[derive(Eq)]
-        /// Refresh the local mailbox cache without changing Seen state.
+        /// Check for mail.
         RefreshCache,
         #[derive(Eq)]
-        /// Toggle the standard GPUI Kit light/dark appearance.
+        /// Go from light to dark, and back.
         ToggleAppearance,
         #[derive(Eq)]
-        /// Focus the read-only message text without opening a message.
+        /// Show the open message as plain text that can be selected.
         FocusReader,
         #[derive(Eq)]
-        /// Focus the current message's web-link picker.
+        /// Go to the links of the open message.
         FocusLinks,
         #[derive(Eq)]
-        /// Focus the message list without opening its selection.
+        /// Go to the list of mail.
         FocusMessages,
         #[derive(Eq)]
-        /// Display configured accounts without starting network work.
+        /// Show the settings.
         ShowAccounts,
         #[derive(Eq)]
-        /// Return to the inbox without opening any message.
+        /// Show and change the keyboard shortcuts.
+        ShowShortcuts,
+        #[derive(Eq)]
+        /// Show the inbox.
         ShowInbox,
         #[derive(Eq)]
-        /// Explicitly reload the Nix source.
+        /// Read the configuration file again.
         ReloadConfiguration,
         #[derive(Eq)]
-        /// Export a validated snapshot from Settings.
+        /// Export the settings as Nix, while they are shown.
         ExportConfiguration,
         #[derive(Eq)]
-        /// Start a new local draft.
+        /// Write a message.
         ComposeMessage,
         #[derive(Eq)]
         /// Show saved drafts and the outbox.
         ShowDrafts,
         #[derive(Eq)]
-        /// Prepare a reply to the open original.
+        /// Reply to the open message.
         Reply,
         #[derive(Eq)]
-        /// Prepare a reply to every visible recipient of the open original.
+        /// Reply to everybody the open message went to.
         ReplyAll,
         #[derive(Eq)]
-        /// Prepare a plain-text forward of the open original.
+        /// Forward the open message.
         Forward,
         #[derive(Eq)]
-        /// Toggle the open original between read and unread.
+        /// Mark as read or unread.
         ToggleRead,
         #[derive(Eq)]
-        /// Toggle the star on the open original.
+        /// Add or remove the star.
         ToggleStar,
         #[derive(Eq)]
         /// Read the open message in another language, or as its sender wrote it.
@@ -155,7 +158,7 @@ gpui::actions!(
         /// Read the conversation listed before the open one.
         PreviousConversation,
         #[derive(Eq)]
-        /// Leave the current search and its filters.
+        /// Go back: out of the answer, the choice, the message or the search.
         LeaveSearch
     ]
 );
@@ -189,6 +192,7 @@ pub struct Workspace {
     declaration: source::Runtime,
     config_path: Option<PathBuf>,
     preferences: Entity<crate::preferences::Preferences>,
+    shortcuts: Entity<crate::keymap::pane::Pane>,
     onboarding: Entity<crate::onboarding::Onboarding>,
     /// Where Settings are, if they were opened for something on the first page.
     settings_place: Option<Entity<SettingsState>>,
@@ -291,7 +295,6 @@ impl Workspace {
     ) -> Self {
         crate::look::fit(window, cx);
         Theme::sync_system_appearance(Some(window), cx);
-        Self::bind_keys(cx);
         // Messages about what just happened stay clear of Compose and of the open message's
         // own buttons, which are along the top.
         let notices = &mut Theme::global_mut(cx).notification;
@@ -341,6 +344,7 @@ impl Workspace {
         });
         let onboarding =
             cx.new(|cx| crate::onboarding::Onboarding::new(preferences.clone(), window, cx));
+        let shortcuts = cx.new(|cx| crate::keymap::pane::Pane::new(runtime.clone(), window, cx));
         let mut this = Self {
             focus,
             link_focus: cx.focus_handle(),
@@ -355,6 +359,7 @@ impl Workspace {
             declaration: source::Runtime::default(),
             config_path: path,
             preferences,
+            shortcuts,
             onboarding,
             settings_place: None,
             loading_config: false,
@@ -570,6 +575,7 @@ impl Workspace {
             .update(cx, |session, _| session.set_window_active(active));
         if active {
             self.reread_themes(window, cx);
+            self.reread_shortcuts(window, cx);
         }
         if active && self.last_wake.elapsed() >= ACTIVATION_WAKE_INTERVAL {
             self.last_wake = Instant::now();

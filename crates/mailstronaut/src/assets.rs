@@ -27,6 +27,7 @@ gpui::assets::icon_assets!(
         Image,
         Inbox,
         Italic,
+        Keyboard,
         Languages,
         Link,
         List,
